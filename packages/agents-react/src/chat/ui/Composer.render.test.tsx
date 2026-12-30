@@ -2239,12 +2239,13 @@ describe('the queue', () => {
     });
 
     test('Edit takes a queued message back into the draft, above what was typed', async () => {
-        const composer = await mount({ info: queued });
+        const info = { ...queued, queue: queued.queue!.map((message) => ({ ...message, text: 'Later @src/app.ts' })) };
+        const composer = await mount({ info });
         await composer.type('Typed');
         await composer.click(composer.byLabel('Edit task 1')!);
         await settle();
         expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
-        expect(composer.text()).toBe('Later\n\nTyped');
+        expect(composer.text()).toBe('Later @src/app.ts\n\nTyped');
         expect(readDraft(CHAT).mentions).toEqual(['src/app.ts']);
     });
 

@@ -464,21 +464,37 @@ function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
 
 type Names = ReadonlyMap<string, string>;
 
-/* The references the editor draws in a draft. One picked before names were kept goes by the name the other draft has for it. */
-function drawnReferences(draft: ChatDraft, other: ChatDraft): ChipRange[] {
-    const ids = [...draft.references, ...draft.chats];
-    const lent = Object.entries(other.referenceNames ?? {}).filter(([id]) => ids.includes(id));
-    const names = Object.fromEntries([...lent, ...Object.entries(draft.referenceNames ?? {})]);
-
-    return shownChips(draft, tokensOf(Object.entries(names))).filter(({ kind }) => kind === 'reference');
+/* The picks a draft draws as a chip, and where its references stand. A pick a person deleted again has no part in a join. */
+interface DrawnPicks {
+    mentions: string[];
+    skills: string[];
+    references: ChipRange[];
 }
 
-/* The draft with its references under these names, and where each then stands. One in `asText` keeps its words without a `#`, which no name finds. */
+/* Read as the editor and a send do: of two picks with one name the first is the one drawn. One picked before names were kept goes by the name the other draft has for it. */
+function drawnPicks(draft: ChatDraft, other: ChatDraft): DrawnPicks {
+    const tokens = [...draft.chats, ...draft.references].flatMap((id) => {
+        const name = draft.referenceNames?.[id] ?? other.referenceNames?.[id];
+
+        return name === undefined ? [] : [{ id, name }];
+    });
+
+    const chips = shownChips(draft, tokens);
+    const isDrawn = (kind: ChipRange['kind']) => (value: string) => chips.some((chip) => chip.kind === kind && chip.value === value);
+
+    return {
+        mentions: draft.mentions.filter(isDrawn('mention')),
+        skills: draft.skills.filter(isDrawn('skill')),
+        references: chips.filter(({ kind }) => kind === 'reference')
+    };
+}
+
+/* The draft with its references under these names, and where each then stands. One in `asText` keeps its words without the `#` in front. */
 function respelled(draft: ChatDraft, references: readonly ChipRange[], names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } {
     const { text, at } = rewritten(draft.text, references, (index) => {
         const reference = references[index]!;
 
-        return asText.has(reference) ? draft.text.slice(reference.from, reference.to).replaceAll('#', '') : `#${names.get(reference.value)!}`;
+        return asText.has(reference) ? draft.text.slice(reference.from + 1, reference.to) : `#${names.get(reference.value)!}`;
     });
 
     const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
@@ -504,12 +520,11 @@ function numbersBehind(name: string, texts: readonly string[]): Set<number> {
     return numbers;
 }
 
-// Far more than a draft a person wrote takes; what has no name by then becomes text.
-const NAMING_ROUNDS = 50;
+// How often a join reads its text, far more than a draft a person wrote takes. What has no name by then becomes text.
+const JOIN_READINGS = 12;
 
 /*
- * Two drafts as one, which holds one name per id. A draft keeps the name of a pick a person deleted
- * again, so the name that stands in a text goes first. Where both texts hold another name for the same
+ * Two drafts as one, which holds one name per id. Where both texts hold another name for the same
  * thing, the one below takes over that of the one above. Where they hold one name for two things, the
  * one below gets a number, since a name finds what it stands for.
  *
@@ -519,16 +534,11 @@ const NAMING_ROUNDS = 50;
  * so a long list of them costs no reading each. A reference no name can save, such as one that now
  * stands in a fence, becomes text for good: a later join would find another view in it.
  */
-function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names; dropped: ReadonlySet<string> } {
-    const all = Object.entries({ ...below.referenceNames, ...above.referenceNames });
-    const dropped = new Set<string>();
-
-    if (all.length === 0) {
-        return { body: joinBodies(above, below), names: new Map(), dropped };
-    }
-
-    const inAbove = drawnReferences(above, below);
-    const inBelow = drawnReferences(below, above);
+function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; mentions: string[]; skills: string[]; names: Names } {
+    const first = drawnPicks(above, below);
+    const second = drawnPicks(below, above);
+    const { references: inAbove } = first;
+    const { references: inBelow } = second;
     const references = [...inAbove, ...inBelow];
     const wanted = new Map<string, string>();
 
@@ -540,11 +550,10 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
 
     inAbove.forEach(({ value, from, to }) => want(value, above.text.slice(from + 1, to)));
     inBelow.forEach(({ value, from, to }) => want(value, below.text.slice(from + 1, to)));
-    all.forEach(([id, name]) => want(id, name));
 
     const picks = {
-        mentions: union(above.mentions, below.mentions),
-        skills: union(above.skills, below.skills),
+        mentions: union(first.mentions, second.mentions),
+        skills: union(first.skills, second.skills),
         attachments: [...above.attachments, ...below.attachments]
     };
 
@@ -583,16 +592,27 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         }
     };
 
-    nameAll(wanted.keys(), [above.text, below.text]);
-
-    for (let round = 1; ; round++) {
+    const written = (): { body: DraftBody; places: TextRange[] } => {
         const top = respelled(above, inAbove, names, asText);
         const bottom = respelled(below, inBelow, names, asText);
         const body = joinBodies(top.body, bottom.body);
         const offset = body.text.length - bottom.body.text.length;
-        const places = [...top.places, ...bottom.places.map(({ from, to }) => ({ from: from + offset, to: to + offset }))];
-        const shown = shownChips({ ...picks, ...body }, tokensOf(names));
 
+        return { body, places: [...top.places, ...bottom.places.map(({ from, to }) => ({ from: from + offset, to: to + offset }))] };
+    };
+
+    nameAll(wanted.keys(), [above.text, below.text]);
+
+    for (let left = JOIN_READINGS; references.length > asText.size; left--) {
+        // The words of the ones that became text may hold a name again, and there is no reading left to find out.
+        if (left === 0) {
+            references.forEach((reference) => asText.add(reference));
+
+            break;
+        }
+
+        const { body, places } = written();
+        const shown = shownChips({ ...picks, ...body }, tokensOf(names));
         const own = new Map(references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value]])));
         const again = new Set(shown.filter((chip) => chip.kind === 'reference' && own.get(chip.from) !== chip.value).map((chip) => chip.value));
         const lost: ChipRange[] = [];
@@ -620,24 +640,26 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         }
 
         if (again.size === 0 && lost.length === 0) {
-            return { body, names, dropped };
+            break;
         }
 
-        if (round >= NAMING_ROUNDS) {
-            for (const id of again) {
-                lost.push(...references.filter(({ value }) => value === id));
-                names.delete(id);
-                dropped.add(id);
-            }
+        if (left === 2) {
+            lost.push(...references.filter(({ value }) => again.has(value)));
+            again.clear();
         }
 
         lost.forEach((reference) => asText.add(reference));
 
+        const standing = new Set(references.filter((reference) => !asText.has(reference)).map(({ value }) => value));
+        [...names.keys()].filter((id) => !standing.has(id)).forEach((id) => names.delete(id));
+
         nameAll(
-            [...again].filter((id) => !dropped.has(id)),
+            [...again].filter((id) => standing.has(id)),
             [body.text]
         );
     }
+
+    return { body: written().body, mentions: picks.mentions, skills: picks.skills, names: references.length > asText.size ? names : new Map() };
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
@@ -674,17 +696,18 @@ export function takeBackIntoDraft(
         return { draft: current, rejected: checked.rejected };
     }
 
-    const { body, names, dropped } = joinedAlike(taken, current);
+    const { body, mentions, skills, names } = joinedAlike(taken, current);
     const attachments = [...taken.attachments, ...current.attachments];
     const { text, imageRefs: refs = [], quotes = [] } = body;
-    const isKept = (id: string): boolean => !dropped.has(id);
+    // One without a name in either draft goes by the name it has now, which only the host knows.
+    const isKept = (id: string): boolean => names.has(id) || (taken.referenceNames?.[id] ?? current.referenceNames?.[id]) === undefined;
     const imageRefs = validImageRefs(text, refs, attachments);
 
     return {
         draft: {
             text,
-            mentions: union(taken.mentions, current.mentions),
-            skills: union(taken.skills, current.skills),
+            mentions,
+            skills,
             chats: union(taken.chats, current.chats).filter(isKept),
             attachments,
             references: union(taken.references, current.references).filter(isKept),

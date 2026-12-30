@@ -24,6 +24,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
+import { composerMarkdown } from './label-pills';
 import { chipRanges, presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
@@ -68,7 +69,7 @@ describe('a queued message taken back to edit', () => {
 
     test('fills an empty composer as it was queued', () => {
         const taken = {
-            text: 'see @src/a.ts',
+            text: '$review see @src/a.ts',
             mentions: ['src/a.ts'],
             skills: ['review'],
             chats: ['chat-a'],
@@ -90,7 +91,7 @@ describe('a queued message taken back to edit', () => {
         };
 
         const taken = {
-            text: 'see @src/a.ts\n',
+            text: '$review see @src/a.ts\n',
             mentions: ['src/a.ts'],
             skills: ['review'],
             chats: ['chat-a'],
@@ -99,7 +100,7 @@ describe('a queued message taken back to edit', () => {
         };
 
         expect(takeBackIntoDraft(current, taken).draft).toEqual({
-            text: 'see @src/a.ts\n\nand @src/b.ts',
+            text: '$review see @src/a.ts\n\nand @src/b.ts',
             mentions: ['src/a.ts', 'src/b.ts'],
             skills: ['review'],
             chats: ['chat-a', 'chat-b'],
@@ -284,11 +285,17 @@ describe('a queued message taken back to edit', () => {
     });
 
     test('leaves the words of a reference that no number keeps out of a file mention', () => {
-        const above = { ...EMPTY_DRAFT, text: 'see #Plan', mentions: ['docs #Plan'], references: ['view-a'], referenceNames: { 'view-a': 'Plan' } };
+        const above = {
+            ...EMPTY_DRAFT,
+            text: 'see #Plan in @docs #Plan',
+            mentions: ['docs #Plan'],
+            references: ['view-a'],
+            referenceNames: { 'view-a': 'Plan' }
+        };
         const below = { ...EMPTY_DRAFT, text: '@docs #Old', mentions: ['docs'], references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
         const { draft } = joinDrafts(above, below);
 
-        expect(draft.text).toBe('see #Plan\n\n@docs Old');
+        expect(draft.text).toBe('see #Plan in @docs #Plan\n\n@docs Old');
         expect(shownIn(draft)).toEqual(['view-a']);
     });
 
@@ -299,6 +306,27 @@ describe('a queued message taken back to edit', () => {
         expect(two.text).toBe('    #Plan\n\n    #Plan 2');
         expect(shownIn(two)).toEqual(['a', 'b']);
         expect(shownIn(joinDrafts(two, plan('c', 'see #Plan')).draft)).toEqual(['a', 'b', 'c']);
+    });
+
+    test('gives a pick that was deleted no part in the join', () => {
+        const above = {
+            ...EMPTY_DRAFT,
+            text: 'see #Plan',
+            mentions: ['docs #Plan.md'],
+            references: ['a', 'b'],
+            referenceNames: { b: 'Plan', a: 'Plan' }
+        };
+
+        const below = { ...EMPTY_DRAFT, text: 'and #Plan in @docs #Plan.md', mentions: ['docs'], references: ['b'], referenceNames: { b: 'Plan' } };
+        const { draft } = joinDrafts(above, below);
+
+        expect(draft.text).toBe('see #Plan\n\nand #Plan 2 in @docs #Plan 2.md');
+        expect(shownIn(draft)).toEqual(['a', 'b', 'b']);
+        expect(draft.mentions).toEqual(['docs']);
+
+        const gone = joinDrafts({ ...above, references: ['c'], referenceNames: { c: 'Plan' }, text: 'nothing' }, below).draft;
+        expect(gone.references).toEqual(['b']);
+        expect(gone.referenceNames).toEqual({ b: 'Plan' });
     });
 
     test('ends where one name holds the other', () => {
@@ -313,6 +341,9 @@ describe('a queued message taken back to edit', () => {
         const plan = (id: string, text: string): ChatDraft => ({ ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: 'Plan' } });
         const open = joinDrafts({ ...EMPTY_DRAFT, text: '```\ncode' }, plan('a', 'see #Plan')).draft;
         expect(open.text).toBe('```\ncode\n\nsee Plan');
+
+        const sharp = { ...EMPTY_DRAFT, text: 'check #C# or #F#', references: ['a', 'b'], referenceNames: { a: 'C#', b: 'F#' } };
+        expect(joinDrafts({ ...EMPTY_DRAFT, text: '```\ncode' }, sharp).draft.text).toBe('```\ncode\n\ncheck C# or F#');
 
         const more = joinDrafts(plan('c', '#Plan\n\n```'), open).draft;
         expect(shownIn(more)).toEqual(['c']);
@@ -352,6 +383,20 @@ describe('a queued message taken back to edit', () => {
 
         expect(draft.referenceNames).toEqual({ one: 'A', two: 'B' });
         expect(count).toBeLessThan(20_000);
+    });
+
+    test('reads a long chain of names a bounded number of times, and points none at another view', () => {
+        const nameOf = (last: number): string => Array.from({ length: last + 1 }, (_, i) => `N${last - i}`).join(' #');
+        const ids = Array.from({ length: 120 }, (_, i) => `view-${i}`);
+        const referenceNames = Object.fromEntries(ids.map((id, i) => [id, nameOf(i)]));
+        const chain = { ...EMPTY_DRAFT, text: ids.map((id) => `#${referenceNames[id]}`).join('\n'), references: ids, referenceNames };
+        const readings = spyOn(composerMarkdown, 'parse');
+        const { draft } = joinDrafts({ ...EMPTY_DRAFT, text: `typed #${nameOf(120)}` }, chain);
+        const count = readings.mock.calls.length;
+        readings.mockRestore();
+
+        expect(count).toBeLessThan(20);
+        expect(shownIn(draft)).toEqual(ids.filter((id) => draft.references.includes(id)));
     });
 
     test('numbers a name against the ones a message from the queue was sent with', () => {
