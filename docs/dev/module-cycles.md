@@ -13,7 +13,7 @@ import { checkModuleCycles } from '@adecore/dev/module-cycles';
 checkModuleCycles({ root: resolve(import.meta.dirname, '..') });
 ```
 
-Then add `bun scripts/check-module-cycles.ts` to the `lint` script in `package.json`. `root` is the only option, the root of the git repository.
+Then add `bun scripts/check-module-cycles.ts` to the `lint` script in `package.json`. `root`, the root of the git repository, is the only field of `ModuleCycleOptions`.
 
 ## What counts as a module
 

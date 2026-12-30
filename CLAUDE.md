@@ -78,7 +78,7 @@ Bun workspaces: a package per folder in `packages/`, each published from its fol
 ## dev
 
 - `@adecore/dev` holds the scripts the apps would otherwise copy: functions with typed options, no `bin`, no dependencies, and `node:` APIs only. An app keeps a script of a few lines that calls one.
-- It is `private` until its first version is on npm. The commit that takes `private` off also drops the notes in `README.md` and `docs/dev/index.md` that it is not on npm, and turns `docs/dev/reference.md` into an `<ExportTable>`, which refuses a private package.
+- It is `private` until its first version is on npm. The commit that takes `private` off also drops the notes in `README.md`, `packages/dev/README.md` and `docs/dev/index.md` that it is not on npm, and turns `docs/dev/reference.md` into an `<ExportTable>`, which refuses a private package.
 
 ## Scripts and commits
 

@@ -14,7 +14,8 @@ const { KeyedSerializer } = await import('@adecore/utils/async'); assert.equal(n
     '@adecore/dev': `const { execFileSync } = await import('node:child_process'); const { mkdtempSync, writeFileSync } = await import('node:fs');
 const { checkModuleCycles } = await import('@adecore/dev/module-cycles');
 const repository = mkdtempSync('module-cycles-'); execFileSync('git', ['init', '--quiet'], { cwd: repository });
-writeFileSync(repository + '/one.ts', "import './two';"); checkModuleCycles({ root: repository }); assert.equal(process.exitCode ?? 0, 0);
+writeFileSync(repository + '/one.ts', "import './two';"); writeFileSync(repository + '/two.ts', ''); execFileSync('git', ['add', '--force', '.'], { cwd: repository });
+checkModuleCycles({ root: repository }); assert.equal(process.exitCode ?? 0, 0);
 writeFileSync(repository + '/two.ts', "import './one';"); checkModuleCycles({ root: repository }); assert.equal(process.exitCode, 1); process.exitCode = 0;`,
     '@adecore/service': `const service = await import('@adecore/service');
 const spec = { label: 'com.example.worker', description: 'Example worker', program: process.execPath, args: [], environment: {}, workingDirectory: process.cwd(), logFile: '/tmp/example.log' };
