@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
-import { cancellableTimeout, unrefTimeout, wait, type Timer } from './async.ts';
+import { cancellableTimeout, mapLimited, unrefTimeout, wait, type Timer } from './async.ts';
 
 afterEach(() => {
     jest.useRealTimers();
@@ -28,6 +28,37 @@ describe('wait', () => {
         await waited;
 
         expect(removing.mock.calls.map(([type]) => type)).toEqual(['abort']);
+    });
+});
+
+describe('mapLimited', () => {
+    test('runs at most so many at once and answers in order', async () => {
+        let running = 0;
+        let most = 0;
+
+        const doubled = await mapLimited([1, 2, 3, 4, 5, 6, 7], 3, async (value) => {
+            running++;
+            most = Math.max(most, running);
+            await Promise.resolve();
+            running--;
+
+            return value * 2;
+        });
+
+        expect(doubled).toEqual([2, 4, 6, 8, 10, 12, 14]);
+        expect(most).toBe(3);
+    });
+
+    test('rejects with the first failure', async () => {
+        const failing = mapLimited([1, 2, 3], 2, async (value) => {
+            if (value === 2) {
+                throw new Error('two');
+            }
+
+            return value;
+        });
+
+        await expect(failing).rejects.toThrow('two');
     });
 });
 

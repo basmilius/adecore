@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /* The apps that use the library, which its code, readmes and docs never name. */
-export const APP_NAMES = /ruimte|aftermotion|solvidi|command[ -]center|zegel|observatory/i;
+export const APP_NAMES = /ruimte|aftermotion|solvidi|command[ -]center|zegel|observatory|house[ -]studio|meteocons/i;
 
 /* Declares the test over the sources and the readme of the package whose `src/boundary.test.ts` has this `import.meta.url`. */
 export function testNamesNoApp(url: string): void {

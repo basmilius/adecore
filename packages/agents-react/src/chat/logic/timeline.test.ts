@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, mock, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { HOST_TASK_ORIGIN, notResumedNote } from '@adecore/agent-contracts';
 import i18next from 'i18next';
@@ -1294,6 +1294,24 @@ describe('a run of calls the host draws as a card', () => {
 
         expect(rows.map((row) => row.kind)).toEqual(['work-card', 'assistant', 'work-card', 'work', 'work-card', 'work']);
         expect(latestCardOf(rows)).toBe('card-4');
+    });
+
+    test('leaves the calls as lines when the card fails to say whether it takes them', () => {
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        const takes = (): boolean => {
+            throw new Error('broken');
+        };
+
+        try {
+            const broken = { ...options, toolLooks: [{ ...looks[0]!, runCard: { ...card, takes } }] };
+            const rows = deriveTimelineRows([at('1', 'mcp__orbit__state'), reply, at('2', 'mcp__orbit__act')], broken);
+
+            expect(rows.map((row) => row.kind)).toEqual(['work', 'assistant', 'work']);
+            expect(logged).toHaveBeenCalledTimes(1);
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     test('leaves out the answered requests to run its calls', () => {

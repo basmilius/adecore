@@ -249,6 +249,7 @@ export default {
             sql: 'SQL INSERT-statements',
             list: 'Waarden met komma’s'
         },
+        selectionActionFailed: 'Kon de selectie niet gebruiken',
         copyPreviews: {
             title_one: 'Een waarde is afgekapt gekopieerd',
             title_other: '{{formatted}} waarden zijn afgekapt gekopieerd',
@@ -279,6 +280,7 @@ export default {
         dismiss: 'Sluiten',
         changed: 'De tabel is gewijzigd. Laad opnieuw om dit te zien.',
         unapplied: 'Pas de tekst in het geopende veld eerst toe of draai die terug.',
+        duplicateTooLarge: 'Deze rijen zijn samen te groot om te dupliceren. Kies minder rijen.',
         outside: {
             table: '{{name}} heeft deze tabel gewijzigd.',
             database: '{{name}} heeft deze database gewijzigd.',
@@ -288,8 +290,15 @@ export default {
             edits_other: 'Je {{formatted}} bewerkingen staan er nog.',
             updated: 'Bijgewerkt door {{name}}, {{time}}',
             conflict: 'Er is niets opgeslagen. Rij {{row}} is intussen gewijzigd: {{values}}.',
+            moreColumns_one: 'nog {{formatted}} kolom',
+            moreColumns_other: 'nog {{formatted}} kolommen',
             useTheirs: 'Hun waarde gebruiken',
             keepMine: 'Mijn waarde houden',
+            unchecked: 'Er is niets opgeslagen. De tabel blijft veranderen.',
+            overwrite: 'Overschrijven',
+            overwrites: 'Overschrijven slaat al je bewerkingen op over nieuwere heen.',
+            overwritesAndDeletes_one: 'Overschrijven slaat al je bewerkingen op over nieuwere heen en verwijdert {{formatted}} rij.',
+            overwritesAndDeletes_other: 'Overschrijven slaat al je bewerkingen op over nieuwere heen en verwijdert {{formatted}} rijen.',
             compare: 'Vergelijken',
             compareTitle: 'Rij {{row}}',
             compareMore: 'Meer tonen',

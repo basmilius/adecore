@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ChatScopeContext } from '../scope';
+import { testScope } from '../scope.fixture.test';
 import { limitGroups } from './limit-groups';
+import { LimitCards } from './LimitCards';
 import { AccountLimitsList, LimitsList, WindowMeter } from './LimitsList';
 
 const NOW = 1_800_000_000_000;
@@ -76,6 +79,41 @@ test('a window past its reset is drawn empty, with no reset time and no pace', (
         expect(html).not.toContain('Resets');
         expect(html).not.toContain('even pace');
     }
+});
+
+test('after a failed read a window past its reset keeps the use it was last read at, with no reset time and no pace', () => {
+    const spent = entry('claude', {
+        ...failed,
+        windows: [{ id: 'session', kind: 'session', label: 'Session', used: 0.95, durationMs: 18_000_000, resetsAt: NOW - 60_000 }]
+    });
+    const limits: UsageLimitsSnapshot = { providers: [spent] };
+    const groups = limitGroups(limits, null);
+
+    const views = [
+        renderToStaticMarkup(<LimitsList limits={limits} now={NOW} />),
+        renderToStaticMarkup(<AccountLimitsList groups={groups} now={NOW} folded={new Set()} onFoldedChange={() => {}} />),
+        renderToStaticMarkup(
+            <ChatScopeContext value={testScope('limits-list-test')}>
+                <LimitCards groups={groups} now={NOW} />
+            </ChatScopeContext>
+        )
+    ];
+
+    for (const html of views) {
+        expect(html).toContain('Last known numbers');
+        expect(html).toContain('Session, 95% used');
+        expect(html).not.toContain('Resets');
+        expect(html).not.toContain('even pace');
+    }
+});
+
+test('a folded account shows how old its numbers are once nobody read them for a while', () => {
+    const groups = limitGroups({ providers: [entry('claude'), entry('work', { checkedAt: NOW - 2 * 86_400_000 })] }, null);
+    const folded = new Set(['claude:claude', 'claude:work']);
+    const html = renderToStaticMarkup(<AccountLimitsList groups={groups} now={NOW} folded={folded} onFoldedChange={() => {}} />);
+
+    expect(html.match(/ago/g)).toHaveLength(1);
+    expect(html.slice(html.indexOf('Work'))).toContain('2d ago');
 });
 
 test('numbers older than ten minutes say they may be out of date', () => {

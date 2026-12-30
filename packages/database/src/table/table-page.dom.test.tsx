@@ -12,6 +12,7 @@ import {
     find,
     findAll,
     focus,
+    MOD,
     mount,
     perform,
     press,
@@ -190,6 +191,47 @@ describe('the page of a table', () => {
         expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
+    test('shows no total while the page on screen is of other filters than the ones that failed', async () => {
+        expect(find('footer').textContent).toContain('of 2');
+        fail('rows', 'The rows failed.');
+        await typeFilter('id > 1');
+        await waitFor(() => expect(text()).toContain('The rows failed.'));
+        expect(find('footer').textContent).toContain('Rows 1 to 2');
+        expect(find('footer').textContent).not.toContain('of 2');
+    });
+
+    test('lets go of the selected cells and columns once another set of columns is there', async () => {
+        const selection = (): string | null => find('[role=grid]').getAttribute('aria-activedescendant');
+        await click(findAll('[role=columnheader]')[1]!);
+        expect(selection()).not.toBeNull();
+        await showRows(pageOf([[2, 'Grace']]));
+        expect(selection()).not.toBeNull();
+
+        await showRows(pageOf([[2, 'Main Street']], 'address'));
+        expect(selection()).toBeNull();
+
+        await focus(find('[role=grid]'));
+        await press(find('[role=grid]'), 'ArrowDown');
+        expect(selection()).not.toBeNull();
+        await showRows(pageOf([[2, 'Grace']]));
+        expect(selection()).toBeNull();
+    });
+
+    test('filters on the column of every picked row, also when the menu opens on the cell with the focus', async () => {
+        await showRows(
+            pageOf([
+                [1, 'Ada'],
+                [2, 'Linus'],
+                [3, 'Grace']
+            ])
+        );
+        await click(findAll('[role=rowheader]')[0]!);
+        await click(findAll('[role=rowheader]')[2]!, MOD);
+        await contextMenu(cellWith('1'));
+        expect(byText('[role=menuitem]', 'Filter on id IN (1, 3)')).toBeDefined();
+        expect(byText('[role=menuitem]', /^Duplicate 2 rows/)).toBeDefined();
+    });
+
     test('counts nothing and goes nowhere while the page on screen is of other filters than the ones that failed', async () => {
         recorded.respond('rows', () => ({ ...pageOf([[1, 'Ada']]), hasMore: true }));
         await refresh();
@@ -197,13 +239,13 @@ describe('the page of a table', () => {
         fail('rows', 'The rows failed.');
         await typeFilter('id > 1');
         await waitFor(() => expect(text()).toContain('The rows failed.'));
-        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect(findAll('[aria-label="Count rows"]')).toEqual([]);
         expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
 
         recorded.respond('rows', () => ({ ...pageOf([[2, 'Grace']]), hasMore: true }));
         const release = hold('rows');
         await click(byText('button', 'Try again'));
-        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect(findAll('[aria-label="Count rows"]')).toEqual([]);
         expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
         await release();
         await waitFor(() => expect(cells()).toEqual(['2', 'Grace']));
@@ -240,6 +282,72 @@ describe('the page of a table', () => {
         await release();
         expect(cells()).toHaveLength(6);
         expect(cells()).toContain('Grace');
+    });
+
+    test('says nothing of a copy that fails after a person reverted', async () => {
+        await showRows(pageOf([[1, { kind: 'longText', preview: 'cut', length: 9000 }]]));
+        const gate = Promise.withResolvers<{ value: string }>();
+        recorded.respond('cell', () => gate.promise as never);
+        await contextMenu(cellWith('1'));
+        await click(byText('[role=menuitem]', /^Duplicate row/));
+        await click(byLabel('Add row'));
+        await revertAll();
+        await perform(() => gate.reject(new Error('The value failed.')));
+        expect(text()).not.toContain('The value failed.');
+    });
+
+    test('reads four cut off cells of the rows it copies at a time, and none when together they are too large', async () => {
+        const cutRows = (length: number) => pageOf(Array.from({ length: 6 }, (_, index) => [index + 1, { kind: 'longText' as const, preview: 'cut', length }]));
+
+        const duplicateAll = async (): Promise<void> => {
+            await click(findAll('[role=rowheader]')[0]!);
+            await click(findAll('[role=rowheader]')[5]!, { shiftKey: true });
+            await contextMenu(findAll('[role=rowheader]')[0]!);
+            await click(byText('[role=menuitem]', /^Duplicate 6 rows/));
+        };
+
+        await showRows(cutRows(9000));
+        recorded.respond('cell', () => ({ value: 'cut whole' }));
+        const release = hold('cell');
+        await duplicateAll();
+        expect(recorded.of('cell')).toHaveLength(4);
+        await release();
+        await waitFor(() => expect(cells()).toHaveLength(24));
+        expect(recorded.of('cell')).toHaveLength(6);
+
+        await revertAll();
+        await showRows(cutRows(5_000_000));
+        await duplicateAll();
+        expect(text()).toContain('too large to duplicate');
+        expect(cells()).toHaveLength(12);
+        expect(recorded.of('cell')).toHaveLength(6);
+    });
+
+    test('copies no row at all when its values turn out larger than the page said', async () => {
+        await showRows(pageOf(Array.from({ length: 4 }, (_, index) => [index + 1, { kind: 'longText', preview: 'cut', length: 2000 }])));
+        const grown = 'x'.repeat(4_500_000);
+        recorded.respond('cell', () => ({ value: grown }));
+        await click(findAll('[role=rowheader]')[0]!);
+        await click(findAll('[role=rowheader]')[3]!, { shiftKey: true });
+        await contextMenu(findAll('[role=rowheader]')[0]!);
+        await click(byText('[role=menuitem]', /^Duplicate 4 rows/));
+        await waitFor(() => expect(text()).toContain('too large to duplicate'));
+        expect(cells()).toHaveLength(8);
+    });
+
+    test('starts a Shift click on a row number over once another set of columns is there', async () => {
+        const rowsOf = (name: string) =>
+            pageOf(
+                Array.from({ length: 4 }, (_, index) => [index + 1, `row ${index + 1}`]),
+                name
+            );
+
+        const picked = (): string[] => findAll('[role=row][aria-selected=true]').map((row) => row.getAttribute('aria-rowindex')!);
+        await showRows(rowsOf('name'));
+        await click(findAll('[role=rowheader]')[0]!);
+        await showRows(rowsOf('address'));
+        await click(findAll('[role=rowheader]')[3]!, { shiftKey: true });
+        expect(picked()).toEqual(['5']);
     });
 
     test('sends its changes once for two clicks in the same moment', async () => {
@@ -481,6 +589,55 @@ describe('the page of a table', () => {
         });
     });
 
+    test('names three columns of a conflict and compares them all', async () => {
+        const names = ['street', 'zip', 'city', 'country', 'phone'];
+        const columns = [customers.columns[0]!, ...names.map((name) => ({ ...customers.columns[1]!, name }))];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows({ ...pageOf([[1, ...names]]), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })) });
+
+        for (const name of names) {
+            await edit(name, `my ${name}`);
+        }
+
+        recorded.respond('cell', ({ column }) => ({ value: `their ${column}` }));
+        await rowsChanged();
+        await submit();
+        await waitFor(() =>
+            expect(text()).toContain("changed in the meantime: street = 'their street', zip = 'their zip', city = 'their city', 2 more columns.")
+        );
+
+        await click(byText('button', 'Compare'));
+        expect(findAll('[role=dialog] h3').map((heading) => heading.textContent)).toEqual(names);
+    });
+
+    test('is saved without a question when somebody else set the boolean to the same value', async () => {
+        const columns = [customers.columns[0]!, { ...customers.columns[1]!, name: 'active', kind: 'boolean' as const, type: 'BOOLEAN' }];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows({ ...pageOf([[1, 0]]), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })) });
+        await edit('0', 'true');
+        recorded.respond('cell', () => ({ value: 1 }));
+        await rowsChanged();
+        await submit();
+        await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { active: true } }]]));
+    });
+
+    test('draws NULL apart from a text that reads the same when two values are compared', async () => {
+        const columns = [customers.columns[0]!, { ...customers.columns[1]!, nullable: true }];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows(pageOf([[1, 'x'.repeat(100)]]));
+        await contextMenu(findAll('[role=gridcell]')[1]!);
+        await click(byText('[role=menuitem]', /^Set NULL/));
+        recorded.respond('cell', () => ({ value: `NULL${'y'.repeat(100)}` }));
+        await rowsChanged();
+        await submit();
+        await click(await waitFor(() => byText('button', 'Compare')));
+
+        const side = (name: string): HTMLElement => find(`[role=dialog] [aria-label="name, ${name}"]`);
+        expect(side('Mine').textContent).toBe('NULL');
+        expect(side('Mine').querySelector('.text-text-faint')).not.toBeNull();
+        expect(side('Theirs').querySelector('.text-text-faint')).toBeNull();
+    });
+
     describe('with a preview of a value', () => {
         const cut = pageOf([[1, { kind: 'longText', preview: 'cut', length: 5 }]]);
 
@@ -581,6 +738,23 @@ describe('the page of a table', () => {
             const shown = (side: string): string => find(`[role=dialog] [aria-label="name, ${side}"]`).textContent!;
             expect(shown('Theirs')).toBe(`…${'x'.repeat(200)}outside`);
             expect(shown('Mine')).toBe(`…${'x'.repeat(200)}mine`);
+        });
+
+        test('is cut between two characters, never in one', async () => {
+            const start = `${'x'.repeat(5)}😀${'y'.repeat(199)}`;
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: `${start}original` }));
+            await openField();
+            await type(editor(), `${start}${'z'.repeat(99_798)}😀end`);
+            await apply();
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: `${start}outside` }));
+            await submit();
+            await click(await waitFor(() => byText('button', 'Compare')));
+
+            const shown = (side: string): string => find(`[role=dialog] [aria-label="name, ${side}"]`).textContent!;
+            expect(shown('Theirs')).toBe(`…😀${'y'.repeat(199)}outside`);
+            expect(shown('Mine')).toBe(`…😀${'y'.repeat(199)}${'z'.repeat(99_798)}…`);
         });
 
         test('can be compared to its end, also when only the edit is long', async () => {
@@ -733,6 +907,15 @@ describe('the page of a table', () => {
             await click(findAll(`${FIELDS} button[aria-label="More actions"]`)[0]!);
             await click(byText('[role=menuitem]', 'Set DEFAULT'));
             expect(editor().value).toBe('mine\nstill');
+        });
+
+        test('keeps DEFAULT off in the menu around its field until it is reverted', async () => {
+            await contextMenu(byLabel('Hide full value'));
+            const item = (): string | null => byText('[role=menuitem]', 'Set DEFAULT').getAttribute('aria-disabled');
+            expect(item()).toBe('true');
+
+            await click(findAll(`${FIELDS} button`).find((button) => button.textContent === 'Revert')!);
+            expect(item()).not.toBe('true');
         });
 
         test('lets go once it is reverted', async () => {

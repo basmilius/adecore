@@ -85,6 +85,11 @@ describe('formatCopy json', () => {
         expect(formatCopy('json', { columns: [{ name: 'doc', kind: 'json' }], rows: [[doc]] })).toContain(`"doc": ${doc}`);
     });
 
+    test('numbers a repeated name, past the names that are there already', () => {
+        const columns = ['id', 'id', 'id_2', 'id'].map((name) => ({ name, kind: 'integer' as const }));
+        expect(JSON.parse(formatCopy('json', { columns, rows: [[1, 7, 8, 9]] }))).toEqual([{ id: 1, id_3: 7, id_2: 8, id_4: 9 }]);
+    });
+
     test('is [] for no rows', () => {
         expect(formatCopy('json', { columns: input.columns, rows: [] })).toBe('[]');
     });

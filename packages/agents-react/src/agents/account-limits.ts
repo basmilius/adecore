@@ -15,6 +15,11 @@ export function currentWindow(window: UsageWindow, now: number): UsageWindow {
     return window.resetsAt === null || window.resetsAt > now ? window : { ...window, used: 0, resetsAt: null };
 }
 
+/* A window as it was last read. A reset time that has passed is left out, and the pace with it. */
+export function lastKnownWindow(window: UsageWindow, now: number): UsageWindow {
+    return window.resetsAt === null || window.resetsAt > now ? window : { ...window, resetsAt: null };
+}
+
 /* The numbers were read, and no window of the plan is spent. An account never read has no known room. */
 function hasRoom(entry: UsageLimitsProvider | null, now: number): entry is UsageLimitsProvider {
     return (

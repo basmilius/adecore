@@ -13,7 +13,7 @@
 
 ## What it leaves to the app
 
-The theme ships a neutral blue accent, and the app sets its own. The app switches light and dark with `data-theme` on `<html>`. The app owns its i18next instance and its languages, and hands the formatters the language and region through a format source. Routing, data, persistence and the commands behind a menu item stay in the app; the components only report what a person did.
+The theme ships a neutral blue accent, and the app sets its own. The app switches light and dark with `data-theme` on `<html>`, or leaves the attribute and a person's pick to [`createThemeStore`](/ui/utilities/theme-preference). The app owns its i18next instance and its languages, and hands the formatters the language and region through a format source. Routing, data, persistence and the commands behind a menu item stay in the app; the components only report what a person did.
 
 ## Entry points
 

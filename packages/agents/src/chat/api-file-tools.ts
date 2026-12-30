@@ -6,7 +6,10 @@ import type { ApiToolCall, ApiToolResult } from './api-tools.ts';
 
 /* The most one tool answers the model with. */
 export const MAX_OUTPUT_BYTES = 6000;
-const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_PATH_LENGTH = 1024;
+/* The last line `read_file` can start at. */
+export const MAX_READ_OFFSET = 100_000;
 const VISIBLE_DOTFILES = new Set(['.gitignore', '.gitattributes', '.editorconfig']);
 const PROTECTED_NAMES = /^(?:credentials?(?:\..*)?|secrets?(?:\..*)?|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore))$/i;
 
@@ -38,15 +41,21 @@ interface CheckedPath {
     path: string;
 }
 
-async function checkedPath(cwd: string, path: string, signal?: AbortSignal, create = false): Promise<CheckedPath> {
-    signal?.throwIfAborted();
-    if (!path || isAbsolute(path) || path.includes('\\') || path.includes('\0') || Buffer.byteLength(path) > 1024) {
-        throw new Error('Use a relative project path of at most 1024 bytes.');
+/* The names a path goes through; throws for a path the tools refuse whatever is on disk. */
+function permittedParts(path: string): string[] {
+    if (!path || isAbsolute(path) || path.includes('\\') || path.includes('\0') || Buffer.byteLength(path) > MAX_PATH_LENGTH) {
+        throw new Error(`Use a relative project path of at most ${MAX_PATH_LENGTH} bytes.`);
     }
     const parts = path.split('/').filter((part) => part !== '' && part !== '.');
     if (parts.some((part) => part === '..' || !permittedName(part))) {
         throw new Error('Parent traversal, hidden state, and credential files are unavailable.');
     }
+    return parts;
+}
+
+async function checkedPath(cwd: string, path: string, signal?: AbortSignal, create = false): Promise<CheckedPath> {
+    signal?.throwIfAborted();
+    const parts = permittedParts(path);
     const root = await realpath(cwd);
     let target = root;
     for (const [index, part] of parts.entries()) {
@@ -167,28 +176,56 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
     return JSON.stringify({ path: checked.path, entries, truncated });
 }
 
+function linesOf(text: string): string[] {
+    const plain = withLineFeeds(withoutByteOrderMark(text));
+    const lines = plain === '' ? [] : plain.split('\n');
+    if (plain.endsWith('\n')) {
+        lines.pop();
+    }
+    return lines;
+}
+
+/* What `read_file` answers for the lines from `offset` up to `end`. */
+function pageOf(path: string, lines: readonly string[], offset: number, end: number): string {
+    return JSON.stringify({
+        path,
+        offset,
+        totalLines: lines.length,
+        content: lines.slice(offset, end).join('\n'),
+        nextOffset: end < lines.length ? end : null,
+        truncated: end < lines.length,
+        ...(end < lines.length ? { notice: 'Partial file. Continue Read at nextOffset to read the remaining lines.' } : {})
+    });
+}
+
+/*
+ * Whether `read_file` takes this path and can page through a whole file of these bytes. It refuses a large file, a
+ * binary one and a line that fits no answer. Any line may start a page, so each of them has to be a valid offset.
+ */
+export function readsWhole(path: string, bytes: Uint8Array): boolean {
+    if (bytes.length > MAX_FILE_BYTES) {
+        return false;
+    }
+    try {
+        permittedParts(path);
+        const lines = linesOf(textFromBytes(bytes));
+        return (
+            lines.length - 1 <= MAX_READ_OFFSET && lines.every((_line, index) => Buffer.byteLength(pageOf(path, lines, index, index + 1)) <= MAX_OUTPUT_BYTES)
+        );
+    } catch {
+        return false;
+    }
+}
+
 async function readFile(cwd: string, path: string, offset: number, limit = 100, signal?: AbortSignal): Promise<string> {
     const checked = await checkedPath(cwd, path, signal);
     const snapshot = await readSnapshot(checked, signal);
-    const text = withLineFeeds(withoutByteOrderMark(snapshot.text));
-    const lines = text === '' ? [] : text.split('\n');
-    if (text.endsWith('\n')) {
-        lines.pop();
-    }
+    const lines = linesOf(snapshot.text);
     if (offset > lines.length) {
         throw new Error(`The line offset exceeds the file's ${lines.length} lines.`);
     }
     let end = Math.min(offset + limit, lines.length);
-    const result = () =>
-        JSON.stringify({
-            path: checked.path,
-            offset,
-            totalLines: lines.length,
-            content: lines.slice(offset, end).join('\n'),
-            nextOffset: end < lines.length ? end : null,
-            truncated: end < lines.length,
-            ...(end < lines.length ? { notice: 'Partial file. Continue Read at nextOffset to read the remaining lines.' } : {})
-        });
+    const result = () => pageOf(checked.path, lines, offset, end);
     while (Buffer.byteLength(result()) > MAX_OUTPUT_BYTES && end > offset) {
         end--;
     }

@@ -118,7 +118,10 @@ export interface ImportRequest {
 
 /* Who changed a database outside the views, as a table names them to the person who has it open. */
 export interface ChangeAuthor {
+    /* Tells two authors with the same name apart, and keeps one author together under a new name. Without it the name decides. */
+    readonly id?: string;
     readonly name: string;
+
     /* Shows what they did, such as the conversation it came from; the name is a button then. */
     open?(): void;
 }

@@ -213,6 +213,20 @@ exports[`the public API ./host exports these names 1`] = `
 ]
 `;
 
+exports[`the public API ./mcp exports these names 1`] = `
+[
+  "listenForTools",
+  "refusalResult",
+  "servedTool",
+  "toolHandler",
+  "type ServedTool",
+  "type ToolContent",
+  "type ToolHandler",
+  "type ToolListener",
+  "type ToolServerOptions",
+]
+`;
+
 exports[`the public API ./providers exports these names 1`] = `
 [
   "AccountError",

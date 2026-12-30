@@ -1,3 +1,4 @@
+import { escapeRegExp } from '@adecore/utils/text';
 import { replaceWithCaseRespect } from './preserve-case.ts';
 import { clampInteger } from './rope.ts';
 
@@ -30,10 +31,6 @@ export interface FindMatch {
 
 /* Part of a word, to a whole word search and to the word at a caret alike, so the search finds the word it was given. */
 export const wordCharacter = /[\p{L}\p{N}\p{M}\p{Pc}$]/u;
-
-export function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 export function splitsSurrogate(text: { charAt(offset: number): string }, offset: number): boolean {
     return /[\ud800-\udbff]/.test(text.charAt(offset - 1)) && /[\udc00-\udfff]/.test(text.charAt(offset));

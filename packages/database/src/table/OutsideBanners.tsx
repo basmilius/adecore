@@ -1,5 +1,6 @@
 import { Banner, Button, Dialog, ScrollArea } from '@adecore/ui';
 import { formatClock, formatNumber } from '@adecore/ui/format';
+import clsx from 'clsx';
 import { CircleAlert, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +18,9 @@ const NAME = '\u0000';
 
 // Enough to recognize a value by, while a whole text or file would push the table out of view.
 const SHOWN_CHARACTERS = 80;
+
+// The banner stays a few lines at most, however many columns two people changed. Compare shows them all.
+const SHOWN_COLUMNS = 3;
 
 // Two long values are shown from a little before where they part, a piece at a time.
 const SHARED_CHARACTERS = 200;
@@ -95,12 +99,15 @@ export function ConflictBanner({ conflict, mine, onUseTheirs, onKeepMine }: Conf
     const { t } = useTranslation('database');
     const [comparing, setComparing] = useState(false);
     const theirs = Object.entries(conflict.theirs).map(([column, value]) => ({ column, value, text: valueText(value) }));
-    const values = theirs.map(({ column, text }) => `${column} = ${shorten(text, SHOWN_CHARACTERS)}`).join(', ');
+    const shown = theirs.slice(0, SHOWN_COLUMNS).map(({ column, text }) => `${column} = ${shorten(text, SHOWN_CHARACTERS)}`);
+    const left = theirs.length - shown.length;
+    const values = [...shown, ...(left === 0 ? [] : [t('table.outside.moreColumns', { count: left, formatted: formatNumber(left) })])].join(', ');
+    const cut = left > 0 || theirs.some(({ column, text }) => text.length > SHOWN_CHARACTERS || comparedText(mine[column]).length > SHOWN_CHARACTERS);
     const row = describeKey(conflict.key);
 
     return (
         <Banner icon={CircleAlert} tone="error" message={t('table.outside.conflict', { row, values })} className="shrink-0 pt-2">
-            {theirs.some(({ column, text }) => text.length > SHOWN_CHARACTERS || comparedText(mine[column]).length > SHOWN_CHARACTERS) && (
+            {cut && (
                 <Button size="xs" onClick={() => setComparing(true)}>
                     {t('table.outside.compare')}
                 </Button>
@@ -125,26 +132,61 @@ export function ConflictBanner({ conflict, mine, onUseTheirs, onKeepMine }: Conf
     );
 }
 
+interface UncheckedBannerProps {
+    deletes: number;
+    onRetry(): void;
+    onOverwrite(): void;
+}
+
+/* The table changed during every check, so nobody knows whether the edited cells still hold what the page showed. */
+export function UncheckedBanner({ deletes, onRetry, onOverwrite }: UncheckedBannerProps) {
+    const { t } = useTranslation('database');
+
+    const consequence =
+        deletes === 0 ? t('table.outside.overwrites') : t('table.outside.overwritesAndDeletes', { count: deletes, formatted: formatNumber(deletes) });
+
+    return (
+        <Banner icon={CircleAlert} tone="error" message={`${t('table.outside.unchecked')} ${consequence}`} className="shrink-0 pt-2">
+            <Button size="xs" onClick={onRetry}>
+                {t('table.retry')}
+            </Button>
+            <Button size="xs" onClick={onOverwrite}>
+                {t('table.outside.overwrite')}
+            </Button>
+        </Banner>
+    );
+}
+
 interface ComparisonProps {
     column: string;
     theirs: EditValue;
     mine: EditValue | undefined;
 }
 
-function comparedText(value: EditValue | undefined): string {
+/* The word for a value that has no text of its own, or `null` for one that has. */
+function wordOf(value: EditValue | undefined): 'NULL' | 'DEFAULT' | null {
     if (value === undefined || (value !== null && typeof value === 'object' && value.kind === 'default')) {
         return 'DEFAULT';
     }
 
-    return value === null ? 'NULL' : draftOf(value);
+    return value === null ? 'NULL' : null;
+}
+
+function comparedText(value: EditValue | undefined): string {
+    return wordOf(value) ?? draftOf(value ?? null);
+}
+
+/* The nearest place at or before `index` to cut a text without leaving half of a surrogate pair. */
+function cutBefore(text: string, index: number): number {
+    return /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(text.slice(Math.max(0, index - 1), index + 1)) ? index - 1 : index;
 }
 
 function Comparison({ column, theirs, mine }: ComparisonProps) {
     const { t } = useTranslation('database');
     const [shown, setShown] = useState(COMPARED_CHARACTERS);
     const sides = [
-        { label: t('table.outside.theirs'), text: comparedText(theirs) },
-        { label: t('table.outside.mine'), text: comparedText(mine) }
+        { label: t('table.outside.theirs'), text: comparedText(theirs), word: wordOf(theirs) },
+        { label: t('table.outside.mine'), text: comparedText(mine), word: wordOf(mine) }
     ];
     const [first, second] = sides.map((side) => side.text) as [string, string];
     let shared = 0;
@@ -153,13 +195,13 @@ function Comparison({ column, theirs, mine }: ComparisonProps) {
         shared++;
     }
 
-    const from = Math.max(0, shared - SHARED_CHARACTERS);
+    const from = cutBefore(first, Math.max(0, shared - SHARED_CHARACTERS));
 
     return (
         <section className="flex min-w-0 flex-col gap-1.5">
             <h3 className={`${CODE_TEXT} text-text`}>{column}</h3>
             <div className="grid min-w-0 grid-cols-2 gap-3">
-                {sides.map(({ label, text }) => (
+                {sides.map(({ label, text, word }) => (
                     <div key={label} className="flex min-w-0 flex-col gap-1">
                         <span className="text-xs text-text-muted">{label}</span>
                         <ScrollArea
@@ -167,9 +209,15 @@ function Comparison({ column, theirs, mine }: ComparisonProps) {
                             className="max-h-64 grow rounded-lg border border-border bg-surface"
                             viewportClassName={`p-2 ${CODE_TEXT} break-words whitespace-pre-wrap text-text`}
                         >
-                            {from > 0 && '…'}
-                            {text.slice(from, from + shown)}
-                            {text.length > from + shown && '…'}
+                            {word === null ? (
+                                <>
+                                    {from > 0 && '…'}
+                                    {text.slice(from, cutBefore(text, from + shown))}
+                                    {text.length > from + shown && '…'}
+                                </>
+                            ) : (
+                                <span className={clsx('text-text-faint', word === 'DEFAULT' && 'italic')}>{word}</span>
+                            )}
                         </ScrollArea>
                     </div>
                 ))}

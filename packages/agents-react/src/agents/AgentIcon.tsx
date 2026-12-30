@@ -16,14 +16,23 @@ const BUILT_IN_MARKS: Partial<Record<AgentKind, AgentMark>> = {
     copilot: siGithubcopilot
 };
 
-export function AgentIcon({ kind, size = 14, className }: { kind: AgentKind; size?: number; className?: string }) {
+interface AgentIconProps {
+    kind: AgentKind;
+    size?: number;
+    className?: string;
+
+    /* Hides the mark from a screen reader, for where the agent's name stands beside it. */
+    decorative?: boolean;
+}
+
+export function AgentIcon({ kind, size = 14, className, decorative = false }: AgentIconProps) {
     const mark = useChatHost().agentMarks?.[kind] ?? BUILT_IN_MARKS[kind];
 
     if (!mark) {
         return <Icon icon={Bot} size={size} className={className} />;
     }
 
-    return <MarkGlyph mark={mark} size={size} className={className} />;
+    return <MarkGlyph mark={mark} size={size} className={className} decorative={decorative} />;
 }
 
 /* A mark in the current text color; `decorative` hides it from a screen reader where a label beside it says the same. */

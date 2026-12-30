@@ -104,13 +104,40 @@ function toCsv({ columns, rows }: CopyInput): string {
     );
 }
 
+/* The names with a number behind each repeated one, as an export writes them, since a JSON reader keeps one value per key. */
+function uniqueNames(columns: readonly CopyColumn[]): string[] {
+    const taken = new Set(columns.map((column) => column.name));
+    const seen = new Set<string>();
+
+    return columns.map(({ name }) => {
+        if (!seen.has(name)) {
+            seen.add(name);
+
+            return name;
+        }
+
+        let number = 2;
+
+        while (taken.has(`${name}_${number}`)) {
+            number++;
+        }
+
+        const unique = `${name}_${number}`;
+        taken.add(unique);
+
+        return unique;
+    });
+}
+
 function toJson({ columns, rows }: CopyInput): string {
     if (rows.length === 0) {
         return '[]';
     }
 
+    const names = uniqueNames(columns);
+
     const objects = rows.map((row) => {
-        const fields = columns.map((column, index) => `    ${JSON.stringify(column.name)}: ${jsonOf(row[index] ?? null, column.kind)}`);
+        const fields = columns.map((column, index) => `    ${JSON.stringify(names[index])}: ${jsonOf(row[index] ?? null, column.kind)}`);
 
         return `  {\n${fields.join(',\n')}\n  }`;
     });

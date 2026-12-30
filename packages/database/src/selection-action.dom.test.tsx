@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { shortcut } from '@adecore/ui';
 import type { DatabaseSelection, DatabaseSelectionAction } from './actions.ts';
 import type { Connection } from './client/types.ts';
 import { QueryConsole } from './console/QueryConsole.tsx';
+import { DataGrid } from './grid/DataGrid.tsx';
+import type { GridSelection } from './selection-action.ts';
 import { TableView } from './table/TableView.tsx';
 import {
     byLabel,
@@ -167,6 +169,75 @@ describe("the app's action on what is selected in a database view", () => {
 
         expect(taken.map(({ selection }) => selection.kind === 'rows' && selection.rowCount)).toEqual([1]);
         expect(taken[0]!.anchor.getAttribute('role')).toBe('gridcell');
+    });
+
+    test('shows why it failed', async () => {
+        const failing: DatabaseSelectionAction = {
+            ...action,
+            run: async () => {
+                throw new Error('The chat is gone.');
+            }
+        };
+        const grid = await showTable(failing);
+        await press(grid, 'ArrowDown');
+        await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
+        expect(document.body.textContent).toContain('The chat is gone.');
+    });
+
+    test('logs why it failed in a grid without a place for notices', async () => {
+        const logged = spyOn(console, 'error').mockImplementation(() => {});
+        const unhandled: unknown[] = [];
+        const keep = (reason: unknown): unknown => unhandled.push(reason);
+        process.on('unhandledRejection', keep);
+
+        try {
+            const failure = new Error('The chat is gone.');
+            mounted = await mount(
+                <DataGrid
+                    label="Rows"
+                    columns={COLUMNS}
+                    rows={[{ key: '0', number: 1, cells: [1, 'Ada'] }]}
+                    selectionAction={{ label: () => 'Take', run: () => Promise.reject(failure) }}
+                />
+            );
+            await click(findAll('[role=rowheader]')[0]!);
+            await contextMenu(findAll('[role=rowheader]')[0]!);
+            await click(byText('[role=menuitem]', 'Take'));
+
+            expect(unhandled).toEqual([]);
+            expect(logged.mock.calls).toContainEqual([failure]);
+        } finally {
+            process.off('unhandledRejection', keep);
+            logged.mockRestore();
+        }
+    });
+
+    test('rejects for a format that quotes when the grid does not know the engine, and loads nothing for it', async () => {
+        const selections: GridSelection[] = [];
+        let loads = 0;
+        mounted = await mount(
+            <DataGrid
+                label="Rows"
+                columns={COLUMNS}
+                rows={[{ key: '0', number: 1, cells: [1, { kind: 'longText', preview: 'A', length: 5000 }] }]}
+                loadValue={async () => {
+                    loads++;
+
+                    return 'Ada';
+                }}
+                selectionAction={{ label: () => 'Take', run: (selection) => selections.push(selection) }}
+            />
+        );
+        await click(findAll('[role=rowheader]')[0]!);
+        await contextMenu(findAll('[role=rowheader]')[0]!);
+        await click(byText('[role=menuitem]', 'Take'));
+
+        for (const format of ['sql', 'list'] as const) {
+            await expect(selections[0]!.text(format)).rejects.toThrow('sqlTarget');
+        }
+
+        expect(loads).toBe(0);
+        expect((await selections[0]!.text('csv')).text).toBe('id,name\r\n1,Ada');
     });
 
     test('is not offered without one', async () => {

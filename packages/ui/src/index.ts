@@ -167,6 +167,8 @@ export {
     type Shortcut
 } from './shortcut.ts';
 
+export { createThemeStore, type ThemePreference, type ThemeStore, type ThemeStoreHook, type ThemeStoreOptions } from './theme-store.ts';
+
 export {
     ERROR_MS,
     LONG_MS,

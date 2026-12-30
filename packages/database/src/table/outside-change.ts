@@ -17,6 +17,14 @@ export interface AnnouncedChange {
     readonly by?: ChangeAuthor;
 }
 
+function isSameAuthor(left: ChangeAuthor | undefined, right: ChangeAuthor | undefined): boolean {
+    if (left === undefined || right === undefined) {
+        return false;
+    }
+
+    return left.id === right.id && (left.id !== undefined || left.name === right.name);
+}
+
 /* Changes that follow each other stay one message, counted from the first. */
 export function addOutsideChange(before: OutsideChange | null, kind: OutsideChange['kind'], change: AnnouncedChange, now: number): OutsideChange {
     const wide = change.table === undefined;
@@ -25,13 +33,11 @@ export function addOutsideChange(before: OutsideChange | null, kind: OutsideChan
         return { kind, wide, count: 1, since: now, ...(change.by === undefined ? {} : { by: change.by }) };
     }
 
-    const sameAuthor = before.by !== undefined && before.by.name === change.by?.name;
-
     return {
         kind: before.kind === 'schema' ? 'schema' : kind,
         wide: before.wide && wide,
         count: before.count + 1,
         since: before.since,
-        ...(sameAuthor ? { by: change.by } : {})
+        ...(isSameAuthor(before.by, change.by) ? { by: change.by } : {})
     };
 }

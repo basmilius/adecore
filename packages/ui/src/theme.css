@@ -378,6 +378,10 @@
         background: var(--selection);
         color: var(--accent-text);
     }
+    /* While the page changes theme (`theme-transitions.ts`), so every color arrives in the same frame. */
+    [data-theme-changing], [data-theme-changing] *, [data-theme-changing] ::before, [data-theme-changing] ::after {
+        transition: none !important;
+    }
 }
 
 /* Registered, since a gradient only fades to another color through a typed property. */

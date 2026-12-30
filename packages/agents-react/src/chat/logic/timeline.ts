@@ -813,7 +813,7 @@ interface TurnChunk {
 }
 
 /* Items grouped by turn, in order of first appearance; runs of turnless items keep their place. */
-function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
+export function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
     const chunks: TurnChunk[] = [];
     const byTurn = new Map<string, ChatThreadItem[]>();
 

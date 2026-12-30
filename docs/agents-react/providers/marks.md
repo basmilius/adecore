@@ -6,13 +6,15 @@ The marks of the agent CLIs and the dot of an account's color.
 
 | Component                                   | Import                   |                                                                                               |
 | ------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------- |
-| `AgentIcon({ kind, size?, className? })`    | `@adecore/agents-react/providers` | The mark of an `AgentKind` in the current text color, with a label for screen readers. A kind without a mark gets a robot. |
-| `CliMark({ kind, size?, className? })`      | `@adecore/agents-react/providers` | The same mark in the CLI's chart color, so it matches the usage page.                         |
-| `CliTile({ kind })`                         | `@adecore/agents-react/providers` | A 24 pixel mark as tall as a title's first line, for a list row.                              |
+| `AgentIcon({ kind, size?, className?, decorative? })` | `@adecore/agents-react/providers` | The mark of an `AgentKind` in the current text color, with a label for screen readers. A kind without a mark gets a robot. |
+| `CliMark({ kind, size?, className?, decorative? })` | `@adecore/agents-react/providers` | The same mark in the CLI's chart color, so it matches the usage page.                         |
+| `CliTile({ kind, decorative? })`            | `@adecore/agents-react/providers` | A 24 pixel mark as tall as a title's first line, for a list row.                              |
 | `ProviderLogo({ provider, size?, className? })` | `@adecore/agents-react/providers` | The mark of a `UsageProvider`, decorative.                                                    |
 | `AccountDot({ color, className? })`         | `@adecore/agents-react/providers` | An account's color: one of the host's `accents` by id, or the app's accent for any other.     |
 
 `size` is in pixels, 14 by default.
+
+Set `decorative` where the name of the agent stands beside its mark. It hides the mark from a screen reader, which would otherwise say the name twice.
 
 `hasProviderLogo(kind)` says whether `ProviderLogo` draws a kind (`claude`, `codex` or `anthropic-claude-api`), and narrows it to a `UsageProvider`. It takes `null` and `undefined` as no. Draw `ProviderLogo` for those and `AgentIcon` for every other kind.
 

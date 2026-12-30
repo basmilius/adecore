@@ -62,6 +62,26 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
     return withDeadline(promise, ms, message);
 }
 
+/*
+ * `work` over every item with at most `limit` running at once, answered in the order of `items`. The first failure
+ * rejects the whole. Work that runs then is not stopped, and items that wait may still start.
+ */
+export async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let next = 0;
+
+    const worker = async (): Promise<void> => {
+        while (next < items.length) {
+            const index = next++;
+            results[index] = await work(items[index]!);
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+
+    return results;
+}
+
 /* Runs `run` after `ms` and answers how to call it off. */
 export type Timer = (ms: number, run: () => void) => () => void;
 

@@ -1,8 +1,8 @@
 import type { UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useChatScope } from '../scope';
-import { useUsage, useUsageStore } from '../state/usage';
-import { failedRead, knownLimits } from './limits';
+import { useUsage } from '../state/usage';
+import { beginLimitsRead, knownLimits } from './limits';
 
 export interface LimitsRefresh {
     busy: boolean;
@@ -36,16 +36,12 @@ export function useLimitsRefresh(): LimitsRefresh {
         pending.current = true;
         setBusy(true);
         setFailure(null);
-        const before = knownLimits(scope.id);
+        const started = beginLimitsRead(scope.id);
 
         try {
-            const snapshot = await scope.transport.request('usage.refreshLimits', {});
-
-            if (alive.current) {
-                useUsageStore.getState().setLimits(scope.id, snapshot);
-            }
+            started.keep(await scope.transport.request('usage.refreshLimits', {}));
         } catch (error) {
-            failedRead(scope.id, before, error);
+            started.fail(error);
 
             if (alive.current) {
                 setFailure({ snapshot: knownLimits(scope.id) });

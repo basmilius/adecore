@@ -173,7 +173,7 @@ export function ProviderList({ groups, current, defaultOf, canAddAccount, canAdd
                         )
                     }
                 >
-                    <CliMark kind={provider.kind} />
+                    <CliMark kind={provider.kind} decorative />
                     <span className="min-w-0 grow truncate text-sm font-medium text-text">{provider.name}</span>
                     {!several && <Note note={note} />}
                 </ListRow>
@@ -216,7 +216,7 @@ export function ProviderList({ groups, current, defaultOf, canAddAccount, canAdd
                                 onSelect={() => onPick({ kind: 'install', cli: provider.kind })}
                                 className="py-2"
                             >
-                                <CliMark kind={provider.kind} className="opacity-60" />
+                                <CliMark kind={provider.kind} className="opacity-60" decorative />
                                 <span className="min-w-0 grow truncate text-sm font-medium text-text-muted">{provider.name}</span>
                             </ListRow>
                         ))}

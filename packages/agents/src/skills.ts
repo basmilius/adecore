@@ -3,7 +3,7 @@ import { open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import type { AgentKind, ChatSkill, ChatSkillSource } from '@adecore/agent-contracts';
-import { wait } from '@adecore/utils/async';
+import { mapLimited, wait } from '@adecore/utils/async';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
 
 interface SkillRoot {
@@ -69,6 +69,8 @@ interface SkillRootOptions {
     home?: string;
     // Where Claude Code keeps its own configuration, when it is not `<home>/.claude`.
     claudeConfigDir?: string;
+    // The person's own `GEMINI_HOME`, when it is not `<home>/.gemini`.
+    geminiHome?: string;
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_:-]*$/;
@@ -251,11 +253,10 @@ async function pluginSkillRoots(configDir: string): Promise<SkillRoot[]> {
 }
 
 /*
- * Where agy 1.5 looks. An account that runs apart links these folders of the person's `~/.gemini` into its own, so
+ * Where agy 1.5 looks. An account that runs apart links these folders of the person's own Gemini home into its own, so
  * they hold for every account.
  */
-function antigravitySkillRoots(cwd: string, home: string): SkillRoot[] {
-    const gemini = join(home, '.gemini');
+function antigravitySkillRoots(cwd: string, home: string, gemini: string): SkillRoot[] {
     const above = projectDirs(cwd, home);
     const inRepository = above.some((dir) => existsSync(join(dir, '.git')));
     const projects = inRepository ? above : above.slice(0, 1);
@@ -282,7 +283,7 @@ async function skillRootsFor(kind: AgentKind, cwd: string, options: SkillRootOpt
     }
 
     if (kind === 'antigravity') {
-        return antigravitySkillRoots(cwd, home);
+        return antigravitySkillRoots(cwd, home, options.geminiHome ?? join(home, '.gemini'));
     }
 
     const configDir = options.claudeConfigDir ?? join(home, '.claude');
@@ -312,23 +313,6 @@ export async function whileBusy<T>(operation: () => Promise<T>, sleep: (ms: numb
             await sleep(BUSY_RETRY_MS * attempt);
         }
     }
-}
-
-/* `work` over every item with at most `limit` running at once, answered in the order of `items`. */
-export async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-    const results = new Array<R>(items.length);
-    let next = 0;
-
-    const worker = async (): Promise<void> => {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await work(items[index]!);
-        }
-    };
-
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-
-    return results;
 }
 
 /* The top of a folder's SKILL.md, or null when it has none. A process short of file handles throws instead of finding none. */
@@ -501,6 +485,8 @@ const CACHE_TTL_MS = 30_000;
 export interface SkillListOptions {
     // The configuration folder of the account a Claude Code CLI runs on, when it is not the index's own.
     claudeConfigDir?: string;
+    // The person's own `GEMINI_HOME`, when it is not the index's own.
+    geminiHome?: string;
 }
 
 /* The skills of one CLI in one folder, scanned at most once per half minute. There is no watcher. */
@@ -522,7 +508,8 @@ export class SkillIndex {
         }
 
         const claudeConfigDir = options.claudeConfigDir ?? this.options.claudeConfigDir;
-        const scan = { at: Date.now(), skills: discoverSkills(kind, cwd, { ...this.options, claudeConfigDir }) };
+        const geminiHome = options.geminiHome ?? this.options.geminiHome;
+        const scan = { at: Date.now(), skills: discoverSkills(kind, cwd, { ...this.options, claudeConfigDir, geminiHome }) };
         this.cache.set(key, scan);
 
         try {
@@ -543,5 +530,5 @@ export class SkillIndex {
 }
 
 function skillCacheKey(kind: AgentKind, cwd: string, options: SkillListOptions): string {
-    return JSON.stringify([kind, cwd, options.claudeConfigDir ?? null]);
+    return JSON.stringify([kind, cwd, options.claudeConfigDir ?? null, options.geminiHome ?? null]);
 }

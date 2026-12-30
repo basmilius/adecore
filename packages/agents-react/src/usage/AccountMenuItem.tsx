@@ -7,7 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { limitsOfAccount } from '../agents/account-limits';
 import { useUsage } from '../state/usage';
 import { AccountUsage } from './AccountUsage';
-import { explain, lastKnownLabel, showsWindows } from './limit-groups';
+import { explain, isLastKnown, isOld, lastKnownLabel, showsWindows } from './limit-groups';
+import { LimitProvenance } from './LimitProvenance';
 import { useUsageLimits } from './limits';
 import { WindowLine } from './LimitsList';
 
@@ -20,6 +21,11 @@ function AccountWindows({ entry, now }: { entry: UsageLimitsProvider; now: numbe
 
     return (
         <span className="grid grid-cols-[max-content_88px_minmax(34px,max-content)_minmax(46px,max-content)] gap-x-2.5 gap-y-1 py-1 whitespace-nowrap">
+            {note === null && isOld(entry, now) && (
+                <span className="col-span-full w-0 min-w-full whitespace-normal">
+                    <LimitProvenance entry={entry} now={now} />
+                </span>
+            )}
             {note !== null && (
                 // No width of its own, so the sentence wraps to the columns instead of widening them.
                 <span className="col-span-full w-0 min-w-full whitespace-normal text-status-needs-you">
@@ -27,7 +33,13 @@ function AccountWindows({ entry, now }: { entry: UsageLimitsProvider; now: numbe
                 </span>
             )}
             {entry.windows.map((window) => (
-                <WindowLine key={window.id} window={window} now={now} className="col-span-full grid grid-cols-subgrid items-center" />
+                <WindowLine
+                    key={window.id}
+                    window={window}
+                    now={now}
+                    lastKnown={isLastKnown(entry)}
+                    className="col-span-full grid grid-cols-subgrid items-center"
+                />
             ))}
         </span>
     );

@@ -39,6 +39,7 @@ import { assignRef } from '../assign-ref.ts';
 import { useNumberNotation } from '../client-context.ts';
 import { type NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
+import { runSelectionAction } from '../run-selection-action.ts';
 import type { CopyFormat, GridSelection, SelectionAction } from '../selection-action.ts';
 import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
@@ -93,7 +94,7 @@ export interface DataGridProps {
     onCommit?(rowKey: string, column: number, value: EditValue, read?: Value): void;
     /* The whole value of a cell that is only a preview, which editing and copying need. Resolves `undefined` when it cannot be had, which cancels the edit. */
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
-    /* A copy that kept some values cut off, which the grid has no place of its own to say. */
+    /* A copy that kept some values cut off, or a `selectionAction` that failed, which the grid has no place of its own to say. */
     onNotice?(notice: DatabaseNotice): void;
     /* The sorted columns by name, in order. Only shown unless `onSortsChange` is given, which is what makes the headers sort. */
     sorts?: readonly GridSort[];
@@ -104,7 +105,7 @@ export interface DataGridProps {
     onEditingChange?(editing: boolean): void;
     /* Delete or Backspace with rows selected. */
     onDeleteSelected?(): void;
-    /* The table the rows come from, which "Copy as SQL INSERT" writes statements for. Without it that format is not offered. */
+    /* The table the rows come from, which "Copy as SQL INSERT" writes statements for, and whose engine quotes a list. Without it neither format is offered, and `text` of a selection rejects for both. */
     sqlTarget?: SqlTarget;
     /* Something the app does with the selected cells, drawn under Copy as. */
     selectionAction?: SelectionAction<GridSelection>;
@@ -231,8 +232,8 @@ export function DataGrid({
     const { t } = useTranslation('database');
     const gridId = useId();
     const scroller = useRef<HTMLDivElement | null>(null);
-    // The selected keys live in `selection`, which a caller may own; this keeps only where the next ⇧-click extends from.
-    const rowPick = useRef<Pick<ListSelection, 'anchor' | 'range'>>(NO_LIST_SELECTION);
+    // The selected keys live in `selection`, which a caller may own; this keeps only where the next ⇧-click extends from, and in which page: rows of another one may have the same keys.
+    const rowPick = useRef<Pick<ListSelection, 'anchor' | 'range'> & { readonly page: string }>({ ...NO_LIST_SELECTION, page: '' });
     const pressedInPopup = usePopupPress();
     const notation = useNumberNotation();
     // Set once an edit commits or cancels, so the blur that follows the input's removal does not commit it again.
@@ -287,6 +288,13 @@ export function DataGrid({
         };
 
         setLayout(current);
+
+        // Cells and columns are picked by position, and another set of columns puts another one there.
+        if (!same) {
+            setFocused(null);
+            setRangeAnchor(null);
+            setColumnSelection(NO_COLUMN_SELECTION);
+        }
     }
 
     // Kept by identity while nothing about the columns changes, since every drawn row compares them.
@@ -670,6 +678,11 @@ export function DataGrid({
               : { rows: rows.slice(block.top, block.bottom + 1), columns: block.columns };
 
     const textOf = async (cells: Taken, format: CopyFormat): Promise<{ text: string; whole: WholeCells }> => {
+        // The menu leaves these formats out, but an app may ask for one. Said before any value is loaded for it.
+        if (!copyFormatsFor(sqlTarget).includes(format)) {
+            throw new Error(`The format '${format}' needs the sqlTarget of the grid, which says how to quote.`);
+        }
+
         const whole = await wholeCellsOf(cells.rows, cells.columns);
 
         const text = formatCopy(format, {
@@ -701,11 +714,13 @@ export function DataGrid({
                   }
               };
 
-    const runSelectionAction = (): void => {
+    const runOnSelection = (): void => {
         const cell = focusCell === null ? null : document.getElementById(cellId(focusCell.row, focusCell.column));
 
-        if (gridSelection !== null && scroller.current !== null) {
-            selectionAction?.run(gridSelection, cell ?? scroller.current);
+        const anchor = cell ?? scroller.current;
+
+        if (gridSelection !== null && anchor !== null) {
+            void runSelectionAction(() => selectionAction?.run(gridSelection, anchor), onNotice, t);
         }
     };
 
@@ -750,9 +765,11 @@ export function DataGrid({
         }
 
         const keys = rows.map((row) => row.key);
-        const result = selectInList(keys, { keys: [...selection], ...rowPick.current }, key, gesture);
+        const pageKey = `${pageVersion}:${signature}`;
+        const { anchor, range: picked } = rowPick.current.page === pageKey ? rowPick.current : NO_LIST_SELECTION;
+        const result = selectInList(keys, { keys: [...selection], anchor, range: picked }, key, gesture);
 
-        rowPick.current = { anchor: result.anchor, range: result.range };
+        rowPick.current = { anchor: result.anchor, range: result.range, page: pageKey };
         setSelection(new Set(result.keys));
         setRowsPicked(true);
         setColumnSelection(NO_COLUMN_SELECTION);
@@ -778,7 +795,7 @@ export function DataGrid({
             matchesShortcut(selectionAction.shortcut, event.nativeEvent, isApplePlatform())
         ) {
             event.preventDefault();
-            runSelectionAction();
+            runOnSelection();
 
             return;
         }
@@ -1020,13 +1037,13 @@ export function DataGrid({
     const menuRowKeys =
         menuRow === undefined ? [] : selection.has(menuRow.key) ? rows.filter((row) => selection.has(row.key)).map((row) => row.key) : [menuRow.key];
 
-    /* The selected cells in the menu's column: the block's rows when the block holds the cell, else the selected rows. */
+    /* The selected cells in the menu's column: the picked rows, else the block's rows when the block holds the cell. */
     const menuCells = (): FocusedCell[] => {
         if (menuCell === null || menuRow === undefined) {
             return [];
         }
 
-        if (block !== null && blockHolds(menuCell)) {
+        if (!rowsPicked && block !== null && blockHolds(menuCell)) {
             return rows.slice(block.top, block.bottom + 1).map((row) => ({ rowKey: row.key, column: menuCell.column }));
         }
 
@@ -1095,7 +1112,7 @@ export function DataGrid({
                         </ContextMenu.Item>
                         <CopyAsMenu disabled={taken === null} formats={copyFormatsFor(sqlTarget)} onCopy={(format) => void copyAs(format)} />
                         {selectionAction !== undefined && gridSelection !== null && (
-                            <ContextMenu.Item onClick={runSelectionAction}>
+                            <ContextMenu.Item onClick={runOnSelection}>
                                 {selectionAction.icon !== undefined && <Icon icon={selectionAction.icon} size={14} />}
                                 {selectionAction.label(gridSelection)}
                                 {selectionAction.shortcut !== undefined && <Kbd shortcut={selectionAction.shortcut} />}

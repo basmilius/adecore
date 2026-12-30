@@ -1,5 +1,5 @@
+import { escapeRegExp } from '@adecore/utils/text';
 import { TextRope, type DocumentLine } from './rope.ts';
-import { escapeRegExp } from './search.ts';
 import { TypingContexts } from './typing-context.ts';
 import { type TypingContext } from './typing-state.ts';
 

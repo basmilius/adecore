@@ -26,7 +26,7 @@ disconnect();
 await host.close();
 ```
 
-The root holds the file, process and error helpers; `/host`, `/chat`, `/providers`, `/usage`, `/coordination`, `/context` and `/testing` hold the rest. A module that no entry exports is internal. A new chat runs in `full-access` unless it names a runtime mode, so name one.
+The root holds the file, process and error helpers; `/host`, `/chat`, `/providers`, `/usage`, `/coordination`, `/context`, `/mcp` and `/testing` hold the rest. `/mcp` needs the optional peer `@modelcontextprotocol/server`. A module that no entry exports is internal. A new chat runs in `full-access` unless it names a runtime mode, so name one.
 
 ## Documentation
 
@@ -38,7 +38,7 @@ The root holds the file, process and error helpers; `/host`, `/chat`, `/provider
 | [Providers](https://adecore.dev/agents/providers) | The CLIs, their model catalogs and the runtime modes |
 | [Accounts and usage](https://adecore.dev/agents/accounts) | Config folders, secrets, the environment and usage |
 | [Coordination](https://adecore.dev/agents/coordination) | The outbox, tasks between chats, lineage and messages |
-| [Tools](https://adecore.dev/agents/tools) | Tools your agents call back into |
+| [Tools](https://adecore.dev/agents/tools) | Tools your agents call back into, and serving them over MCP |
 | [Storage](https://adecore.dev/agents/storage) | What is written where, and the file helpers |
 | [Testing](https://adecore.dev/agents/testing) | The fakes and the error codes |
 | [Exports](https://adecore.dev/agents/reference) | Every entry point and its exports |

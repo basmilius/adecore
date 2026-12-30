@@ -2,9 +2,9 @@ import type { ChatFileChange, RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import { executeApiCommand } from './api-command-tool.ts';
-import { executeApiFileTool } from './api-file-tools.ts';
+import { executeApiFileTool, MAX_PATH_LENGTH, MAX_READ_OFFSET } from './api-file-tools.ts';
 
-const toolPath = z.string().min(1).max(1024);
+const toolPath = z.string().min(1).max(MAX_PATH_LENGTH);
 
 function toolCall<Name extends string, Shape extends z.ZodRawShape>(name: Name, fields: Shape) {
     return z.object({ type: z.literal('tool.call'), id: z.string(), name: z.literal(name), ...fields });
@@ -12,7 +12,7 @@ function toolCall<Name extends string, Shape extends z.ZodRawShape>(name: Name, 
 
 const ApiToolCallSchema = z.discriminatedUnion('name', [
     toolCall('list_files', { path: toolPath }),
-    toolCall('read_file', { path: toolPath, offset: z.number().int().min(0).max(100_000), limit: z.number().int().min(1).max(100).optional() }),
+    toolCall('read_file', { path: toolPath, offset: z.number().int().min(0).max(MAX_READ_OFFSET), limit: z.number().int().min(1).max(100).optional() }),
     toolCall('search_files', { path: toolPath, query: z.string().min(1).max(500), glob: z.string().max(200).optional() }),
     toolCall('edit_file', { path: toolPath, oldText: z.string().min(1).max(12000), newText: z.string().max(12000) }),
     toolCall('write_file', { path: toolPath, content: z.string().max(12000) }),
