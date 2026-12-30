@@ -126,7 +126,12 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
                     <span className="shrink-0">{t('limit.continueOn')}</span>
                     <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
                     <span className="max-w-40 truncate @max-md/composer:max-w-20">{name}</span>
-                    {reading !== null && <OldAge entry={reading} now={now} />}
+                    {reading !== null && age !== null && (
+                        // In the narrowest composer the age would take the room of the name, so only the label and the tooltip say it.
+                        <span className="@max-xs/composer:hidden">
+                            <OldAge entry={reading} now={now} />
+                        </span>
+                    )}
                 </Button>
             </Tooltip>
         </span>
