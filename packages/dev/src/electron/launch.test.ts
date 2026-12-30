@@ -4,7 +4,7 @@ import { launchOn, type ElectronLaunch } from './launch.ts';
 
 /* A machine on which an address answers once the clock reaches the time it is given. */
 function fakeHost(answersAt: Record<string, number> = {}) {
-    const listeners = new Map<string, (value: never) => void>();
+    const listeners = new Map<string, (...values: never[]) => void>();
     const signals = new Map<string, () => void>();
     const log = { asked: [] as string[], warnings: [] as string[], exits: [] as number[], kills: [] as string[], pipeClosed: false };
     let clock = 0;
@@ -13,7 +13,8 @@ function fakeHost(answersAt: Record<string, number> = {}) {
     return {
         ...{ log, signal: (name: string) => signals.get(name)!() },
         started: () => started!,
-        exit: (code: number | null) => (listeners.get('exit') as (code: number | null) => void)(code),
+        exit: (code: number | null, signal: string | null = null) =>
+            (listeners.get('exit') as (code: number | null, signal: string | null) => void)(code, signal),
         fail: (error: Error) => (listeners.get('error') as (error: Error) => void)(error),
         run: (launch: Partial<ElectronLaunch>) =>
             launchOn(
@@ -26,7 +27,7 @@ function fakeHost(answersAt: Record<string, number> = {}) {
                         return {
                             stdio: [null, null, null, { destroy: () => (log.pipeClosed = true) }],
                             kill: (name) => log.kills.push(name),
-                            on: (event: string, listener: (value: never) => void) => listeners.set(event, listener)
+                            on: (event: string, listener: (...values: never[]) => void) => listeners.set(event, listener)
                         };
                     },
                     async request(url) {
@@ -78,27 +79,31 @@ test('says so and starts anyway when an address does not answer within two minut
 });
 
 test.each([
-    [0, 0],
-    [3, 3],
-    [null, 1]
-])('ends with the code of Electron, where %p gives %p', async (code, expected) => {
+    [0, null, 0],
+    [3, null, 3],
+    [null, 'SIGSEGV', 1]
+])('ends with the code of Electron, where %p and %p give %p', async (code, signal, expected) => {
     const host = fakeHost();
     await host.run({});
 
-    host.exit(code);
+    host.exit(code, signal);
 
     expect(host.log.exits).toEqual([expected]);
 });
 
-test('passes a signal on, and counts Electron ending by it as a stop', async () => {
+test.each([
+    ['SIGTERM', 0],
+    ['SIGKILL', 1],
+    ['SIGSEGV', 1]
+])('passes SIGTERM on, after which an end by %s gives %p', async (signal, expected) => {
     const host = fakeHost();
     await host.run({});
 
     host.signal('SIGTERM');
-    host.exit(null);
+    host.exit(null, signal);
 
     expect(host.log.kills).toEqual(['SIGTERM']);
-    expect(host.log.exits).toEqual([0]);
+    expect(host.log.exits).toEqual([expected]);
 });
 
 test('closes the pipe instead of passing the signal on, and still counts a kill as a crash', async () => {
@@ -107,7 +112,7 @@ test('closes the pipe instead of passing the signal on, and still counts a kill 
 
     expect(host.started().options).toEqual({ stdio: ['inherit', 'inherit', 'inherit', 'pipe'], env: { EXAMPLE_PIPE: '3' } });
     host.signal('SIGINT');
-    host.exit(null);
+    host.exit(null, 'SIGINT');
 
     expect(host.log).toMatchObject({ pipeClosed: true, kills: [], exits: [1] });
 });

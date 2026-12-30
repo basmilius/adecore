@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryFolder, write } from '../testing/link-fixture.ts';
 import { prepareApp, type MacDevelopmentApp, type MacTools } from './mac-app.ts';
@@ -94,6 +94,14 @@ test('makes a new copy only when Electron, the icon or an option changed', () =>
     expect(copies({ plist: { NSMicrophoneUsageDescription: 'To dictate.' } })).toBe(true);
     expect(copies()).toBe(true);
     expect(copies()).toBe(false);
+});
+
+test('takes an icon that is a symbolic link', () => {
+    const icon = join(folder, 'linked.icns');
+    symlinkSync(join(folder, 'icon.icns'), icon);
+
+    expect(copies({ icon })).toBe(true);
+    expect(readFileSync(join(folder, 'dist/Example Dev.app/Contents/Resources/electron.icns'), 'utf8')).toBe('first');
 });
 
 test('makes the copy again after one that failed halfway', () => {

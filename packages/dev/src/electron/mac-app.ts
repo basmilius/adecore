@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 // Raise this when the steps below change, so the next start makes the copy again.
@@ -69,7 +69,8 @@ export function prepareApp({ electron, outputDirectory, name, bundleId, icon, pl
         }
 
         if (icon !== undefined) {
-            cpSync(icon, join(target, 'Contents', 'Resources', read('CFBundleIconFile', targetPlist)));
+            // Unlike `cpSync`, this follows an icon that is a symbolic link.
+            copyFileSync(icon, join(target, 'Contents', 'Resources', read('CFBundleIconFile', targetPlist)));
         }
 
         // A changed bundle has to be signed again before macOS starts it.

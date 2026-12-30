@@ -27,7 +27,7 @@ export interface ElectronLaunch {
 export interface ElectronProcess {
     readonly stdio: readonly unknown[];
     kill(signal: NodeJS.Signals): unknown;
-    on(event: 'exit', listener: (code: number | null) => void): unknown;
+    on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
     on(event: 'error', listener: (error: Error) => void): unknown;
 }
 
@@ -78,10 +78,10 @@ export async function launchOn({ executable, env: given = process.env, waitFor =
         env
     });
 
-    let signaled = false;
+    const passedOn = new Set<NodeJS.Signals | null>();
 
     // The code is null when a signal ended Electron. One this launcher passed on is a stop, any other a crash or a kill.
-    child.on('exit', (code) => host.exit(code ?? (signaled ? 0 : 1)));
+    child.on('exit', (code, signal) => host.exit(code ?? (passedOn.has(signal) ? 0 : 1)));
 
     child.on('error', (error) => {
         host.warn(`Electron did not start: ${error.message}`);
@@ -91,7 +91,7 @@ export async function launchOn({ executable, env: given = process.env, waitFor =
     for (const signal of SIGNALS) {
         host.onSignal(signal, () => {
             if (quitPipe === undefined) {
-                signaled = true;
+                passedOn.add(signal);
                 child.kill(signal);
             } else {
                 // This process stays, so it still ends with Electron's own code.
