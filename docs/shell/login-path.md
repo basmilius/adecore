@@ -24,6 +24,8 @@ A shell that has not answered after 15 seconds (`timeoutMs`) is killed, and noth
 
 `loadLoginPath` never rejects. It returns `null` on Windows, without a login shell, and when a first start gets no answer. The app then keeps the `PATH` it has. A failed write to the storage is a warning in the console, and the next start asks again.
 
+The shell has to accept `-ilc`, as zsh, Bash and fish do. `csh` and `tcsh` refuse it, so a person with one of those gets `null`.
+
 ## Storage
 
 The storage is the same `WindowStateStorage` that [window state](/shell/window-state#storage) uses, so `fileStorage` fits. The folder of the file has to exist. The file holds `{ "path": "..." }`.

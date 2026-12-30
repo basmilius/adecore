@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -60,7 +60,12 @@ function fakeShell() {
         waiting: () => expire !== null,
         expire: () => expire?.(),
         /* What `printf` in the command prints for this PATH. */
-        answerOf: (path: string) => (/'(.*)'/.exec(command)?.[1] ?? '').replace('%s', path)
+        answerOf: (path: string) => {
+            const [format = '', ...words] = [...command.matchAll(/'([^']*)'|"\$PATH"/g)].map((word) => word[1] ?? path);
+
+            return format.replaceAll('%s', () => words.shift() ?? '');
+        },
+        command: () => command
     };
 }
 
@@ -172,6 +177,56 @@ describe('loadLoginPath', () => {
         }
     });
 
+    test('a profile that echoes the command before it runs does not pass for the answer', async () => {
+        const shell = fakeShell();
+        const loading = loadLoginPath({ ...shell.options, storage: memoryStorage() });
+
+        shell.child.stdout.write(`+ ${shell.command()}\n+ ${shell.command().replaceAll(/['"]/g, '')}\n`);
+        shell.child.stdout.write(shell.answerOf('/usr/bin'));
+        expect(await loading).toBe('/usr/bin');
+    });
+
+    test('an answer that arrives letter by letter after a lot of noise is found', async () => {
+        const shell = fakeShell();
+        const loading = loadLoginPath({ ...shell.options, storage: memoryStorage() });
+
+        shell.child.stdout.write('_'.repeat(200_000));
+
+        for (const letter of shell.answerOf('/usr/bin')) {
+            shell.child.stdout.write(letter);
+        }
+
+        expect(await loading).toBe('/usr/bin');
+    });
+
+    test('an answer without an end is given up on before the timeout', async () => {
+        const shell = fakeShell();
+        const loading = loadLoginPath({ ...shell.options, storage: memoryStorage() });
+
+        shell.child.stdout.write(shell.answerOf('x'.repeat(2 * 1024 * 1024)).slice(0, -1));
+        await settled();
+        expect(shell.waiting()).toBe(false);
+        shell.expire();
+        expect(await loading).toBeNull();
+    });
+
+    test('a shell that could not start for want of file descriptors has no output, and its error is caught', async () => {
+        const shell = fakeShell();
+        const child = Object.assign(new EventEmitter(), { stdout: undefined, kill: () => false });
+
+        const loading = loadLoginPath({
+            ...shell.options,
+            spawn: () => child as unknown as ReturnType<NonNullable<LoginPathOptions['spawn']>>,
+            storage: memoryStorage()
+        });
+
+        // An emitter without a listener for it throws here.
+        child.emit('error', new Error('spawn EMFILE'));
+        child.emit('close');
+        expect(await loading).toBeNull();
+        expect(shell.waiting()).toBe(false);
+    });
+
     test('Windows has no login shell to ask', async () => {
         const shell = fakeShell();
         expect(await loadLoginPath({ ...shell.options, storage: memoryStorage('{"path":"/usr/bin"}'), platform: 'win32' })).toBeNull();
@@ -183,6 +238,13 @@ describe.skipIf(process.platform === 'win32')('a real shell', () => {
     const folder = mkdtempSync(join(tmpdir(), 'login-path-'));
 
     afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+    test.skipIf(!existsSync('/bin/bash'))('answers when a Bash profile echoes every command', async () => {
+        const shell = join(folder, 'bash');
+        writeFileSync(shell, `#!/bin/bash\nPATH="/from/the/profile:$PATH"\ntrap 'echo "$BASH_COMMAND"' DEBUG\neval "$2"\n`, { mode: 0o755 });
+
+        expect(await loadLoginPath({ storage: memoryStorage(), shell })).toStartWith('/from/the/profile:');
+    });
 
     test('answers between what its profile prints, and what it left running holds nothing up', async () => {
         const shell = join(folder, 'shell');

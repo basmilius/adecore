@@ -1,9 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import type { Readable } from 'node:stream';
 import type { WindowStateStorage } from './window-state.ts';
 
 const MARKER = '__LOGIN_SHELL_PATH__';
-const ANSWER = new RegExp(`${MARKER}(.*?)${MARKER}`, 's');
+
+// The command holds the marker in two halves, so a profile that echoes each command never prints a whole one.
+const HALVES = `'${MARKER.slice(0, 8)}' '${MARKER.slice(8)}'`;
+const COMMAND = `printf '%s%s%s%s%s' ${HALVES} "$PATH" ${HALVES}`;
+
+// No system starts a process with a longer variable by default.
+const LONGEST_PATH = 1024 * 1024;
 
 export interface LoginPathOptions {
     /* Where the last answer lives, such as a `fileStorage` in the app's own folder. */
@@ -13,9 +18,43 @@ export interface LoginPathOptions {
     platform?: NodeJS.Platform;
     /* How long the shell gets to answer, 15 seconds by default. One that takes longer is killed. */
     timeoutMs?: number;
-    spawn?: (shell: string, args: readonly string[]) => Pick<ChildProcess, 'kill' | 'on'> & { stdout: Readable };
+    spawn?: (shell: string, args: readonly string[]) => Pick<ChildProcess, 'kill' | 'on' | 'stdout'>;
     setTimeout?: (run: () => void, ms: number) => unknown;
     clearTimeout?: (timer: unknown) => void;
+}
+
+/* Reads the output of the shell chunk by chunk. Undefined until the answer is complete, null for one that is no PATH. */
+function answerReader(): (chunk: string) => string | null | undefined {
+    let pending = '';
+    let begun = false;
+
+    return (chunk) => {
+        // The end of what was read before can be the first part of a marker.
+        let from = Math.max(0, pending.length - MARKER.length + 1);
+        pending += chunk;
+
+        if (!begun) {
+            const start = pending.indexOf(MARKER);
+
+            if (start === -1) {
+                pending = pending.slice(1 - MARKER.length);
+
+                return undefined;
+            }
+
+            begun = true;
+            from = 0;
+            pending = pending.slice(start + MARKER.length);
+        }
+
+        const end = pending.indexOf(MARKER, from);
+
+        if (end !== -1) {
+            return pending.slice(0, end) || null;
+        }
+
+        return pending.length > LONGEST_PATH ? null : undefined;
+    };
 }
 
 function askShell(shell: string, options: LoginPathOptions): Promise<string | null> {
@@ -24,34 +63,41 @@ function askShell(shell: string, options: LoginPathOptions): Promise<string | nu
     const cancel = options.clearTimeout ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
 
     return new Promise((resolve) => {
-        const child = start(shell, ['-ilc', `printf '${MARKER}%s${MARKER}' "$PATH"`]);
-        let output = '';
+        const child = start(shell, ['-ilc', COMMAND]);
+        const read = answerReader();
+        let settled = false;
 
-        // An interactive shell ignores SIGTERM. What a profile leaves running can hold the pipe open after the
-        // shell is gone, so a complete answer settles at once instead of at close.
         const settle = (path: string | null): void => {
+            if (settled) {
+                return;
+            }
+
+            settled = true;
             cancel(timer);
-            child.stdout.destroy();
+            child.stdout?.destroy();
+            // An interactive shell ignores SIGTERM.
             child.kill('SIGKILL');
             resolve(path);
         };
 
         const timer = later(() => settle(null), options.timeoutMs ?? 15_000);
 
-        child.stdout.setEncoding('utf8');
-
-        child.stdout.on('data', (chunk: string) => {
-            output += chunk;
-
-            const answer = ANSWER.exec(output);
-
-            if (answer) {
-                settle(answer[1] || null);
-            }
-        });
-
         child.on('error', () => settle(null));
         child.on('close', () => settle(null));
+
+        // A shell that could not start for want of file descriptors has no output at all, only an error that follows.
+        child.stdout?.on('error', () => settle(null));
+        child.stdout?.setEncoding('utf8');
+
+        // What a profile leaves running can hold the pipe open after the shell is gone, so a complete answer
+        // settles at once instead of at close.
+        child.stdout?.on('data', (chunk: string) => {
+            const path = read(chunk);
+
+            if (path !== undefined) {
+                settle(path);
+            }
+        });
     });
 }
 
