@@ -29,8 +29,11 @@ export interface ServiceManager {
      * keeps the definition it started from; true means that one differs from this one.
      */
     install(definition: string): boolean;
-    /* Starts the daemon from the definition on disk; nothing when it already runs. */
-    start(): void;
+    /*
+     * Starts the daemon from the definition on disk; nothing when it already runs. A promise only when
+     * an earlier stop still has to finish first, so await it.
+     */
+    start(): void | Promise<void>;
     /* Ends the running daemon and starts it from the definition on disk, which is how a new binary takes over. */
     restart(): Promise<void>;
     /* Ends the running daemon. The definition stays. */
@@ -91,10 +94,29 @@ export function launchdManager(options: LaunchdOptions): ServiceManager {
 
     const launchctl = (...args: string[]): CommandResult => options.run('/bin/launchctl', args);
 
-    const isLoaded = (): boolean => launchctl('print', target).code === 0;
+    const jobState = (): 'gone' | 'loaded' | 'stopping' => {
+        const { code, stdout } = launchctl('print', target);
+
+        if (code !== 0) {
+            return 'gone';
+        }
+
+        // The state of a job after its bootout. launchctl promises no format here, so any other text counts as loaded.
+        return /^\s*state = SIG(?:TERM|KILL)ed$/m.test(stdout) ? 'stopping' : 'loaded';
+    };
+
+    const isLoaded = (): boolean => jobState() !== 'gone';
 
     const bootstrap = (): void => {
         expectSuccess(launchctl('bootstrap', domain, path), 'launchctl bootstrap');
+    };
+
+    const startFrom = (state: ReturnType<typeof jobState>): void => {
+        if (state === 'loaded') {
+            expectSuccess(launchctl('kickstart', target), 'launchctl kickstart');
+        } else {
+            bootstrap();
+        }
     };
 
     return {
@@ -110,13 +132,16 @@ export function launchdManager(options: LaunchdOptions): ServiceManager {
             return previous !== null && previous !== definition;
         },
         start() {
-            if (isLoaded()) {
-                expectSuccess(launchctl('kickstart', target), 'launchctl kickstart');
+            const state = jobState();
+
+            if (state !== 'stopping') {
+                startFrom(state);
 
                 return;
             }
 
-            bootstrap();
+            // A kickstart on a job that is stopping succeeds and starts nothing.
+            return waitWhile(() => jobState() === 'stopping', options.sleep).then(() => startFrom(jobState()));
         },
         async restart() {
             if (isLoaded()) {
