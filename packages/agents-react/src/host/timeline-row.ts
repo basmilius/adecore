@@ -6,8 +6,10 @@ import type {
     ChatQuestionItem,
     ChatSecretItem,
     ChatSubagentItem,
+    ChatSubagentStatus,
     ChatThinkingItem,
     ChatToolItem,
+    ChatTurnLimit,
     ChatUnknownItem,
     ChatUserItem,
     ChatVisual,
@@ -58,6 +60,24 @@ export interface TurnCounts {
 export interface TurnStart {
     turn: ChatThreadTurn;
     label: string;
+}
+
+/* One request a limit refused. */
+export interface LimitFailure {
+    /* The first note that says so. */
+    id: string;
+    at: number;
+    text: string;
+
+    /* Every item of the thread this says it for, which draws no row of its own. */
+    itemIds: string[];
+
+    /* The Agent call of the sub-agent whose request it was. */
+    toolUseId?: string;
+    /* The chat's own turn the limit stopped. */
+    turn?: ChatThreadTurn;
+    /* The sub-agent of the request, or the one whose end woke `turn`; absent while the thread does not hold it. */
+    agent?: { name: string; startedAt: number; status: ChatSubagentStatus; stopped?: true };
 }
 
 /*
@@ -113,6 +133,18 @@ export type TimelineRow =
           stops?: string;
           signIn?: { account: string };
           stays?: true;
+      }
+    // A run of requests a limit refused, gathered on one line. `recovered` is set when the turn went on after its own.
+    // `toggleIds` are what opens it, or all that has to close for it to close.
+    // A null `limit` is one no item names yet, which only a row on its way through the derivation has.
+    | {
+          kind: 'limit';
+          id: string;
+          limit: ChatTurnLimit['kind'] | (string & {}) | null;
+          failures: LimitFailure[];
+          expanded: boolean;
+          toggleIds: string[];
+          recovered?: true;
       }
     // A message another node sent the chat, drawn under the name of its sender. `opens` is set for one that opened its turn, and not for one that came in while it ran.
     | { kind: 'message'; id: string; message: ChatNoteMessage; createdAt: number; opens?: true }

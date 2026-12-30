@@ -2,6 +2,7 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
+import { limitRowsOf } from './limit-run';
 import { parentOf } from './parent-call';
 import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
 import { todosOf } from './todos';
@@ -166,11 +167,21 @@ export function rowOfTick(
         return own;
     }
 
+    const limitRow = limitRowsOf(rows).get(id.startsWith(TURN_START) ? id.slice(TURN_START.length) : id);
+
+    if (limitRow !== undefined) {
+        return rows.findIndex((row) => row.id === limitRow);
+    }
+
     if (!id.startsWith(TURN_START)) {
         const item = items[id];
         const within = rows.findIndex((row) => drawsWithin(row, id));
 
-        return within !== -1 || item === undefined ? within : rowOfTodos(rows, item, items, order);
+        if (within !== -1 || item === undefined) {
+            return within;
+        }
+
+        return rowOfTodos(rows, item, items, order);
     }
 
     const turnId = id.slice(TURN_START.length);

@@ -10,6 +10,7 @@ import type { SubagentStep } from '../../subagent-view';
 import { ChangedFilesRow } from './ChangedFilesRow';
 import { ForksRow } from './ForksRow';
 import { GeneratedImageRow } from './GeneratedImageRow';
+import { LimitRunRow } from './LimitRunRow';
 import {
     AgentTurnRow,
     ApprovalHistoryRow,
@@ -139,6 +140,8 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     onToggle={() => toggleGroup(row.toggleId)}
                 />
             );
+        case 'limit':
+            return <LimitRunRow row={row} onToggle={() => row.toggleIds.forEach(toggleGroup)} onOpenAgent={openSubagent} />;
         case 'todos':
             return <TodosRow id={row.id} todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
         case 'subagent':

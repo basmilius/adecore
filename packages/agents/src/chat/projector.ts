@@ -178,6 +178,8 @@ export class ThreadProjector {
     private taskSummary: string | null = null;
     // The subagent that turn is about, so its header can point at the row.
     private taskToolUseId: string | null = null;
+    // Whether that subagent failed, when its error is no name for the turn.
+    private taskFailed = false;
     // Per subagent item: how much of its own work the thread already keeps.
     private readonly budgets = new Map<string, { items: number; textBytes: number }>();
     // What an agent handed over in a call of its own, by `agentKey`, until it settles; the thread may keep no row of that call.
@@ -209,6 +211,7 @@ export class ThreadProjector {
     reset(): void {
         this.taskSummary = null;
         this.taskToolUseId = null;
+        this.taskFailed = false;
         this.budgets.clear();
         this.handedOver.clear();
         this.pendingMetadata.clear();
@@ -493,9 +496,11 @@ export class ThreadProjector {
                 // An agent that left no word still has a name, so the turn it wakes says what it was about.
                 const report = this.reportOf(row, event);
                 const line = report === '' ? (row?.description ?? '') : summaryLine(report);
+                const failed = row !== null && !event.ok && event.stopped !== true;
 
                 if (line !== '' && (!nested || this.taskSummary === null)) {
-                    this.taskSummary = line;
+                    this.taskSummary = failed ? row.description : line;
+                    this.taskFailed = failed;
                 }
 
                 if (row && (!nested || this.taskToolUseId === null)) {
@@ -611,7 +616,12 @@ export class ThreadProjector {
                 break;
             }
             case 'note':
-                events.push(this.note(event.level, event.text));
+                events.push(
+                    this.note(event.level, event.text, {
+                        ...(event.limit === undefined ? {} : { limit: event.limit }),
+                        ...(event.parentRef === undefined ? {} : { parentToolUseId: event.parentRef })
+                    })
+                );
 
                 break;
             case 'mcp.unavailable':
@@ -622,7 +632,7 @@ export class ThreadProjector {
                 if (event.state === 'error' && event.signIn === true) {
                     events.push(this.signInNote(event.error));
                 } else if (event.error) {
-                    events.push(this.note('error', event.error));
+                    events.push(this.note('error', event.error, event.limit === undefined || event.otherError === true ? {} : { limit: event.limit }));
                 }
 
                 this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
@@ -652,8 +662,10 @@ export class ThreadProjector {
         const turnId = `turn-${now}-${Math.random().toString(36).slice(2, 8)}`;
         const label = this.taskSummary;
         const taskToolUseId = this.taskToolUseId;
+        const taskFailed = this.taskFailed;
         this.taskSummary = null;
         this.taskToolUseId = null;
+        this.taskFailed = false;
 
         // No `selection`: the process that woke may still run on an older pick than the chat's.
         events.push(
@@ -666,6 +678,7 @@ export class ThreadProjector {
                 origin: 'agent',
                 ...(label ? { label } : {}),
                 ...(taskToolUseId ? { taskToolUseId } : {}),
+                ...(taskFailed ? { taskFailed } : {}),
                 endedAt: null,
                 costUsd: 0
             })
@@ -1498,7 +1511,11 @@ export class ThreadProjector {
               });
     }
 
-    private note(level: 'info' | 'warning' | 'error', text: string, extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers'>> = {}): ChatEvent {
+    private note(
+        level: 'info' | 'warning' | 'error',
+        text: string,
+        extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers' | 'limit' | 'parentToolUseId'>> = {}
+    ): ChatEvent {
         const item: ChatItem = {
             id: `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
             kind: 'note',

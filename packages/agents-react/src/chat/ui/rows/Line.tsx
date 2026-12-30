@@ -23,7 +23,8 @@ interface LineProps {
     side?: ReactNode;
     /* When it happened, shown while the line is hovered or focused. */
     time?: number | undefined;
-    open?: boolean;
+    /* Left out for a line that leads elsewhere, which has nothing to say about being open. */
+    open?: boolean | undefined;
     /* Without it the line has nothing to open: no chevron, and not a button. */
     onToggle?: (() => void) | undefined;
     className?: string;
@@ -31,7 +32,7 @@ interface LineProps {
 }
 
 /* One thing that happened in a turn, on one line: what kind, what about, how it went, and the way into it. */
-export function Line({ icon, tone, children, side, time, open = false, onToggle, className, ref }: LineProps) {
+export function Line({ icon, tone, children, side, time, open, onToggle, className, ref }: LineProps) {
     const classes = clsx(
         // The width is set, so long words reach the truncation inside the negative margins.
         'group/line -mx-2 flex w-[calc(100%+16px)] items-start gap-2 rounded-lg px-2 py-1 text-left text-xs text-text-muted',
@@ -50,7 +51,7 @@ export function Line({ icon, tone, children, side, time, open = false, onToggle,
                     {side}
                 </span>
             )}
-            {onToggle !== undefined && <LineChevron open={open} />}
+            {onToggle !== undefined && <LineChevron open={open === true} />}
         </>
     );
 

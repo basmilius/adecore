@@ -9,6 +9,7 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
+import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, withoutRetryNotices, wokenByRefusal, type LimitRow } from './limit-run';
 import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
@@ -244,6 +245,10 @@ export function agentTurnLabel(turn: ChatThreadTurn): string {
 
     if (!turn.label) {
         return i18next.t('agent-chat:turn.continued');
+    }
+
+    if (turn.taskFailed === true) {
+        return i18next.t('agent-chat:turn.subagentFailed', { label: turn.label });
     }
 
     if (turn.taskToolUseId !== undefined) {
@@ -506,6 +511,7 @@ function rowsForItems(
     todos: TodosRow | null,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
+    limited: ReadonlyMap<string, LimitRow | null>,
     trace?: TurnTrace
 ): TimelineRow[] {
     const rows: TimelineRow[] = [];
@@ -516,6 +522,26 @@ function rowsForItems(
 
     for (const item of items) {
         if (parentOf(item) !== null) {
+            continue;
+        }
+
+        const refused = limited.get(item.id);
+
+        if (refused === null) {
+            continue;
+        }
+
+        if (refused !== undefined) {
+            run = flushCard(run, rows, options, trace);
+            flush();
+            const previous = rows.at(-1);
+
+            if (previous?.kind === 'limit') {
+                rows[rows.length - 1] = joinLimits(previous, refused);
+            } else {
+                rows.push(refused);
+            }
+
             continue;
         }
 
@@ -779,6 +805,7 @@ function trailingRows(rows: readonly TimelineRow[]): Set<TimelineRow> {
         rows.filter(
             (row) =>
                 row.kind === 'note' ||
+                row.kind === 'limit' ||
                 isImageRow(row) ||
                 (row.kind === 'approval' && row.item.decision === 'deny') ||
                 (row.kind === 'work' && refused.has(row.tool.toolUseId)) ||
@@ -866,14 +893,17 @@ function opensUnderItsMessages(turn: ChatThreadTurn, rows: readonly TimelineRow[
     return from.every((id) => senders.has(id));
 }
 
-function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, underMessages: boolean): TimelineRow[] {
+/* What right above a turn already says why the agent went on: the messages that woke it, or the line of a limit when the turn joins that. */
+type ToldBy = 'messages' | 'limit' | null;
+
+function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, told: boolean): TimelineRow[] {
     const rows: TimelineRow[] = [];
 
     if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
         rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
     }
 
-    if (turn?.origin === 'agent' && !underMessages) {
+    if (turn?.origin === 'agent' && !told) {
         // The agent started this one itself, so there is no message of the person to show above it.
         rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
     }
@@ -919,6 +949,7 @@ export function taskCallsOf(items: readonly ChatThreadItem[], toolLooks: readonl
 }
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set();
+const NONE_LIMITED: ReadonlyMap<string, LimitRow | null> = new Map();
 
 /* The runs of a thread that a card draws, folded turns included, each as the steps its card gets. */
 export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ToolRunStep[][] {
@@ -932,7 +963,7 @@ export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly
 
     return chunksByTurn(items).flatMap((chunk) => {
         const conversation = conversationOf(chunk.items, toolLooks);
-        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map());
+        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map(), NONE_LIMITED);
 
         return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
     });
@@ -943,20 +974,21 @@ function deriveActiveChunk(
     turn: ChatThreadTurn | undefined,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     active: boolean,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
-    const rows = openingRows(turnId, turn, previousSelection, underMessages);
+    const rows = openingRows(turnId, turn, previousSelection, toldBy === 'messages');
     const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const live = active || (turn === undefined && options.running === true);
     const todos = todosRowOf(conversation, live, options);
     const start = active ? workStart(conversation) : 0;
     const work = conversation.slice(start);
+    const limited = limitFailuresOf(turn, conversation);
 
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited), options)));
 
     if (active) {
         rows.push({
@@ -968,7 +1000,7 @@ function deriveActiveChunk(
         });
     }
 
-    rows.push(...shownRows(rowsForItems(work, todos, options, children), options));
+    rows.push(...shownRows(rowsForItems(work, todos, options, children, limited), options));
 
     return joinStart(rows);
 }
@@ -978,20 +1010,27 @@ function deriveSettledTurn(
     turn: ChatThreadTurn,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     trace: TurnTrace
 ): TimelineRow[] {
-    const rows = openingRows(turnId, turn, previousSelection, underMessages);
     const conversation = conversationOf(chunkItems, options.toolLooks);
+    const limited = limitFailuresOf(turn, conversation);
 
     const todos = todosRowOf(conversation, false, options, trace);
 
     const start = workStart(conversation);
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, trace), options)));
     const rest = conversation.slice(start);
-    const work = rowsForItems(rest, todos, options, children, trace);
+    const refused = onlyHitLimit(turn, rest, limited);
+    const told = toldBy === 'messages' || (refused && toldBy === 'limit');
+    const rows = openingRows(turnId, turn, previousSelection, told);
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, trace), options)));
+    // A turn the host took up again keeps the messages and tasks of the one before it, and its header names those first.
+    const headedByLabel = turn.origin === 'agent' && Boolean(turn.label) && (turn.messageFrom ?? []).length === 0 && (turn.taskIds ?? []).length === 0;
+    const saysRetry = refused && (toldBy === 'limit' || headedByLabel);
+    const drawn = saysRetry ? withoutRetryNotices(rest, limited) : { work: rest, limited };
+    const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -1006,10 +1045,14 @@ function deriveSettledTurn(
     // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
     // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
     const visible = (row: TimelineRow): boolean =>
+        // Such a turn has no header to open.
+        refused ||
         kept.includes(row) ||
         trailing.has(row) ||
         row === failure ||
         (row.kind === 'note' && row.stays === true) ||
+        // A turn the limit stopped shows so, also when it had said something before.
+        (row.kind === 'limit' && row.failures.some((failure) => failure.turn !== undefined)) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
         row.kind === 'todos' ||
@@ -1023,7 +1066,7 @@ function deriveSettledTurn(
     const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
 
     // A turn that ended badly says so, also when nothing is behind its header.
-    if (hidden.length > 0 || turn.state !== 'done') {
+    if (!refused && (hidden.length > 0 || turn.state !== 'done')) {
         rows.push({
             kind: 'turn-fold',
             id: `fold-${turnId}`,
@@ -1037,7 +1080,10 @@ function deriveSettledTurn(
     }
 
     // The fold counts the tool lines it would hide, so a turn of only tools still says how long it worked.
-    rows.push(...work.filter(shows));
+    const shown = work.filter(shows);
+    // Last of the turn, so it stands beside the failures that came right after and gathers them.
+    const stoppedOn = shown.at(-1)?.kind === 'limit' ? shown.pop() : undefined;
+    rows.push(...shown);
     const changed = changedFilesRow(turn, conversation);
 
     if (changed) {
@@ -1046,6 +1092,10 @@ function deriveSettledTurn(
 
     if (options.forkedTurns?.has(turnId) === true) {
         rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
+    }
+
+    if (stoppedOn !== undefined) {
+        rows.push(stoppedOn);
     }
 
     return joinStart(rows);
@@ -1122,7 +1172,7 @@ export function createRowKeeper(): (rows: TimelineRow[]) => TimelineRow[] {
 interface CachedTurn {
     items: readonly ChatThreadItem[];
     previousSelection: ModelSelection | null;
-    underMessages: boolean;
+    toldBy: ToldBy;
     expandedTurn: boolean;
     forked: boolean;
     hideTools: boolean;
@@ -1142,7 +1192,7 @@ function cachedTurnMatches(
     chunkItems: readonly ChatThreadItem[],
     previousSelection: ModelSelection | null,
     hasSelection: boolean,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     turnId: string,
@@ -1151,7 +1201,7 @@ function cachedTurnMatches(
 ): boolean {
     if (
         (hasSelection && !sameValue(cached.previousSelection, previousSelection)) ||
-        cached.underMessages !== underMessages ||
+        cached.toldBy !== toldBy ||
         cached.expandedTurn !== options.expandedTurns.has(turnId) ||
         cached.forked !== (options.forkedTurns?.has(turnId) === true) ||
         cached.hideTools !== (options.hideTools === true) ||
@@ -1225,7 +1275,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             if (chunk.turnId === null) {
                 const conversation = conversationOf(chunk.items, options.toolLooks);
                 const todos = todosRowOf(conversation, options.running === true, options);
-                const shown = shownRows(rowsForItems(conversation, todos, options, children), options);
+                const shown = shownRows(rowsForItems(conversation, todos, options, children, limitFailuresOf(undefined, conversation)), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
 
                 for (const row of kept) {
@@ -1247,14 +1297,21 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             // A turn a message opened needs no line of its own when that message stands right above it.
-            const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
+            const woken = !switches && turn?.origin === 'agent';
+            const toldBy: ToldBy = !woken
+                ? null
+                : opensUnderItsMessages(turn, rows)
+                  ? 'messages'
+                  : turn.limit !== undefined && wokenByRefusal(turn, chunk.items, rows, items)
+                    ? 'limit'
+                    : null;
             const active = turnId === options.activeTurnId || turn?.state === 'running';
 
             if (!turn || active) {
                 const prior = turnCache.get(turnId);
                 const priorTurn = prior === undefined ? undefined : new Map(prior.rows.map((row) => [row.id, row]));
                 const kept = keepChunkRows(
-                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children),
+                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, toldBy, active, options, children),
                     uncachedById,
                     priorTurn
                 );
@@ -1273,7 +1330,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
             if (
                 cached !== undefined &&
-                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, underMessages, options, children, turnId, language, locale)
+                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, toldBy, options, children, turnId, language, locale)
             ) {
                 rows.push(...cached.rows);
 
@@ -1281,14 +1338,14 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             const trace: TurnTrace = { groupStates: [], callStates: [], subagentStates: [], subagentChildren: [] };
-            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children, trace);
+            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, toldBy, options, children, trace);
             const kept =
                 cached === undefined ? keepChunkRows(raw, uncachedById) : keepChunkRows(raw, new Map(cached.rows.map((row) => [row.id, row])), uncachedById);
 
             turnCache.set(turnId, {
                 items: chunk.items,
                 previousSelection: hasSelection ? previousSelection : null,
-                underMessages,
+                toldBy,
                 expandedTurn: options.expandedTurns.has(turnId),
                 forked: options.forkedTurns?.has(turnId) === true,
                 hideTools: options.hideTools === true,
@@ -1313,13 +1370,16 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
         }
 
         uncachedById = nextUncached;
+        const gathered = gatherLimits(rows, items, options.expandedGroups);
+        // Gathering makes the rows of a run anew, after the caches of the turns they come from.
+        const drawn = gathered === rows ? rows : keepUnchangedRows(previousRows, gathered);
 
-        if (sameItems(rows, previousRows)) {
+        if (sameItems(drawn, previousRows)) {
             return previousRows;
         }
 
-        previousRows = rows;
+        previousRows = drawn;
 
-        return rows;
+        return drawn;
     };
 }

@@ -172,6 +172,36 @@ describe('ThreadProjector', () => {
         expect(thread.info).toMatchObject({ status: 'idle', activeTurnId: null, usage: { turns: 1 } });
     });
 
+    test('a turn a failed agent woke goes by the name of that agent and says it failed', () => {
+        const { project, openTurn } = idleSetup();
+        project({ type: 'task.started', ref: 'toolu_agent', description: 'Review the parser', subagentType: null, prompt: null, background: true });
+        project({ type: 'task.done', ref: 'toolu_agent', summary: 'Agent terminated early due to an API error', ok: false });
+        project({ type: 'text.delta', ref: 'msg_9:t0', text: 'It failed' });
+
+        expect(openTurn()).toMatchObject({ label: 'Review the parser', taskToolUseId: 'toolu_agent', taskFailed: true });
+    });
+
+    test('the notes of a refused request keep the limit and whose request it was', () => {
+        const { thread, project } = setup();
+        const limit = { kind: 'usage' as const };
+        project({ type: 'note', level: 'error', text: 'refused', limit, parentRef: 'toolu_agent' });
+        project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Limit hit', limit });
+
+        expect(thread.list().filter((item) => item.kind === 'note')).toMatchObject([
+            { text: 'refused', limit, parentToolUseId: 'toolu_agent' },
+            { text: 'Limit hit', limit }
+        ]);
+    });
+
+    test('an error that is about something else than the limit of its turn is a note without it', () => {
+        const { thread, project } = setup();
+        const limit = { kind: 'usage' as const };
+        project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Prompt is too long', limit, otherError: true });
+
+        expect(thread.list().find((item) => item.kind === 'turn')).toMatchObject({ state: 'error', limit });
+        expect(thread.list().find((item) => item.kind === 'note')).not.toHaveProperty('limit');
+    });
+
     test('an agent that handed its report over in a call says that report, and one without any goes by its name', () => {
         const settle = (...calls: BackendEvent[]) => {
             const { thread, project } = setup();

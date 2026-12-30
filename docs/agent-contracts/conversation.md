@@ -71,6 +71,7 @@ The parts of an item have their own types:
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
 - A note about a turn that failed because the CLI's login no longer works has `signIn`, with the `account` id the turn ran under. Its text names the account and says to log in again. Offer that login where the client can start one.
+- A note about a request a limit refused has that `limit`, a `ChatTurnLimit`, and the `parentToolUseId` of the subagent that made the request. Many can come at once, so gather them.
 - A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
 
 `mcpOutcomeOf(answer)` reads how a call of an MCP tool ended from the envelope around its answer, an MCP result or Grok's: `ok`, `failed`, or `unknown` for an outcome of Grok's that it does not know. An agent may report such a call as completed either way.
@@ -89,7 +90,7 @@ A `thinking` item with `stopped` was cut off: the turn was stopped or failed, or
 
 An `assistant` or `tool` item with a `parentToolUseId` is a subagent's work. Draw it under that subagent, not as the chat's answer. A subagent item's `itemsTruncated` means the thread holds only the start, and `chat.subagent` reads the rest. A workflow's agent has no call of its own, so `chat.subagent` names it as `workflowAgentRef(agentId)`. `workflowAgentIdOf(ref)` reads the id back, or returns `null`.
 
-A person started every turn without `origin`. An agent turn with `wakeup` is one a wakeup the agent scheduled for itself started; a turn that ran before the wakeup's time gets it only once its end shows the wakeup started it. The host aborts a turn a restart could not resume and adds a warning note from `notResumedNote(reason)`. `abortedByMachine(turn, items)` tells it from a person's stop. A turn the host ended because the opening agent was stopped gets a note whose id starts with `ENDED_NOTE_PREFIX`, which `abortedByEnd(turn, items)` recognizes.
+A person started every turn without `origin`. An agent turn with `taskFailed` was woken by a subagent that failed, and its `label` is that subagent's description. An agent turn with `wakeup` is one a wakeup the agent scheduled for itself started; a turn that ran before the wakeup's time gets it only once its end shows the wakeup started it. The host aborts a turn a restart could not resume and adds a warning note from `notResumedNote(reason)`. `abortedByMachine(turn, items)` tells it from a person's stop. A turn the host ended because the opening agent was stopped gets a note whose id starts with `ENDED_NOTE_PREFIX`, which `abortedByEnd(turn, items)` recognizes.
 
 
 ## Attachments

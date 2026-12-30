@@ -843,6 +843,8 @@ export const ChatTurnItemSchema = z.object({
     label: z.string().optional(),
     // The Agent call the CLI woke up about, so the header can point at the subagent row it belongs to.
     taskToolUseId: z.string().optional(),
+    // Set when that agent failed, so the header does not call it done; `label` is then the agent's own description.
+    taskFailed: z.literal(true).optional(),
     // Set on an agent turn a wakeup the agent scheduled for itself started.
     wakeup: z.boolean().optional(),
     endedAt: z.number().nullable(),
@@ -935,7 +937,11 @@ export const ChatNoteItemSchema = z.object({
     // Set when the turn failed because the CLI's login no longer works, with the account (its id) a client offers to log in again.
     signIn: z.object({ account: z.string().min(1) }).optional(),
     // The MCP servers whose tools the chat runs without, by name, so no later note says the same server again; empty once they all connected.
-    mcpServers: z.array(z.string()).optional()
+    mcpServers: z.array(z.string()).optional(),
+    // Set on a request the API refused because of a limit, so a client can tell it from a mistake and gather a run of them.
+    limit: ChatTurnLimitSchema.optional(),
+    // The Agent call of the subagent whose request was refused; absent when it was the chat's own.
+    parentToolUseId: z.string().optional()
 });
 
 export const ChatCompactionItemSchema = z.object({
