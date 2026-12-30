@@ -4,6 +4,7 @@ import { persistedJson } from '../persisted-json';
 import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { createComposerRegistry } from './composer-registry';
+import { draftChipRanges, type TakenRanges } from './draft-chips';
 import {
     carriageReturns,
     fromWire,
@@ -16,7 +17,8 @@ import {
     type ImageRef,
     type StoredImageRef
 } from './image-refs';
-import { chipRanges, type ReferenceToken, type TextRange } from './mentions';
+import { codeRangesIn, composerMarkdown } from './label-pills';
+import type { ChipRange, ReferenceToken, TextRange } from './mentions';
 import {
     joinBodies,
     movedQuotes,
@@ -457,35 +459,78 @@ export function union(first: readonly string[], second: readonly string[]): stri
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
-/* Where a text points at something: a range over `#name`, and the id it stands for. */
-interface ReferencePlace extends TextRange {
-    id: string;
-}
-
 function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
     return [...names].map(([id, name]) => ({ id, name }));
 }
 
-function placesIn({ text, referenceNames = {}, quotes = [] }: ChatDraft): ReferencePlace[] {
-    return chipRanges(text, [], [], quotes, tokensOf(Object.entries(referenceNames))).map(({ from, to, value }) => ({ from, to, id: value }));
+/* A draft with the places of its chips, read once: whatever its references are called next, they stay at these places. */
+interface ReadDraft {
+    draft: ChatDraft;
+    taken: TakenRanges;
+    chips: ChipRange[];
+    references: ChipRange[];
 }
 
-/* The body with the name of each place written as `names` has it, its ranges moved along. */
-function spelledWith(
-    { text, imageRefs, quotes }: DraftBody,
-    places: readonly ReferencePlace[],
-    names: ReadonlyMap<string, string>
-): { body: DraftBody; places: ReferencePlace[] } {
-    const spelled = rewritten(text, places, (index) => `#${names.get(places[index]!.id)!}`);
+function readChips(draft: ChatDraft): ReadDraft {
+    const { text, mentions, skills, attachments, imageRefs = [], quotes = [], referenceNames = {} } = draft;
+    const taken = { code: codeRangesIn(composerMarkdown.parse(text)), images: validImageRefs(text, imageRefs, attachments), quotes };
+    const chips = draftChipRanges(text, { mentions, skills, references: tokensOf(Object.entries(referenceNames)) }, taken);
 
-    return {
-        body: {
-            text: spelled.text,
-            imageRefs: imageRefs?.map((ref) => ({ ...ref, from: spelled.at(ref.from), to: spelled.at(ref.to) })),
-            ...movedQuotes(quotes, spelled.at)
-        },
-        places: places.map(({ from, to, id }) => ({ from: spelled.at(from), to: spelled.at(to), id }))
-    };
+    return { draft, taken, chips, references: chips.filter(({ kind }) => kind === 'reference') };
+}
+
+type Names = ReadonlyMap<string, string>;
+
+function respelled({ draft, references }: ReadDraft, names: Names): ReturnType<typeof rewritten> {
+    return rewritten(draft.text, references, (index) => `#${names.get(references[index]!.value)!}`);
+}
+
+/* The ids whose names, once written, are found where they do not belong: at the place of another chip, or, for one that got a number, in the words of a sentence. */
+function misplacedIds(
+    { draft, taken, chips }: ReadDraft,
+    names: Names,
+    { text, at }: ReturnType<typeof rewritten>,
+    numbered: (id: string) => boolean
+): string[] {
+    const moved = <Range extends TextRange>(ranges: readonly Range[]): Range[] => ranges.map((range) => ({ ...range, from: at(range.from), to: at(range.to) }));
+    const own = moved(chips);
+
+    const found = draftChipRanges(
+        text,
+        { mentions: draft.mentions, skills: draft.skills, references: tokensOf(names) },
+        { code: moved(taken.code), images: moved(taken.images), quotes: moved(taken.quotes) }
+    );
+
+    let next = 0;
+
+    return found.flatMap(({ from, to, kind, value }) => {
+        while (next < own.length && own[next]!.to <= from) {
+            next++;
+        }
+
+        const chip = own[next];
+        const belongs = chip === undefined || chip.from >= to ? !numbered(value) : chip.kind === 'reference' && chip.value === value;
+
+        return kind !== 'reference' || belongs ? [] : [value];
+    });
+}
+
+/* The numbers that stand behind `#name` in the texts. */
+function numbersBehind(name: string, texts: readonly string[]): Set<number> {
+    const token = `#${name} `;
+    const numbers = new Set<number>();
+
+    for (const text of texts) {
+        for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+            const digits = /^\d+/.exec(text.slice(at + token.length, at + token.length + 16));
+
+            if (digits !== null) {
+                numbers.add(Number(digits[0]));
+            }
+        }
+    }
+
+    return numbers;
 }
 
 /*
@@ -494,66 +539,85 @@ function spelledWith(
  * texts hold another name for the same thing, the one below takes over that of the one above. Where they
  * hold one name for two things, the one below gets a number, since a name finds what it stands for.
  *
- * Every place a draft pointed from is known before the names change, and the texts are read again with
- * the new ones: a name that is found at the place of another, or a number that is a word of the
- * sentence, gets the next number until each place finds its own.
+ * The texts are read again with the new names: one that is found at the place of another, or whose
+ * number is a word of the sentence, gets another number until each place finds its own. All numbers that
+ * stand in the texts are passed over at once, so a long list of them costs no reading each.
  */
 function spelledAlike(above: ChatDraft, below: ChatDraft): { above: DraftBody; below: DraftBody; names: Record<string, string> } {
-    const abovePlaces = placesIn(above);
-    const belowPlaces = placesIn(below);
+    const all = Object.entries({ ...below.referenceNames, ...above.referenceNames });
 
-    const wanted = new Map([
-        ...abovePlaces.map(({ id }) => [id, above.referenceNames![id]!] as const),
-        ...belowPlaces.filter(({ id }) => !abovePlaces.some((place) => place.id === id)).map(({ id }) => [id, below.referenceNames![id]!] as const)
-    ]);
+    if (all.length === 0) {
+        return { above, below, names: {} };
+    }
 
-    for (const [id, name] of Object.entries({ ...below.referenceNames, ...above.referenceNames })) {
+    const drafts = [readChips(above), readChips(below)];
+    const wanted = new Map<string, string>();
+
+    const want = (id: string, name: string): void => {
         if (!wanted.has(id)) {
             wanted.set(id, name);
         }
-    }
-
-    const names = new Map<string, string>();
-    const numbers = new Map<string, number>();
-
-    const giveNext = (id: string): void => {
-        const name = wanted.get(id)!;
-        names.delete(id);
-        const taken = new Set(names.values());
-        let number = numbers.get(id) ?? 0;
-        let given: string;
-
-        do {
-            number += 1;
-            given = number === 1 ? name : `${name} ${number}`;
-        } while (taken.has(given));
-
-        numbers.set(id, number);
-        names.set(id, given);
     };
 
-    /* The id whose name is found where it does not belong. A name without a number may stand in a text a person typed. */
-    const misplacedIn = ({ body, places }: ReturnType<typeof spelledWith>): string | undefined =>
-        chipRanges(body.text, [], [], [], tokensOf(names)).find(({ from, to, value }) => {
-            const place = places.find((candidate) => from < candidate.to && to > candidate.from);
-
-            return place === undefined ? numbers.get(value)! > 1 : place.id !== value;
-        })?.value;
-
-    for (const id of wanted.keys()) {
-        giveNext(id);
+    for (const { draft, references } of drafts) {
+        references.forEach(({ value }) => want(value, draft.referenceNames![value]!));
     }
 
-    for (;;) {
-        const first = spelledWith(above, abovePlaces, names);
-        const second = spelledWith(below, belowPlaces, names);
-        const misplaced = misplacedIn(first) ?? misplacedIn(second);
+    all.forEach(([id, name]) => want(id, name));
 
-        if (misplaced === undefined) {
-            return { above: first.body, below: second.body, names: Object.fromEntries(names) };
+    const names = new Map<string, string>();
+    const taken = new Set<string>();
+    const numbers = new Map<string, number>();
+
+    const nameAll = (ids: Iterable<string>, texts: readonly string[]): void => {
+        const standing = new Map<string, Set<number>>();
+
+        for (const id of ids) {
+            const name = wanted.get(id)!;
+            let number = (numbers.get(id) ?? 0) + 1;
+            let given = number === 1 ? name : `${name} ${number}`;
+
+            if (number > 1 || taken.has(given)) {
+                const passed = standing.get(name) ?? numbersBehind(name, texts);
+                standing.set(name, passed);
+                number = Math.max(number, 2);
+
+                while (passed.has(number) || taken.has(`${name} ${number}`)) {
+                    number += 1;
+                }
+
+                // The next one of this name starts behind it.
+                passed.add(number);
+                given = `${name} ${number}`;
+            }
+
+            taken.delete(names.get(id) ?? '');
+            taken.add(given);
+            numbers.set(id, number);
+            names.set(id, given);
+        }
+    };
+
+    nameAll(wanted.keys(), [above.text, below.text]);
+
+    for (;;) {
+        const written = drafts.map((draft) => respelled(draft, names));
+        const misplaced = new Set(drafts.flatMap((draft, index) => misplacedIds(draft, names, written[index]!, (id) => numbers.get(id)! > 1)));
+
+        if (misplaced.size === 0) {
+            const bodyOf = ({ imageRefs, quotes }: ChatDraft, { text, at }: ReturnType<typeof rewritten>): DraftBody => ({
+                text,
+                imageRefs: imageRefs?.map((ref) => ({ ...ref, from: at(ref.from), to: at(ref.to) })),
+                ...movedQuotes(quotes, at)
+            });
+
+            return { above: bodyOf(above, written[0]!), below: bodyOf(below, written[1]!), names: Object.fromEntries(names) };
         }
 
-        giveNext(misplaced);
+        nameAll(
+            misplaced,
+            written.map(({ text }) => text)
+        );
     }
 }
 

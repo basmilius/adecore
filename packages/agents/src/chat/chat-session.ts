@@ -1118,7 +1118,7 @@ export class ChatSession {
                     turnId,
                     text,
                     mentions: extras.mentions,
-                    skills: extras.skills,
+                    skills: this.runnableSkills(extras.skills),
                     chats: attached.chats,
                     attachments: extras.attachments,
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
@@ -3054,7 +3054,7 @@ export class ChatSession {
 
         if (text !== null) {
             const mentions = extras.mentions?.length ? extras.mentions : undefined;
-            const skills = extras.skills?.length ? extras.skills : undefined;
+            const skills = this.runnableSkills(extras.skills);
             const chats = extras.chats?.length ? extras.chats : undefined;
             const attachments = extras.attachments?.length ? extras.attachments : undefined;
 
@@ -3207,13 +3207,18 @@ export class ChatSession {
 
     // A host's skill is read from the text; a CLI handed it as one of its own would run a command it does not have.
     private cliSkills(skills: readonly string[] | undefined): string[] {
-        if (this.options.provider.capabilities.skills === false) {
-            return [];
-        }
-
         const own = this.options.hostSkills?.() ?? [];
 
-        return (skills ?? []).filter((name) => !own.includes(name));
+        return (this.runnableSkills(skills) ?? []).filter((name) => !own.includes(name));
+    }
+
+    /* The picked skills that run in this chat, absent without any; a message may have waited since the chat had another provider. */
+    private runnableSkills(skills: readonly string[] | undefined): string[] | undefined {
+        const own = this.options.hostSkills?.() ?? [];
+        const runs = this.options.provider.capabilities.skills !== false;
+        const runnable = (skills ?? []).filter((name) => runs || own.includes(name));
+
+        return runnable.length === 0 ? undefined : runnable;
     }
 
     private submit(turnId: string, input: TurnInput): void {

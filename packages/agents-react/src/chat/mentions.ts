@@ -396,7 +396,7 @@ export interface TextRange {
 }
 
 /* `value` is the path, the skill's name, a reference's id or a named chip's `namedChipValue`; the range spans the name. */
-interface ChipRange extends TextRange {
+export interface ChipRange extends TextRange {
     kind: 'mention' | 'skill' | 'reference' | NamedChipKind;
     value: string;
 }

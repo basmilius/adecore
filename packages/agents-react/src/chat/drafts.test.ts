@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { lendLocalStorage } from '../local-storage.fixture.test';
 import {
@@ -23,7 +23,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
-import { presentReferences } from './mentions';
+import { presentMentions, presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -204,6 +204,54 @@ describe('a queued message taken back to edit', () => {
 
         expect(draft.text).toBe('see #Plan\n\ncheck #Plan 2 and #Plan 3');
         expect(draft.referenceNames).toEqual({ one: 'Plan', two: 'Plan 3' });
+    });
+
+    test('renames no word of a file mention, code or a pill', () => {
+        const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const text = 'see #Plan 2 in @docs #Plan 2.md and `echo #Plan 2` with [image]\n\n```sh\nrun #Plan 2\n```';
+        const from = text.indexOf('[image]');
+
+        const above = {
+            ...EMPTY_DRAFT,
+            text,
+            mentions: ['docs #Plan 2.md'],
+            attachments: [a],
+            imageRefs: [{ from, to: from + 7, key: uploadKey(a) }],
+            references: ['two', 'pill'],
+            referenceNames: { two: 'Plan 2', pill: 'x [image]' }
+        };
+
+        const below = { ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } };
+        const { draft } = joinDrafts(above, below);
+
+        expect(draft.text).toBe(`${text.replace('#Plan 2', '#Plan 2 2')}\n\n#Plan 2 weeks`);
+        expect(presentMentions(draft.text, draft.mentions)).toEqual(['docs #Plan 2.md']);
+        expect(draft.imageRefs!.map((ref) => draft.text.slice(ref.from, ref.to))).toEqual(['[image]']);
+    });
+
+    test('leaves a pill alone that a name reaches over', () => {
+        const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const imageRefs = [{ from: 8, to: 15, key: uploadKey(a) }];
+        const names = { one: 'Plan [image]' };
+        const below = { ...EMPTY_DRAFT, text: 'a #Plan [image]', attachments: [a], imageRefs, references: ['one'], referenceNames: names };
+        const { draft } = joinDrafts({ ...EMPTY_DRAFT, text: '#Old', references: ['one'], referenceNames: { one: 'Old' } }, below);
+
+        expect(draft.text).toBe('#Old\n\na #Plan [image]');
+        expect(draft.imageRefs).toHaveLength(1);
+    });
+
+    test('reads the texts a few times, however many numbers stand in them', () => {
+        const lines = Array.from({ length: 800 }, (_, i) => `#A ${i + 2}`).join('\n');
+        const above = { ...EMPTY_DRAFT, text: lines, references: ['one'], referenceNames: { one: 'A' } };
+        const below = { ...EMPTY_DRAFT, text: 'see #A', references: ['two'], referenceNames: { two: 'A' } };
+        const searches = spyOn(String.prototype, 'indexOf');
+        const { draft } = joinDrafts(above, below);
+        const count = searches.mock.calls.length;
+        searches.mockRestore();
+
+        expect(draft.referenceNames).toEqual({ one: 'A', two: 'A 802' });
+        // One reading looks for each of the two names from each of the 800 places.
+        expect(count).toBeLessThan(20_000);
     });
 
     test('numbers a name against the ones a message from the queue was sent with', () => {
