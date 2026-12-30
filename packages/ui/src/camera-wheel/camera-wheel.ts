@@ -1,6 +1,6 @@
 import { isApplePlatform } from '../platform.ts';
 import { isModHeld } from '../shortcut.ts';
-import { settledZoom, wheelZoomOf } from './wheel-zoom.ts';
+import { clampZoom, settledZoom, wheelZoomOf } from './wheel-zoom.ts';
 import { createZoomGlide } from './zoom-glide.ts';
 
 /* How long the wheel is still before a pan is over and a pinch settles. */
@@ -12,15 +12,19 @@ export interface SurfacePoint {
     readonly y: number;
 }
 
-/* The camera a surface keeps itself, as far as the wheel needs it. Its limits are its own. */
+/* The camera a surface keeps itself, as far as the wheel needs it. A zoom of 1 is 100%. */
 export interface PanZoomCamera {
-    /* 1 is 100%. Answers with what the last move left, also before the next render. */
+    /* The wheel never asks for a zoom outside these two. */
+    readonly minZoom: number;
+    readonly maxZoom: number;
+
+    /* Answers with what the last move left, also before the next render. */
     zoom(): number;
 
     /* In screen pixels. */
     panBy(dx: number, dy: number): void;
 
-    /* Zooms with `at` staying where it is on screen, and clamps to the limits of the camera. */
+    /* Zooms with `at` staying where it is on screen. */
     zoomTo(zoom: number, at: SurfacePoint): void;
 }
 
@@ -31,16 +35,17 @@ export interface WheelInput {
     readonly deltaMode: number;
     readonly ctrlKey: boolean;
     readonly metaKey: boolean;
-
-    /* With Cmd on macOS, tells a slow notch of a mouse wheel from a trackpad. Left out, it zooms like a pinch, as it does with Ctrl. */
-    readonly wheelDeltaY?: number;
+    readonly timeStamp: number;
 }
 
 export interface CameraWheelOptions<TEvent extends WheelInput = WheelEvent> {
+    /* A camera that may not pan or zoom now. The wheel is still taken, so nothing under it moves instead. */
+    locks?(): { readonly pan: boolean; readonly zoom: boolean };
+
     /* True when the event is for something on the surface, such as a list that scrolls. A pan that runs keeps the wheel and does not ask. */
     defer?(event: TEvent, zooming: boolean): boolean;
 
-    /* True when a pan starts, false once the wheel is still or zooms. */
+    /* True on every event of a pan, false once the wheel is still, zooms or lets go of the surface. */
     onPan?(active: boolean): void;
 }
 
@@ -69,11 +74,13 @@ export function createCameraWheel<TEvent extends WheelInput = WheelEvent>(
     let frame: number | null = null;
     let panTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
-    let panning = false;
+
+    // By the clock of the events, since a busy page hands them over late.
+    let lastPan: number | null = null;
 
     const settle = (at: SurfacePoint): void => {
         const zoom = camera.zoom();
-        const settled = settledZoom(zoom);
+        const settled = clampZoom(settledZoom(zoom), camera);
 
         if (settled !== zoom) {
             camera.zoomTo(settled, at);
@@ -92,16 +99,9 @@ export function createCameraWheel<TEvent extends WheelInput = WheelEvent>(
         }
 
         const { factor, at } = move;
-        camera.zoomTo(camera.zoom() * factor, at);
-        const left = camera.zoom();
+        camera.zoomTo(clampZoom(camera.zoom() * factor, camera), at);
         clearTimeout(settleTimer);
-
-        settleTimer = setTimeout(() => {
-            // A zoom button or a fit since then chose its own zoom.
-            if (camera.zoom() === left) {
-                settle(at);
-            }
-        }, IDLE_MS);
+        settleTimer = setTimeout(() => settle(at), IDLE_MS);
     };
 
     const flush = (): void => {
@@ -122,60 +122,63 @@ export function createCameraWheel<TEvent extends WheelInput = WheelEvent>(
         frame ??= requestAnimationFrame(flush);
     };
 
-    const setPanning = (active: boolean): void => {
+    const endPan = (): void => {
         clearTimeout(panTimer);
-
-        if (panning !== active) {
-            panning = active;
-            options.onPan?.(active);
-        }
+        lastPan = null;
+        options.onPan?.(false);
     };
 
-    const pan = (dx: number, dy: number): void => {
+    const pan = (event: TEvent): void => {
         if (waiting?.kind === 'pinch') {
             flush();
         }
 
-        setPanning(true);
-        panTimer = setTimeout(() => setPanning(false), IDLE_MS);
-        schedule({ kind: 'pan', dx: (waiting?.kind === 'pan' ? waiting.dx : 0) + dx, dy: (waiting?.kind === 'pan' ? waiting.dy : 0) + dy });
+        lastPan = event.timeStamp;
+        options.onPan?.(true);
+        const before = waiting?.kind === 'pan' ? waiting : { dx: 0, dy: 0 };
+        schedule({ kind: 'pan', dx: before.dx - event.deltaX, dy: before.dy - event.deltaY });
+        clearTimeout(panTimer);
+        panTimer = setTimeout(endPan, IDLE_MS);
     };
 
-    const zoom = (event: TEvent, apple: boolean, at: SurfacePoint): void => {
-        const { notch, factor } = wheelZoomOf(event, apple);
-
-        if (notch || waiting?.kind === 'pan') {
+    const zoom = (event: TEvent, at: SurfacePoint): void => {
+        if (waiting?.kind === 'pan') {
             flush();
         }
 
-        setPanning(false);
-        clearTimeout(settleTimer);
+        endPan();
+        const { notch, factor } = wheelZoomOf(event);
 
         if (notch) {
+            flush();
+            // After the flush, as a pinch it applies would settle in the middle of the glide.
+            clearTimeout(settleTimer);
             glide.add(factor, at);
 
             return;
         }
 
+        clearTimeout(settleTimer);
         glide.stop();
         schedule({ kind: 'pinch', factor: (waiting?.kind === 'pinch' ? waiting.factor : 1) * factor, at });
     };
 
     return {
         wheel(event, at) {
-            const apple = isApplePlatform();
-
             // Browsers report a trackpad pinch as a wheel with Ctrl held, on macOS too.
-            const zooming = event.ctrlKey || isModHeld(event, apple);
+            const zooming = event.ctrlKey || isModHeld(event, isApplePlatform());
+            const panning = lastPan !== null && event.timeStamp - lastPan <= IDLE_MS;
 
             if ((zooming || !panning) && options.defer?.(event, zooming) === true) {
                 return false;
             }
 
-            if (!zooming) {
-                pan(-event.deltaX, -event.deltaY);
-            } else if (event.deltaY !== 0) {
-                zoom(event, apple, at());
+            const locks = options.locks?.();
+
+            if (!zooming && locks?.pan !== true) {
+                pan(event);
+            } else if (zooming && locks?.zoom !== true) {
+                zoom(event, at());
             }
 
             return true;
@@ -184,8 +187,8 @@ export function createCameraWheel<TEvent extends WheelInput = WheelEvent>(
         dispose() {
             flush();
             glide.stop();
+            endPan();
             clearTimeout(settleTimer);
-            setPanning(false);
         }
     };
 }

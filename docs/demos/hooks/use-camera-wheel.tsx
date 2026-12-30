@@ -1,6 +1,7 @@
 import { useCameraWheel, ZoomControls, type PanZoomCamera } from '@adecore/ui';
 import { useRef, useState, useSyncExternalStore } from 'react';
 
+const LIMITS = { minZoom: 0.1, maxZoom: 4 };
 const START = { x: 24, y: 24, zoom: 1 };
 const NAMES = ['Intake', 'Sketch', 'Review', 'Build', 'Test', 'Release', 'Measure', 'Archive'];
 const NOTES = Array.from({ length: 12 }, (_, i) => `Note ${i + 1}`);
@@ -16,6 +17,7 @@ function createCamera() {
     };
 
     return {
+        ...LIMITS,
         subscribe(listener: () => void) {
             listeners.add(listener);
 
@@ -28,7 +30,7 @@ function createCamera() {
         zoom: () => view.zoom,
         panBy: (dx, dy) => set({ ...view, x: view.x + dx, y: view.y + dy }),
         zoomTo(wanted, at) {
-            const zoom = Math.min(4, Math.max(0.1, wanted));
+            const zoom = Math.min(LIMITS.maxZoom, Math.max(LIMITS.minZoom, wanted));
             const ratio = zoom / view.zoom;
             set({ zoom, x: at.x - (at.x - view.x) * ratio, y: at.y - (at.y - view.y) * ratio });
         }

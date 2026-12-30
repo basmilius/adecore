@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { createCameraWheel, type CameraWheel, type CameraWheelOptions, type PanZoomCamera } from './camera-wheel.ts';
 
+const UNLOCKED = { pan: false, zoom: false };
+
 /*
  * Lets the wheel over `surface` move `camera`. Returns `flush`, for a drag that starts while a move waits for
  * its frame. The surface has to be on the page when the component mounts.
@@ -23,11 +25,18 @@ export function useCameraWheel(surface: RefObject<HTMLElement | SVGElement | nul
 
         const wheel = createCameraWheel(
             {
+                get minZoom() {
+                    return latest.current.camera.minZoom;
+                },
+                get maxZoom() {
+                    return latest.current.camera.maxZoom;
+                },
                 zoom: () => latest.current.camera.zoom(),
                 panBy: (dx, dy) => latest.current.camera.panBy(dx, dy),
                 zoomTo: (zoom, at) => latest.current.camera.zoomTo(zoom, at)
             },
             {
+                locks: () => latest.current.options.locks?.() ?? UNLOCKED,
                 defer: (event, zooming) => latest.current.options.defer?.(event, zooming) === true,
                 onPan: (active) => latest.current.options.onPan?.(active)
             }

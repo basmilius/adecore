@@ -5,7 +5,7 @@ import { testPage } from '../render.fixture.test.tsx';
 import { createCameraWheel, type CameraWheel, type CameraWheelOptions, type PanZoomCamera, type SurfacePoint, type WheelInput } from './camera-wheel.ts';
 import { useCameraWheel } from './use-camera-wheel.ts';
 
-const WHEEL: WheelInput = { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false };
+const WHEEL: WheelInput = { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, timeStamp: 0 };
 const NOTCH_IN: WheelInput = { ...WHEEL, deltaY: -100, ctrlKey: true };
 const NOTCH_OUT: WheelInput = { ...WHEEL, deltaY: 100, ctrlKey: true };
 const POINTER: SurfacePoint = { x: 100, y: 50 };
@@ -18,8 +18,10 @@ interface FakeCamera extends PanZoomCamera {
     readonly zooms: [number, SurfacePoint][];
 }
 
-function fakeCamera(value = 1, keep: (zoom: number) => number = (zoom) => zoom): FakeCamera {
+function fakeCamera(value = 1): FakeCamera {
     return {
+        minZoom: 0.02,
+        maxZoom: 4,
         x: 0,
         y: 0,
         value,
@@ -34,7 +36,7 @@ function fakeCamera(value = 1, keep: (zoom: number) => number = (zoom) => zoom):
             this.pans.push([dx, dy]);
         },
         zoomTo(zoom, at) {
-            this.value = keep(zoom);
+            this.value = zoom;
             this.zooms.push([zoom, at]);
         }
     };
@@ -126,15 +128,23 @@ describe('a pan', () => {
         expect(send(step)).toBe(true);
         over = true;
         jest.advanceTimersByTime(100);
-        expect(send(step)).toBe(true);
+        expect(send({ ...step, timeStamp: 100 })).toBe(true);
         jest.advanceTimersByTime(100);
-        expect(send(step)).toBe(true);
-        expect(active).toEqual([true]);
+        expect(send({ ...step, timeStamp: 200 })).toBe(true);
+        expect(active).toEqual([true, true, true]);
 
         jest.advanceTimersByTime(200);
-        expect(active).toEqual([true, false]);
-        expect(send(step)).toBe(false);
-        expect(send({ ...step, ctrlKey: true })).toBe(true);
+        expect(active).toEqual([true, true, true, false]);
+        expect(send({ ...step, timeStamp: 400 })).toBe(false);
+        expect(send({ ...step, timeStamp: 400, ctrlKey: true })).toBe(true);
+    });
+
+    test('is over by the clock of the events, though a busy page has not run its timer yet', () => {
+        const send = wheelOf(fakeCamera(), { defer: (event) => event.timeStamp > 0 });
+        send({ ...WHEEL, deltaY: 10 });
+
+        expect(send({ ...WHEEL, deltaY: 10, timeStamp: 160 })).toBe(true);
+        expect(send({ ...WHEEL, deltaY: 10, timeStamp: 321 })).toBe(false);
     });
 });
 
@@ -152,6 +162,18 @@ describe('a pinch', () => {
 
         untilStill();
         expect(camera.value).toBe(1.22);
+    });
+
+    test('does not settle in the middle of a glide that follows it', () => {
+        const camera = fakeCamera();
+        const send = wheelOf(camera);
+        send({ ...WHEEL, deltaY: -5, ctrlKey: true });
+        send(NOTCH_IN);
+        frame();
+        const during = camera.value;
+        jest.advanceTimersByTime(200);
+
+        expect(camera.value).toBe(during);
     });
 
     test('cannot jump on one coarse event', () => {
@@ -173,16 +195,6 @@ describe('a pinch', () => {
         expect(camera.pans).toEqual([[-5, 0]]);
         send(NOTCH_IN);
         expect(camera.zooms).toHaveLength(2);
-    });
-
-    test('does not settle a zoom that something else chose since', () => {
-        const camera = fakeCamera();
-        wheelOf(camera)({ ...WHEEL, deltaY: -10, ctrlKey: true });
-        frame();
-        camera.value = 0.734;
-        untilStill();
-
-        expect(camera.value).toBe(0.734);
     });
 });
 
@@ -241,87 +253,24 @@ describe('a notch with the modifier', () => {
         expect(further.value).toBeLessThan(start);
     });
 
-    test('stops at the limit of the camera and leaves it at the next notch back', () => {
-        const camera = fakeCamera(3.9, (zoom) => Math.min(4, zoom));
+    test('stops at the limit, where notches past it are not saved up', () => {
+        const camera = fakeCamera(3.9);
         const send = wheelOf(camera);
 
         for (let i = 0; i < 5; i++) {
             send(NOTCH_IN);
         }
 
-        untilStill();
-        expect(camera.value).toBe(4);
-
         send(NOTCH_OUT);
         untilStill();
         expect(camera.value).toBe(3.64);
-    });
-
-    test('ends with a camera that refuses to zoom', () => {
-        const camera = fakeCamera(1, () => 1);
-        wheelOf(camera)(NOTCH_IN);
-        untilStill();
-
-        expect(camera.value).toBe(1);
-    });
-
-    test('arrives with a camera that rounds every zoom it gets', () => {
-        const camera = fakeCamera(1, (zoom) => Math.round(zoom * 100) / 100);
-        wheelOf(camera)(NOTCH_IN);
-        untilStill();
-
-        expect(camera.value).toBe(1.1);
-    });
-
-    test('gives way to a zoom that something else chose, and starts from there at the next notch', () => {
-        const camera = fakeCamera();
-        const send = wheelOf(camera);
-        send(NOTCH_IN);
-        frame();
-        camera.value = 2;
-        untilStill();
-        expect(camera.value).toBe(2);
+        expect(Math.max(...camera.zooms.map(([zoom]) => zoom))).toBeLessThanOrEqual(4);
 
         send(NOTCH_IN);
-        frame();
-        camera.value = 0.5;
+        untilStill();
         send(NOTCH_IN);
         untilStill();
-        expect(camera.value).toBe(0.55);
-    });
-
-    test('is one step with Cmd on macOS however little a slow one travels, where two fingers on a trackpad still zoom freely', () => {
-        setApplePlatform(() => true);
-        const mouse = fakeCamera();
-        wheelOf(mouse)({ ...WHEEL, deltaY: -4, wheelDeltaY: 120, metaKey: true });
-        untilStill();
-        expect(mouse.value).toBe(1.1);
-
-        const trackpad = fakeCamera();
-        wheelOf(trackpad)({ ...WHEEL, deltaY: -4, wheelDeltaY: 12, metaKey: true });
-        frame();
-        expect(trackpad.value).toBeCloseTo(Math.exp(0.04));
-    });
-
-    test('is not what a trackpad pinch on macOS is, though Chromium gives each of its events the units of a whole notch', () => {
-        setApplePlatform(() => true);
-        const camera = fakeCamera();
-        const send = wheelOf(camera);
-        const pinch = { ...WHEEL, deltaY: -2.4693, wheelDeltaY: 120, ctrlKey: true };
-        send(pinch);
-        send(pinch);
-        frame();
-
-        expect(camera.zooms).toHaveLength(1);
-        expect(camera.value).toBeCloseTo(Math.exp(2 * 0.024693));
-    });
-
-    test('reads the wheel units on macOS only, where a touchpad elsewhere reports more of them', () => {
-        const camera = fakeCamera();
-        wheelOf(camera)({ ...WHEEL, deltaY: -4, wheelDeltaY: 120, ctrlKey: true });
-        frame();
-
-        expect(camera.value).toBeCloseTo(Math.exp(0.04));
+        expect(camera.value).toBe(4);
     });
 });
 
@@ -333,6 +282,23 @@ test('the Windows key does not zoom', () => {
     expect(camera.zooms).toEqual([]);
 });
 
+test('a locked camera stays where it is and still takes the wheel', () => {
+    const camera = fakeCamera();
+    const active: boolean[] = [];
+    const locks = { pan: true, zoom: true };
+    const send = wheelOf(camera, { locks: () => locks, onPan: (panning) => active.push(panning) });
+
+    expect(send({ ...WHEEL, deltaY: 10 })).toBe(true);
+    expect(send(NOTCH_IN)).toBe(true);
+    untilStill();
+    expect([camera.pans, camera.zooms, active]).toEqual([[], [], []]);
+
+    locks.pan = false;
+    send({ ...WHEEL, deltaY: 10 });
+    untilStill();
+    expect(camera.y).toBe(-10);
+});
+
 test('disposing applies what waits, ends the pan and leaves nothing running', () => {
     const camera = fakeCamera();
     const active: boolean[] = [];
@@ -342,7 +308,7 @@ test('disposing applies what waits, ends the pan and leaves nothing running', ()
     wheel.dispose();
 
     expect(camera.x).toBe(-5);
-    expect(active).toEqual([true, false]);
+    expect(active).toEqual([false, true, false]);
     expect(frames.size).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
 });
