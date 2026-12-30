@@ -87,7 +87,7 @@ test('opened it names every failure, says each error once and leads to a sub-age
         { failures, expanded: true },
         async (host) => {
             expect(host.textContent).toContain('Review the parserfailed after 1m');
-            expect(host.textContent).toContain('This chatwent on for "Review the parser", failed after 1s');
+            expect(host.textContent).toContain('This chatcontinued for "Review the parser", failed after 1s');
             expect(host.querySelector('[data-find-field="output"]')?.textContent).toBe(`${refused}\nYou've hit your 5-hour limit`);
 
             // The one the thread holds no row of has nowhere to lead.

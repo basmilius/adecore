@@ -237,7 +237,7 @@ test.each([
         expect(heard.at(-1)!.filter((line) => line.includes('fix it'))).toEqual([expect.stringContaining(JSON.stringify(path!).slice(1, -1))]);
         expect(reply?.kind === 'assistant' ? reply.text : '').toContain('the lexer reads tabs wrong');
         expect(reply?.kind === 'assistant' ? reply.text : '').toContain('fix it');
-        expect(items.some((item) => item.kind === 'note' && item.text.includes('Your message went on in a new session'))).toBe(true);
+        expect(items.some((item) => item.kind === 'note' && item.text.includes('Your message continued in a new session'))).toBe(true);
         expect(chats.get('chat')!.info.agentSessionId).not.toBeNull();
         expect(chats.get('chat')!.info.agentSessionId).not.toBe(sessionId);
     } finally {
@@ -349,7 +349,7 @@ test.each([
 
         const items = chats.get('chat')!.thread.list();
         expect(items.filter((item) => item.kind === 'turn').map((item) => item.kind === 'turn' && item.state)).toEqual(['done', 'done']);
-        expect(notes().filter((text) => text.includes('Your message went on in a new session'))).toHaveLength(1);
+        expect(notes().filter((text) => text.includes('Your message continued in a new session'))).toHaveLength(1);
         // The API's body, headers and all, stays out of the thread.
         expect(notes().some((text) => text.includes('x-codex-turn-state'))).toBe(false);
         expect(codex.started).toHaveLength(launches + 1);

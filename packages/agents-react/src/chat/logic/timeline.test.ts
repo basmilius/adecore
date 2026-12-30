@@ -365,12 +365,12 @@ describe('deriveTimelineRows', () => {
         ];
         const rows = deriveTimelineRows(items, options);
         expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
-        expect(rows[0]).toMatchObject({ id: 'fold-ta', label: 'Worked, 3s', start: { turn, label: 'Went on, "Report written" is done' } });
+        expect(rows[0]).toMatchObject({ id: 'fold-ta', label: 'Worked, 3s', start: { turn, label: 'Continued, "Report written" is done' } });
 
         const running: ChatThreadItem[] = [{ ...turn, state: 'running', endedAt: null }, work];
         const live = deriveTimelineRows(running, { ...options, activeTurnId: 'ta' });
         expect(live.map((row) => row.kind)).toEqual(['working', 'work']);
-        expect(live[0]).toMatchObject({ start: { label: 'Went on, "Report written" is done' } });
+        expect(live[0]).toMatchObject({ start: { label: 'Continued, "Report written" is done' } });
 
         // With nothing folded behind it, the turn has no header to take the line in.
         const answer: ChatThreadItem[] = [turn, items[2]!];
@@ -765,16 +765,16 @@ describe('labels', () => {
 
     test('agentTurnLabel', () => {
         const turn = { id: 't', kind: 'turn' as const, createdAt: 0, turnId: 't', state: 'done' as const, endedAt: 1, costUsd: 0 };
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'slept', taskToolUseId: 'toolu_agent' })).toBe('Went on, "slept" is done');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskToolUseId: 'toolu_agent', taskFailed: true })).toBe('Went on, "Lexer" failed');
-        expect(agentTurnLabel({ ...turn, origin: 'agent' })).toBe('Went on by itself');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', wakeup: true })).toBe('Went on at a scheduled wake-up');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskIds: ['task-1'] })).toBe('Went on, "Lexer" is done');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer, Docs', taskIds: ['task-1', 'task-2'] })).toBe('Went on, 2 tasks are done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'slept', taskToolUseId: 'toolu_agent' })).toBe('Continued, "slept" is done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskToolUseId: 'toolu_agent', taskFailed: true })).toBe('Continued, "Lexer" failed');
+        expect(agentTurnLabel({ ...turn, origin: 'agent' })).toBe('Continued by itself');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', wakeup: true })).toBe('Continued at a scheduled wake-up');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskIds: ['task-1'] })).toBe('Continued, "Lexer" is done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer, Docs', taskIds: ['task-1', 'task-2'] })).toBe('Continued, 2 tasks are done');
 
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Message from Lexer', messageFrom: ['chat-2'] })).toBe('Went on after a message');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Message from Lexer', messageFrom: ['chat-2'] })).toBe('Continued after a message');
         expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Messages from Lexer, Docs', messageFrom: ['chat-2', 'chat-3'] })).toBe(
-            'Went on after 2 messages'
+            'Continued after 2 messages'
         );
     });
 
@@ -855,7 +855,7 @@ describe('labels', () => {
             options
         );
 
-        expect(rows.find((row) => row.kind === 'turn-start')).toMatchObject({ label: 'Went on, "Run sleep" is done' });
+        expect(rows.find((row) => row.kind === 'turn-start')).toMatchObject({ label: 'Continued, "Run sleep" is done' });
     });
 });
 

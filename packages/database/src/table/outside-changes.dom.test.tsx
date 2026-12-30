@@ -569,7 +569,7 @@ describe('a table that changes outside the view', () => {
             test('is kept after three checks, and nothing is sent', () => {
                 expect(checks).toBe(3);
                 expect(applied()).toEqual([]);
-                expect(page()).toContain('Nothing was saved. The table keeps changing. Overwrite saves all your edits over newer ones.');
+                expect(page()).toContain('Nothing was saved. The table keeps changing. Overwrite replaces newer changes with yours.');
                 expect(cellWith('Mine')).toBeDefined();
                 expect(cellWith('Also mine')).toBeDefined();
             });
@@ -592,7 +592,7 @@ describe('a table that changes outside the view', () => {
                 await contextMenu(findAll('[role=rowheader]').at(-1)!);
                 await click(byText('[role=menuitem]', /^Delete row/));
                 await submit();
-                await waitFor(() => expect(page()).toContain('Overwrite saves all your edits over newer ones and deletes 1 row.'));
+                await waitFor(() => expect(page()).toContain('Overwrite replaces newer changes with yours and deletes 1 row.'));
                 await click(byText('button', 'Overwrite'));
                 await waitFor(() => expect(applied()).toHaveLength(1));
                 expect(applied()[0]!.map((change) => change.kind)).toEqual(['update', 'delete']);

@@ -243,7 +243,7 @@ const GOAL_CLEARED_AFTER_ERROR = 'Goal cleared after an unrecoverable error';
  * times in a row. A goal's check is such a hook, and the goal it did not find met stays set in the CLI.
  */
 const STOP_HOOKS_OVERRIDDEN = 'A hook blocked the turn from ending ';
-const GOAL_PAUSED_NOTE = 'Claude Code stopped working toward the goal after too many checks in a row sent it back. Send a message to go on.';
+const GOAL_PAUSED_NOTE = 'Claude Code paused the goal after too many failed checks in a row. Send a message to continue.';
 // The tags of `informational` lines that tell a person something is not in effect: a hook that gave no verdict, MCP servers
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);

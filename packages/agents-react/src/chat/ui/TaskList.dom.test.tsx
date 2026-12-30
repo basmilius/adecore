@@ -147,7 +147,7 @@ describe('the list of tasks in the composer', () => {
         expect(list.calls).toEqual([['stopQueue', 'chat', true]]);
         await list.render(infoOf({ queueStops: true }));
         expect(list.head().textContent).toContain('Stops after this task');
-        await list.click(list.byLabel('Go on with the list')!);
+        await list.click(list.byLabel('Continue with the list')!);
         expect(list.calls.at(-1)).toEqual(['stopQueue', 'chat', false]);
         await list.render(infoOf({ activeTurnId: null, queueStops: true, queuePaused: true }));
         expect(list.head().textContent).toContain('Paused');
@@ -165,9 +165,9 @@ describe('the list of tasks in the composer', () => {
             })
         );
 
-        expect(list.said()).toEqual(['Task 1 ended with a question. The list waits for your answer.Go on with task 2']);
+        expect(list.said()).toEqual(['Task 1 ended with a question. The list waits for your answer.Continue with task 2']);
         expect(list.rows()[0]).toBe('Task 1, ended with a questionTask one');
-        const goOn = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Go on with task 2')!;
+        const goOn = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Continue with task 2')!;
         await list.click(goOn);
         expect(list.calls).toEqual([['sendNow', 'chat', 'two']]);
     });

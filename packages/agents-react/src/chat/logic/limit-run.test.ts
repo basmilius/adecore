@@ -433,7 +433,7 @@ describe('a turn a limit stopped', () => {
 
     test('gathers the tries over an overloaded model without the lines between them', () => {
         const attempt = (id: string, at: number, again: boolean): ChatThreadItem[] => [
-            turn(id, at, { state: 'error', limit: { kind: 'overload' }, ...(again ? { origin: 'agent', label: 'Overloaded model' } : {}) }),
+            turn(id, at, { state: 'error', limit: { kind: 'overload' }, ...(again ? { origin: 'agent', label: 'the model was overloaded' } : {}) }),
             ...(again ? [note(`${id}-again`, at, { turnId: id, level: 'info', text: 'Tried again after the model was overloaded' })] : []),
             note(`${id}-error`, at, { turnId: id, text: 'Overloaded', limit: { kind: 'overload' } })
         ];

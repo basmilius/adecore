@@ -594,9 +594,9 @@ export default {
             add: 'Citeren',
             perPoint: 'Reageer per punt',
             goToSource: 'Naar het antwoord',
-            noneAnswered: 'Nog geen punt heeft een antwoord. Nogmaals Enter verstuurt ze zoals ze zijn.',
-            unanswered_one: '1 punt heeft geen antwoord en blijft weg. Nogmaals Enter verstuurt.',
-            unanswered_other: '{{count}} punten hebben geen antwoord en blijven weg. Nogmaals Enter verstuurt.',
+            noneAnswered: 'Nog geen punt heeft een antwoord. Verstuur nogmaals om ze zo te sturen.',
+            unanswered_one: '1 punt heeft geen antwoord. Verstuur nogmaals om het weg te laten.',
+            unanswered_other: '{{count}} punten hebben geen antwoord. Verstuur nogmaals om ze weg te laten.',
             show: 'Toon'
         },
         plus: {
@@ -912,8 +912,8 @@ export default {
         checks: {
             done_one: '{{count}} gedaan',
             done_other: '{{count}} gedaan',
-            open_one: '{{count}} niet',
-            open_other: '{{count}} niet',
+            open_one: '{{count}} niet gedaan',
+            open_other: '{{count}} niet gedaan',
             left: 'Niet gedaan',
             yes: 'Gedaan:',
             no: 'Niet gedaan:'
@@ -1114,8 +1114,8 @@ export default {
         notes_one: '{{count}} opmerking',
         notes_other: '{{count}} opmerkingen',
         shownAsText: 'Als tekst getoond',
-        partsAsText_one: 'Eén onderdeel staat hier als tekst',
-        partsAsText_other: '{{count}} onderdelen staan hier als tekst',
+        partsAsText_one: 'Eén onderdeel als tekst getoond',
+        partsAsText_other: '{{count}} onderdelen als tekst getoond',
         unknownComponent: 'Deze versie kan {{component}} niet tonen',
         renderFailed: 'Kon dit deel niet tonen',
         unreadable: 'Kon het blok niet lezen',
@@ -1123,7 +1123,7 @@ export default {
         live: {
             read: 'Gelezen om {{time}}',
             readFrom: 'Gelezen om {{time}} uit {{sources}}',
-            kept: 'Dit is de stand van {{time}}.',
+            kept: 'Laatst gelezen om {{time}}.',
             sources: 'Leest {{sources}}',
             failed: '{{source}} lezen lukte niet.',
             refused: 'Geen toegang tot {{source}}',
