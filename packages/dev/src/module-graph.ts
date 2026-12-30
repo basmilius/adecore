@@ -4,7 +4,7 @@ import { posix } from 'node:path';
  * A module is a workspace plus the first folder under its `src` (or the file, for a file directly in it).
  * Modules form no cycle, type-only imports included.
  */
-const SKIPPED = /\.test\.tsx?$|\.d\.ts$|\/testing\/|test-helpers/;
+const SKIPPED = /\.test\.tsx?$|\.d\.ts$|\/testing\/|test-helpers|\.stories\./;
 const IMPORT = /^[ \t]*(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|^[ \t]*import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/gm;
 
 export interface Workspace {

@@ -97,7 +97,8 @@ describe('moduleCycles', () => {
             'apps/client/src/state/store.ts': 'export const store = {};',
             'apps/client/src/state/store.test.ts': "import { view } from '../chat/view';",
             'apps/client/src/state/testing/fake.ts': "import { view } from '../../chat/view';",
-            'apps/client/src/state/store-test-helpers.ts': "import { view } from '../chat/view';"
+            'apps/client/src/state/store-test-helpers.ts': "import { view } from '../chat/view';",
+            'apps/client/src/state/store.stories.tsx': "import { view } from '../chat/view';"
         });
 
         expect(cycles).toEqual([]);

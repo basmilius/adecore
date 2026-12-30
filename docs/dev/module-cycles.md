@@ -25,7 +25,7 @@ The check reads every `.ts` and `.tsx` file that git tracks, and new ones git do
 - imports that start with `@/`, which stand for the `src` of the importing workspace
 - imports of another workspace by its name, through the `exports` of its `package.json`
 
-Type-only imports and dynamic imports count too. Imports from tests (`*.test.ts`), declarations (`*.d.ts`), files in a `testing` folder and paths with `test-helpers` in them do not.
+Type-only imports and dynamic imports count too. Imports from tests (`*.test.ts`), stories (`*.stories.*`), declarations (`*.d.ts`), files in a `testing` folder and paths with `test-helpers` in them do not.
 
 ## Reading the report
 
