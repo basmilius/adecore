@@ -213,7 +213,7 @@ export function LimitDock({ chatId, info }: { chatId: string; info: ChatThreadIn
 
     /*
      * The title is always whole, since it names the limit, and the detail under it takes the width it gets. The actions
-     * go to a line of their own once they do not fit beside it, and in the narrowest composer the switch goes under the button.
+     * go to a line of their own once they do not fit beside it, and when that line is full the switch goes under the button.
      */
     return (
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
