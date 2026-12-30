@@ -164,7 +164,8 @@ export function linkLocalPackages(root: string, adecore: string, link: LinkPacka
                 unlinkSync(alias.path);
             }
 
-            symlinkSync(alias.target, alias.path);
+            // Without the type, Windows makes a file link when the target is gone, which Bun does not replace.
+            symlinkSync(alias.target, alias.path, 'dir');
         }
 
         throw error;

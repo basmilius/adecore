@@ -13,7 +13,7 @@ export function write(path: string, content: string | object): void {
 
 export function link(path: string, target: string): void {
     mkdirSync(dirname(path), { recursive: true });
-    symlinkSync(relative(dirname(path), target), path);
+    symlinkSync(relative(dirname(path), target), path, 'dir');
 }
 
 export interface LinkFixture {
