@@ -78,7 +78,7 @@ The app tells the client about [changes from outside](/database/api/client#chang
 
 Reload asks before it drops edits. The rows and the structure load as one page. When that fails, the old page stays readable with Try again above it, and takes no edits until a new page is there. A change of another table is ignored.
 
-Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. The banner names three columns at most. When it leaves out more of them, or one of the two values is too long for it, Compare shows both from where they part, with Show more for the rest of a very long one. After the last choice the view reads the cells once more and submits what is left. A change during the check starts it again, up to three reads. After the third, Submit goes by that one, so a table that keeps changing can still be saved. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
+Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. The banner names three columns at most. When it leaves out more of them, or one of the two values is too long for it, Compare shows both from where they part, with Show more for the rest of a very long one. NULL and DEFAULT are faint there, as in the grid. After the last choice the view reads the cells once more and submits what is left. A change during the check starts it again, up to three reads. After the third, Submit goes by that one, so a table that keeps changing can still be saved. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
 
 The view finds rows by the row key: the primary key, else the first unique index over non-null columns. Generated columns are read only.
 
@@ -92,7 +92,7 @@ Fields edit into the same pending changes as the grid. Enter takes the edit, Esc
 
 A long text, JSON or binary value expands in place to its whole value. It shows Text, Formatted for JSON, or Hex, Text and UUID for binary, with the binary dump capped at 16 KiB. An editable value changes there, and Apply adds it as a pending edit after checking JSON and hex.
 
-Text that is not applied counts as an edit: Reload asks before it drops it. Until you apply or revert it, the record view stays on that row, and Submit, Revert and anything else that would replace the text do nothing and say so. Set NULL and Set DEFAULT in the menu of the field are off until then.
+Text that is not applied counts as an edit: Reload asks before it drops it. Until you apply or revert it, the record view stays on that row, and Submit, Revert and anything else that would replace the text do nothing and say so. Set NULL and Set DEFAULT are off until then, in the editor and in the menu of the field.
 
 ## Foreign keys
 
@@ -102,7 +102,7 @@ Cmd or Ctrl+click on a foreign key cell, or Go to referenced row in its menu, se
 
 ## Export and import
 
-With `files` on the provider, the More menu has Export (CSV, TSV, JSON or SQL) and Import from file. An export writes every matching row, not only the page. See [Files](/database/guide/files).
+With `files` on the provider, the More menu has Export (CSV, TSV, JSON or SQL) and Import from file. An export writes every matching row, not only the page. Import is off while a page loads or a submit runs. See [Files](/database/guide/files).
 
 <Demo src="database/table-view-files" />
 

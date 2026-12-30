@@ -403,6 +403,19 @@ describe('the pending changes and the selection of a TableView', () => {
         expect(cellWith('Grace')).toBeDefined();
     });
 
+    test('leave Import off while a submit runs', async () => {
+        const apply = holdMethod(recorded.transport, 'apply');
+        await show(apply.transport, {}, { files: { open: async () => null, save: async () => null } });
+        await edit('person 1', 'Ada');
+        await click(byText('button', /^Submit/));
+        await click(byLabel('More actions'));
+        const importItem = (): string | null => byText('[role=menuitem]', 'Import from file').getAttribute('aria-disabled');
+        expect(importItem()).toBe('true');
+
+        await apply.release();
+        await waitFor(() => expect(importItem()).not.toBe('true'));
+    });
+
     const selectedRows = (): HTMLElement[] => findAll('[role=row][aria-selected=true]');
 
     test('keep no selection once the page size replaces the page', async () => {

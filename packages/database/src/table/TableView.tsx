@@ -1025,7 +1025,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         : {
                               busy: transfer.notice?.kind === 'exporting',
                               onExport: transfer.exportAs,
-                              onImport: readOnlyReason === null && structure !== null ? () => editable && guard(transfer.chooseImportFile) : undefined
+                              onImport: readOnlyReason === null && structure !== null ? () => guard(transfer.chooseImportFile) : undefined
                           }
                 }
                 pendingCount={changeCount}

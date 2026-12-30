@@ -583,6 +583,34 @@ describe('the page of a table', () => {
         expect(findAll('[role=dialog] h3').map((heading) => heading.textContent)).toEqual(names);
     });
 
+    test('is saved without a question when somebody else set the boolean to the same value', async () => {
+        const columns = [customers.columns[0]!, { ...customers.columns[1]!, name: 'active', kind: 'boolean' as const, type: 'BOOLEAN' }];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows({ ...pageOf([[1, 0]]), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })) });
+        await edit('0', 'true');
+        recorded.respond('cell', () => ({ value: 1 }));
+        await rowsChanged();
+        await submit();
+        await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { active: true } }]]));
+    });
+
+    test('draws NULL apart from a text that reads the same when two values are compared', async () => {
+        const columns = [customers.columns[0]!, { ...customers.columns[1]!, nullable: true }];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows(pageOf([[1, 'x'.repeat(100)]]));
+        await contextMenu(findAll('[role=gridcell]')[1]!);
+        await click(byText('[role=menuitem]', /^Set NULL/));
+        recorded.respond('cell', () => ({ value: `NULL${'y'.repeat(100)}` }));
+        await rowsChanged();
+        await submit();
+        await click(await waitFor(() => byText('button', 'Compare')));
+
+        const side = (name: string): HTMLElement => find(`[role=dialog] [aria-label="name, ${name}"]`);
+        expect(side('Mine').textContent).toBe('NULL');
+        expect(side('Mine').querySelector('.text-text-faint')).not.toBeNull();
+        expect(side('Theirs').querySelector('.text-text-faint')).toBeNull();
+    });
+
     describe('with a preview of a value', () => {
         const cut = pageOf([[1, { kind: 'longText', preview: 'cut', length: 5 }]]);
 
@@ -683,6 +711,23 @@ describe('the page of a table', () => {
             const shown = (side: string): string => find(`[role=dialog] [aria-label="name, ${side}"]`).textContent!;
             expect(shown('Theirs')).toBe(`…${'x'.repeat(200)}outside`);
             expect(shown('Mine')).toBe(`…${'x'.repeat(200)}mine`);
+        });
+
+        test('is cut between two characters, never in one', async () => {
+            const start = `${'x'.repeat(5)}😀${'y'.repeat(199)}`;
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: `${start}original` }));
+            await openField();
+            await type(editor(), `${start}${'z'.repeat(99_798)}😀end`);
+            await apply();
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: `${start}outside` }));
+            await submit();
+            await click(await waitFor(() => byText('button', 'Compare')));
+
+            const shown = (side: string): string => find(`[role=dialog] [aria-label="name, ${side}"]`).textContent!;
+            expect(shown('Theirs')).toBe(`…😀${'y'.repeat(199)}outside`);
+            expect(shown('Mine')).toBe(`…😀${'y'.repeat(199)}${'z'.repeat(99_798)}…`);
         });
 
         test('can be compared to its end, also when only the edit is long', async () => {
@@ -835,6 +880,15 @@ describe('the page of a table', () => {
             await click(findAll(`${FIELDS} button[aria-label="More actions"]`)[0]!);
             await click(byText('[role=menuitem]', 'Set DEFAULT'));
             expect(editor().value).toBe('mine\nstill');
+        });
+
+        test('keeps DEFAULT off in the menu around its field until it is reverted', async () => {
+            await contextMenu(editor());
+            const item = (): string | null => byText('[role=menuitem]', 'Set DEFAULT').getAttribute('aria-disabled');
+            expect(item()).toBe('true');
+
+            await click(findAll(`${FIELDS} button`).find((button) => button.textContent === 'Revert')!);
+            expect(item()).not.toBe('true');
         });
 
         test('lets go once it is reverted', async () => {
