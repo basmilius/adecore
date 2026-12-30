@@ -208,6 +208,7 @@ const desktopShell: DefaultTheme.SidebarItem[] = [
         ['Quitting', '/shell/quitting'],
         ['Window state', '/shell/window-state'],
         ['Theme', '/shell/theme'],
+        ['Secrets', '/shell/secrets'],
         ['App scheme', '/shell/app-scheme'],
         ['Navigation and links', '/shell/navigation'],
         ['IPC and senders', '/shell/ipc'],
