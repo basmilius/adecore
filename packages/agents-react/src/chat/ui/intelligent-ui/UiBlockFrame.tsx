@@ -7,7 +7,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Reac
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { CARD_FRAME } from '../rows/line-look';
-import { uiKindIcon, uiKindTitle } from './block-kind';
+import { uiKindTitle } from './block-kind';
 import { useBlockLocal } from './block-local';
 import { uiBlockLayout, uiUnknownParts } from './block-parts';
 import { uiBlockHead, uiReasonText } from './node-text';
@@ -62,9 +62,15 @@ function LivePart({ live }: { live: UiLiveStatus }) {
               ? t('blocks.live.refused', { source })
               : time === null
                 ? t('blocks.live.notRead')
-                : t('blocks.live.read', { time });
+                : live.sources.length > 0
+                  ? t('blocks.live.readFrom', { time, sources: live.sources.join(', ') })
+                  : t('blocks.live.read', { time });
 
-    const hint = live.sources.length > 0 ? t('blocks.live.sources', { sources: live.sources.join(', ') }) : null;
+    // The line of a fresh reading names its sources itself.
+    const hint =
+        live.sources.length > 0 && (live.state === 'failed' || live.state === 'refused' || time === null)
+            ? t('blocks.live.sources', { sources: live.sources.join(', ') })
+            : null;
 
     const body = (
         <span tabIndex={hint === null ? undefined : 0} className="flex items-center gap-2 tabular-nums">
@@ -158,6 +164,8 @@ export interface UiBlockFrameProps extends UiBlockFooterProps {
     draw: UiDraw;
     /* What the renderers get too. Without it a fold is not remembered and an open Diff has no change to show. */
     context?: UiRenderContext;
+    /* The block stands in a card of the host's, which has the title and folds it: no border, no name and no fold here. */
+    bare?: boolean;
     /* Stands in place of the nodes: the Markdown of a block that is shown as text. */
     children?: ReactNode;
     className?: string;
@@ -218,7 +226,7 @@ function useRisingFloor(active: boolean): [RefObject<HTMLDivElement | null>, num
 /* Holds the place of what is still being written under a head. */
 function PartsSkeleton() {
     return (
-        <div className="flex flex-col gap-2.5 px-3.5 py-4">
+        <div className="flex flex-col gap-2.5 px-4 py-4">
             <Skeleton className="w-3/5" />
             <Skeleton className="w-4/5" />
             <Skeleton className="w-2/5" />
@@ -238,7 +246,7 @@ function useFold(context: UiRenderContext | undefined): [boolean, (folded: boole
  * links and pictures alone stand in the reply without a card. The group is named by its head and busy while it
  * streams, but never live: reading out every compile would be noise. Until the first node a skeleton stands in.
  */
-export function UiBlockFrame({ nodes, phase, draw, context, children, className, ...footer }: UiBlockFrameProps) {
+export function UiBlockFrame({ nodes, phase, draw, context, bare = false, children, className, ...footer }: UiBlockFrameProps) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const streaming = phase === 'streaming';
@@ -248,7 +256,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
     const bodyId = useId();
     const whole = children !== undefined && children !== null;
     const { summary, main } = layout;
-    const headed = !whole && (summary !== null || layout.named);
+    const headed = !whole && (summary !== null || (layout.named && !bare));
     const loose = !whole && layout.loose;
     const summaryName = uiBlockHead(nodes)?.label ?? '';
     const name = summary !== null && summaryName !== '' ? summaryName : layout.named ? uiKindTitle(t, main!) : t('blocks.label');
@@ -256,7 +264,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
     const badged = summary !== null && typeof summary.props.badge === 'string' && summary.props.badge !== '';
     // A badge already says where the block stands, so the totals keep to a head without one.
     const totalled = headed && main !== null && !badged;
-    const head = { summaryId: summary?.id ?? null, mainId: totalled ? main.id : null, icon: uiKindIcon(layout.kind) };
+    const head = { summaryId: summary?.id ?? null, mainId: totalled ? main.id : null, bare };
 
     // Only while the focus is inside the block, so the composer keeps the same keys for sending.
     const pickPrimary = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -286,7 +294,11 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
                     role="group"
                     aria-label={name}
                     aria-busy={streaming || undefined}
-                    className={clsx('group/ui flex flex-col', loose ? 'gap-3 text-sm text-text' : clsx(CARD_FRAME, 'text-xs'), className)}
+                    className={clsx(
+                        'group/ui flex flex-col',
+                        loose ? clsx('gap-3 text-text', bare ? 'px-4 py-3 text-xs' : 'text-sm') : clsx(!bare && CARD_FRAME, 'text-xs'),
+                        className
+                    )}
                     style={streaming && floor > 0 && !folded ? { minHeight: floor } : undefined}
                     onKeyDown={pickPrimary}
                 >
@@ -294,11 +306,10 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
                         <UiBlockHeadLine
                             title={name}
                             open={!folded}
-                            onToggle={below ? () => setFolded(!folded) : undefined}
+                            onToggle={below && !bare ? () => setFolded(!folded) : undefined}
                             controls={bodyId}
                             busy={streaming}
-                            stretched={summary === null && main?.type === 'Steps'}
-                            totals={totalled ? <UiHeadTotals node={main} context={context} bar={summary === null} /> : null}
+                            totals={totalled ? <UiHeadTotals node={main} context={context} /> : null}
                         >
                             {summary !== null ? draw([summary], UI_BLOCK) : <UiKindTitle node={main!} context={context} />}
                         </UiBlockHeadLine>
@@ -306,9 +317,9 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
                     {loose ? (
                         <UiLooseParts parts={layout.parts} parent={UI_BLOCK} framed={CARD_FRAME} />
                     ) : (
-                        <div id={bodyId} hidden={headed && folded} className={clsx(headed && below && 'border-t border-border-soft')}>
+                        <div id={bodyId} hidden={headed && folded && !bare} className={clsx(headed && below && 'border-t border-border-soft')}>
                             {whole ? (
-                                <div className="px-3.5 py-3">{children}</div>
+                                <div className="px-4 py-3">{children}</div>
                             ) : waiting ? (
                                 <PartsSkeleton />
                             ) : (
@@ -316,7 +327,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
                             )}
                         </div>
                     )}
-                    <UiBlockFooter {...footer} unknown={unknown} className={loose ? '' : 'border-t border-border-soft px-3.5 py-2'} />
+                    <UiBlockFooter {...footer} unknown={unknown} className={loose ? '' : 'border-t border-border-soft px-4 py-2'} />
                 </div>
             </UiDrawContext>
         </UiHeadContext>

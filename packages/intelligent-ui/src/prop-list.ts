@@ -8,7 +8,7 @@ interface UiPrintedEntry {
     readonly action?: string;
     readonly needs?: string;
     readonly text?: string;
-    /* The props this version draws but no agent hears about yet, or true for a whole component. */
+    /* The props this version draws but no agent hears about yet, `$text` for its text, or true for a whole component. */
     readonly unannounced?: true | readonly string[];
 }
 
@@ -78,6 +78,8 @@ function writtenProp(key: string, schema: z.ZodType): string {
 
 /* What a component needs in the compact note: the props it cannot do without and, when its text is not the plain content, what that text is. */
 export function uiRequirement(name: string, entry: UiPrintedEntry): string {
+    const text = Array.isArray(entry.unannounced) && entry.unannounced.includes('$text') ? undefined : entry.text;
+
     const required =
         entry.needs ??
         [
@@ -87,5 +89,5 @@ export function uiRequirement(name: string, entry: UiPrintedEntry): string {
                 .map(([key, schema]) => writtenProp(key, schema))
         ].join(' ');
 
-    return `${name}${required ? ` ${required}` : ''}${entry.text ? ` (text: ${entry.text})` : ''}`;
+    return `${name}${required ? ` ${required}` : ''}${text ? ` (text: ${text})` : ''}`;
 }

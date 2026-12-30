@@ -22,16 +22,10 @@ import {
 } from '../table-data';
 import { UI_TONE_PILL, UI_TONE_TEXT } from '../tones';
 import { UiFallbackPart } from '../UiFallbackPart';
+import { UI_ROW, UI_ROWS } from './rows';
 
-/* Up to this many entries an EntityList is a row of cells; a longer one is a list. */
-const TILED_UP_TO = 4;
-
-/*
- * Cells next to each other with a hairline between them. Every cell draws the lines at its top and its start, and the
- * first of each fall outside the grid, so the lines are right however many cells fit on a row.
- */
-const CELLS = 'chat-ui-nodes chat-ui-bleed grid overflow-hidden';
-const CELL = '-mt-px -ml-px flex min-w-0 flex-col border-t border-l border-border-soft px-3.5 py-2.5';
+/* A value longer than this has no room in one of two columns. */
+const TILE_CHARACTERS = 24;
 
 const EntityTiles = createContext(false);
 
@@ -63,8 +57,46 @@ function LiveFigure({
     );
 }
 
-export function StatsRenderer({ children }: UiRendererProps<UiProps<'Stats'>>) {
-    return <div className={clsx(CELLS, 'grid-cols-[repeat(auto-fit,minmax(128px,1fr))]')}>{children}</div>;
+/* More numbers than this, or one with a trend, take a row each. */
+const LEAD_UP_TO = 4;
+
+interface StatsPlaces {
+    /* The number the others stand beside, or null where each has a row. */
+    lead: string | null;
+    /* Whether any row has a trend or a change, which gives every one of them the column for it. */
+    trends: boolean;
+    changes: boolean;
+}
+
+const StatsContext = createContext<StatsPlaces>({ lead: null, trends: false, changes: false });
+
+/* The first number leads and the rest stands small beside it, or a row for each. */
+export function StatsRenderer({ node, children }: UiRendererProps<UiProps<'Stats'>>) {
+    const stats = uiChildrenOf(node, 'Stat');
+    const trends = stats.some((stat) => stat.props.trend !== undefined);
+    const changes = stats.some((stat) => stat.props.previous !== undefined && typeof stat.props.value === 'number');
+    const rows = (node.props.layout ?? (trends || stats.length > LEAD_UP_TO ? 'rows' : 'lead')) === 'rows';
+
+    if (rows) {
+        return (
+            <StatsContext value={{ lead: null, trends, changes }}>
+                <div
+                    className={clsx(UI_ROWS, 'grid')}
+                    style={{
+                        gridTemplateColumns: ['minmax(0,1fr)', trends ? '4rem' : '', 'minmax(3rem,auto)', changes ? 'auto' : ''].filter(Boolean).join(' ')
+                    }}
+                >
+                    {children}
+                </div>
+            </StatsContext>
+        );
+    }
+
+    return (
+        <StatsContext value={{ lead: stats[0]?.id ?? null, trends, changes }}>
+            <div className="chat-ui-nodes chat-ui-bleed flex flex-wrap items-end gap-x-5 gap-y-3 px-4 py-3">{children}</div>
+        </StatsContext>
+    );
 }
 
 const TREND_WIDTH = 100;
@@ -92,19 +124,20 @@ function TrendLine({ points, label, className }: { points: readonly number[]; la
             aria-label={label}
             viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
             preserveAspectRatio="none"
-            className={clsx('h-5 w-full max-w-32', className)}
+            className={clsx('h-4.5 w-full', className)}
         >
-            <path d={path} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+            <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         </svg>
     );
 }
 
 /*
- * The sign says which way a value went; only a tone says whether that is good. The change and what it changed
- * from stand under the value. A value in words stands as written and compares with nothing.
+ * The sign says which way a value went; only a tone says whether that is good. A value in words stands as written
+ * and compares with nothing.
  */
 export function StatRenderer({ node, context }: UiRendererProps<UiProps<'Stat'>>) {
     const { t } = useTranslation('agent-chat');
+    const { lead, trends, changes } = useContext(StatsContext);
     const { label, value, previous, unit, tone, trend } = node.props;
     const live = context.liveValue?.(node.id, 'value');
     // A percent sign hugs its number; any other unit stands apart from it, smaller.
@@ -113,69 +146,86 @@ export function StatRenderer({ node, context }: UiRendererProps<UiProps<'Stat'>>
     const figureOf = (number: number): string => (apart ? formatRounded(number, 2) : withUnit(number));
     const change = previous === undefined || typeof value !== 'number' ? null : value - previous;
     const from = previous === undefined ? '' : formatRounded(previous, 2);
-    const by = change === null || change === 0 ? '' : `${change > 0 ? '+' : '-'}${formatRounded(Math.abs(change), 2)}`;
+    const color = tone === undefined || tone === 'neutral' ? 'text-text' : UI_TONE_TEXT[tone];
+
+    const figure = (className: string) => (
+        <LiveFigure
+            text={typeof value === 'number' ? figureOf(value) : value}
+            previous={typeof live?.previous === 'number' ? figureOf(live.previous) : undefined}
+            live={live}
+            className={clsx('min-w-0 font-semibold tabular-nums', className, color)}
+        />
+    );
+
+    if (lead === null) {
+        const by = change === null ? '' : `${change > 0 ? '+' : change < 0 ? '-' : ''}${formatRounded(Math.abs(change), 2)}`;
+
+        return (
+            <div className={clsx(UI_ROW, 'col-span-full grid grid-cols-subgrid items-center gap-x-3')}>
+                <span className="min-w-0 wrap-break-word text-text">{label}</span>
+                {trends && (
+                    <span className="flex">
+                        {trend !== undefined && (
+                            <TrendLine
+                                points={trend}
+                                label={t('blocks.stat.trend', { first: withUnit(trend[0]!), last: withUnit(trend.at(-1)!) })}
+                                className={tone === undefined ? 'text-text-muted' : UI_TONE_TEXT[tone]}
+                            />
+                        )}
+                    </span>
+                )}
+                <span className="flex min-w-0 items-baseline justify-end gap-1 text-right">
+                    {figure('wrap-anywhere')}
+                    {apart && <span className="text-text-muted">{unit}</span>}
+                </span>
+                {changes && (
+                    <span className="flex justify-end">
+                        {change !== null && (
+                            <Pill shape="tag" size="sm" tone={UI_TONE_PILL[tone ?? 'neutral']}>
+                                <span aria-hidden>{by}</span>
+                                <span className="sr-only">{t('blocks.stat.change', { change: by, previous: from })}</span>
+                            </Pill>
+                        )}
+                    </span>
+                )}
+            </div>
+        );
+    }
+
+    const leads = lead === node.id;
 
     return (
-        <div className={clsx(CELL, 'gap-0.5')}>
-            <span className="max-w-full text-2xs wrap-break-word text-text-muted">{label}</span>
-            <div className="flex min-w-0 items-baseline gap-1.5">
-                <LiveFigure
-                    text={typeof value === 'number' ? figureOf(value) : value}
-                    previous={typeof live?.previous === 'number' ? figureOf(live.previous) : undefined}
-                    live={live}
-                    className="min-w-0 truncate text-lg font-semibold text-text tabular-nums"
-                />
-                {apart && <span className="max-w-1/2 shrink-0 truncate text-2xs text-text-muted">{unit}</span>}
-            </div>
-            {change !== null && (
-                <span className={clsx('text-2xs tabular-nums', UI_TONE_TEXT[tone ?? 'neutral'])}>
-                    {by === '' ? t('blocks.stat.from', { previous: from }) : t('blocks.stat.change', { change: by, previous: from })}
-                </span>
-            )}
-            {trend !== undefined && (
-                <TrendLine
-                    points={trend}
-                    label={t('blocks.stat.trend', { first: withUnit(trend[0]!), last: withUnit(trend.at(-1)!) })}
-                    className={clsx('mt-1', tone === undefined ? 'text-accent' : UI_TONE_TEXT[tone])}
-                />
-            )}
+        <div className={clsx('flex min-w-0 flex-col', leads ? 'max-w-full' : 'grow basis-16')}>
+            <span className="max-w-full wrap-break-word text-text-muted">{label}</span>
+            <span className="flex min-w-0 items-baseline gap-1">
+                {figure(leads ? 'text-4xl leading-none tracking-tight wrap-anywhere' : 'text-base wrap-anywhere')}
+                {apart && <span className="max-w-1/2 shrink-0 truncate text-sm text-text-muted">{unit}</span>}
+            </span>
+            {change !== null && <span className={clsx('text-text-muted tabular-nums', leads && 'mt-1.5')}>{t('blocks.stat.was', { previous: from })}</span>}
         </div>
     );
 }
 
-/* Cells up to four entries and a list from five, unless `layout` says which. */
+/* Two columns of facts, or a row for each once a value is too long for a column, unless `layout` says which. */
 export function EntityListRenderer({ node, children }: UiRendererProps<UiProps<'EntityList'>>) {
-    const count = uiChildrenOf(node, 'Entry').length;
-    const { layout } = node.props;
+    const long = uiChildrenOf(node, 'Entry').some((entry) => uiNodeLabel(entry).length > TILE_CHARACTERS);
+    const tiled = (node.props.layout ?? (long ? 'list' : 'tiles')) === 'tiles';
 
-    if (layout === undefined ? count <= TILED_UP_TO : layout === 'tiles') {
-        return (
-            <EntityTiles value>
-                <dl className={clsx(CELLS, 'grid-cols-[repeat(auto-fit,minmax(140px,1fr))]')}>{children}</dl>
-            </EntityTiles>
-        );
-    }
-
-    return <dl className="chat-ui-nodes chat-ui-bleed flex flex-col gap-1.5 px-3.5 py-3">{children}</dl>;
+    return (
+        <EntityTiles value={tiled}>
+            <dl className={tiled ? 'chat-ui-nodes chat-ui-bleed grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3' : UI_ROWS}>{children}</dl>
+        </EntityTiles>
+    );
 }
 
 export function EntryRenderer({ node, children }: UiRendererProps<UiProps<'Entry'>>) {
     const tiled = useContext(EntityTiles);
     const value = entryValue(node.props, uiNodeLabel(node)) ?? children;
 
-    if (tiled) {
-        return (
-            <div className={clsx(CELL, 'gap-0.5')}>
-                <dt className="text-2xs wrap-break-word text-text-muted">{node.props.label}</dt>
-                <dd className="font-medium wrap-anywhere text-text">{value}</dd>
-            </div>
-        );
-    }
-
     return (
-        <div className="grid grid-cols-[minmax(4rem,6.5rem)_minmax(0,1fr)] gap-3">
-            <dt className="wrap-anywhere text-text-muted">{node.props.label}</dt>
-            <dd className="wrap-anywhere text-text">{value}</dd>
+        <div className={tiled ? 'min-w-0' : clsx(UI_ROW, 'flex items-baseline justify-between gap-4')}>
+            <dt className={clsx('wrap-break-word text-text-muted', !tiled && 'max-w-2/5 shrink-0')}>{node.props.label}</dt>
+            <dd className={clsx('min-w-0 wrap-anywhere text-text tabular-nums', tiled ? 'text-base font-semibold' : 'text-right')}>{value}</dd>
         </div>
     );
 }

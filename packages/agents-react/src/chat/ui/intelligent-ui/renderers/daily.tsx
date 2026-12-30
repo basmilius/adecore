@@ -1,6 +1,6 @@
 import { parseUiEventTime, type UiProps } from '@adecore/intelligent-ui';
 import { Icon, Meter, Spinner, useNow } from '@adecore/ui';
-import { formatClockDuration, formatRounded } from '@adecore/ui/format';
+import { formatDuration, formatRounded } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
     Calendar,
@@ -19,6 +19,7 @@ import {
     Music,
     Radio,
     Rocket,
+    Speaker,
     Sun,
     Tv,
     User,
@@ -30,6 +31,7 @@ import { uiCountdown, type UiCountdown } from '../countdown';
 import { uiEventTime, uiNodeLabel } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { UI_TONE_ICONS, UI_TONE_TEXT } from '../tones';
+import { UI_ROW, UI_ROWS } from './rows';
 
 const MINUTE_MS = 60_000;
 
@@ -81,33 +83,37 @@ const PLAYING_ICONS: Readonly<Record<UiProps<'NowPlaying'>['kind'], LucideIcon>>
 /* What plays, without a control: nothing here could work one. */
 export function NowPlayingRenderer({ node }: UiRendererProps<UiProps<'NowPlaying'>>) {
     const { t } = useTranslation('agent-chat');
-    const { title, detail, kind, paused, position, duration, ends } = node.props;
+    const { title, detail, place, kind, paused, position, duration, ends } = node.props;
     const course = position === undefined || duration === undefined ? null : { position: Math.min(position, duration), duration };
-    const played = course === null ? '' : formatClockDuration(course.position * 1000);
-    const whole = course === null ? '' : formatClockDuration(course.duration * 1000);
-    const end = ends || whole;
+    const played = course === null ? '' : formatDuration(course.position * 1000);
+    const left = course === null ? '' : t('blocks.playing.left', { time: formatDuration((course.duration - course.position) * 1000) });
+    const end = ends || left;
+    const lines = [detail ?? '', paused === true ? t('blocks.playing.paused') : ''].filter((part) => part !== '').join(', ');
 
     return (
-        <div className="flex min-w-0 gap-3.5">
-            <span aria-hidden className="grid size-20 shrink-0 place-items-center rounded-lg bg-surface-active text-text-muted">
+        <div className="flex min-w-0 items-center gap-4">
+            <span aria-hidden className="grid size-22 shrink-0 place-items-center rounded-lg bg-surface-hover text-text-muted">
                 <Icon icon={PLAYING_ICONS[kind]} size={28} />
             </span>
-            <div className="flex min-w-0 grow flex-col justify-between gap-2">
-                <div className="min-w-0">
-                    <div className="line-clamp-2 text-base font-semibold wrap-break-word text-text">{title}</div>
-                    {detail !== undefined && detail !== '' && <div className="wrap-break-word text-text-muted">{detail}</div>}
-                    {paused === true && <div className="text-text-muted">{t('blocks.playing.paused')}</div>}
-                </div>
+            <div className="min-w-0 grow">
+                <div className="line-clamp-2 text-base font-semibold wrap-break-word text-text">{title}</div>
+                {lines !== '' && <div className="wrap-break-word text-text-muted">{lines}</div>}
+                {place !== undefined && place !== '' && (
+                    <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-text-muted">
+                        <Icon icon={Speaker} size={12} className="shrink-0" />
+                        <span className="min-w-0 wrap-break-word">{place}</span>
+                    </div>
+                )}
                 {course !== null && (
-                    <div className="flex flex-col gap-1">
-                        <Meter value={course.position} max={course.duration} label={title} valueText={t('blocks.progress.of', { value: played, max: whole })} />
+                    <div className="mt-2.5 flex flex-col gap-1">
+                        <Meter color="var(--text)" value={course.position} max={course.duration} label={title} valueText={[played, left].join(', ')} />
                         <div aria-hidden={ends === undefined || ends === ''} className="flex justify-between gap-3 text-text-muted tabular-nums">
                             <span>{played}</span>
                             <span className="min-w-0 truncate">{end}</span>
                         </div>
                     </div>
                 )}
-                {course === null && end !== '' && <div className="text-text-muted">{end}</div>}
+                {course === null && end !== '' && <div className="mt-1.5 text-text-muted">{end}</div>}
             </div>
         </div>
     );
@@ -167,7 +173,7 @@ export function CountdownRenderer({ node, children }: UiRendererProps<UiProps<'C
 }
 
 export function ScheduleRenderer({ children }: UiRendererProps<UiProps<'Schedule'>>) {
-    return <ul className="chat-ui-nodes flex flex-col gap-2">{children}</ul>;
+    return <ul className={UI_ROWS}>{children}</ul>;
 }
 
 const RUN_TONES: Readonly<Record<UiProps<'Run'>['state'], string>> = {
@@ -187,7 +193,7 @@ export function RunRenderer({ node, children, context }: UiRendererProps<UiProps
     const live = context.live !== undefined && context.live !== null && context.live.state !== 'refused';
 
     return (
-        <li className="flex min-w-0 items-baseline gap-3">
+        <li className={clsx(UI_ROW, 'flex items-baseline gap-3')}>
             {parseUiEventTime(at) === null ? (
                 <span className="max-w-28 min-w-12 shrink-0 wrap-break-word text-text-muted">{time}</span>
             ) : (
@@ -212,7 +218,7 @@ export function RunRenderer({ node, children, context }: UiRendererProps<UiProps
 }
 
 export function LinesRenderer({ children }: UiRendererProps<UiProps<'Lines'>>) {
-    return <ul className="chat-ui-nodes flex flex-col gap-2">{children}</ul>;
+    return <ul className={UI_ROWS}>{children}</ul>;
 }
 
 const LINE_ICONS: Readonly<Record<NonNullable<UiProps<'Line'>['icon']>, LucideIcon>> = {
@@ -232,7 +238,7 @@ export function LineRenderer({ node, children }: UiRendererProps<UiProps<'Line'>
     const { icon, tone = 'neutral' } = node.props;
 
     return (
-        <li className="flex min-w-0 items-start gap-2.5">
+        <li className={clsx(UI_ROW, 'flex items-start gap-2.5')}>
             <span className={clsx('flex h-lh shrink-0 items-center', UI_TONE_TEXT[tone])}>
                 <Icon icon={icon === undefined ? UI_TONE_ICONS[tone] : LINE_ICONS[icon]} size={16} />
             </span>

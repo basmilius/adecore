@@ -1,9 +1,9 @@
-import type { UiProps, UiTone } from '@adecore/intelligent-ui';
-import { Button, Icon, ScrollArea, SegmentBar, Tooltip, useMeasuredWidth } from '@adecore/ui';
-import { formatNumber, formatRounded } from '@adecore/ui/format';
+import type { UiProps } from '@adecore/intelligent-ui';
+import { Button, Icon, ScrollArea, SegmentBar, Tooltip, useMeasuredWidth, useNow } from '@adecore/ui';
+import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
-import { createContext, useContext, useState } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlockLocal } from '../block-local';
 import {
@@ -12,6 +12,9 @@ import {
     uiChartCharacter,
     uiChartAxis,
     uiChartData,
+    uiChartColumnsFit,
+    uiChartLabels,
+    uiChartNow,
     uiChartRange,
     uiChartText,
     uiChartTextWidth,
@@ -19,11 +22,14 @@ import {
     type UiChartData,
     type UiChartValues
 } from '../chart-data';
-import { uiWithUnit } from '../node-text';
+import { uiNodeLabel } from '../node-text';
 import type { UiRenderContext, UiRendererProps } from '../render-context';
-import { UI_TONE_COLOR, UI_TONE_ICONS } from '../tones';
+import { UI_TONE_ICONS } from '../tones';
 import { UiFallbackPart } from '../UiFallbackPart';
 import { useTruncated } from '../use-truncated';
+import { seriesColor, seriesTone, TonesContext, valueText, type ChartTarget, type ChartTones } from './chart-look';
+import { MarkedBars, MarkedLine, StackedColumns, type ChartMarks } from './chart-marked';
+import { ChartReadout } from './ChartReadout';
 
 type ChartKind = UiProps<'Chart'>['kind'];
 
@@ -39,32 +45,6 @@ const LABEL_BAND = 56;
 /* Points get a dot up to this many categories; more would crowd the line. */
 const DOTS_UP_TO = 30;
 const GROW = 'transition-[scale,opacity] duration-400 ease-out motion-reduce:transition-none';
-
-type ChartTones = UiProps<'Chart'>['tones'];
-
-/* A line across the plot, such as a goal or a limit, with the words beside it. */
-interface ChartTarget {
-    value: number;
-    label: string;
-}
-
-/* The tones a chart gives its series, by series key, for every part that colors one. */
-const TonesContext = createContext<ChartTones>(undefined);
-
-function seriesTone(key: string, tones: ChartTones): UiTone | undefined {
-    return tones !== undefined && Object.hasOwn(tones, key) ? tones[key] : undefined;
-}
-
-/* A series wears its tone where the chart names one, and otherwise the palette color of its place. */
-function seriesColor(index: number, key: string, tones: ChartTones): string {
-    const tone = seriesTone(key, tones);
-
-    return tone === undefined ? `var(--chart-${index + 1})` : UI_TONE_COLOR[tone];
-}
-
-function valueText(value: number | null, unit: string | undefined): string {
-    return value === null ? '' : uiWithUnit(formatRounded(value, 2), unit);
-}
 
 function unitApart(unit: string | undefined): boolean {
     return unit !== undefined && unit.length > UNIT_ON_TICKS;
@@ -143,7 +123,7 @@ function chartSummary(values: UiChartValues, unit: string | undefined, t: TFunct
  * A series with a tone shows the tone's icon in place of its square, so the tone is never its color alone. A target
  * stands here where the plot has no room to write beside its line.
  */
-function Legend({ chart, named, target }: { chart: UiChartData; named: boolean; target: ChartTarget | null }) {
+function Legend({ chart, named, target, good }: { chart: UiChartData; named: boolean; target: ChartTarget | null; good: boolean }) {
     const tones = useContext(TonesContext);
 
     return (
@@ -167,7 +147,7 @@ function Legend({ chart, named, target }: { chart: UiChartData; named: boolean; 
             })}
             {target !== null && (
                 <span className="flex items-center gap-1.5">
-                    <span className="h-3 border-l border-dashed border-text-muted" />
+                    {good ? <span className="size-2 rounded-full bg-positive" /> : <span className="h-3 border-l border-dashed border-text-muted" />}
                     {target.label}
                 </span>
             )}
@@ -233,27 +213,6 @@ function ValuesTable({ values, unit, shown }: { values: UiChartValues; unit: str
         <ScrollArea axis="both" className="max-h-80 w-full rounded-md border border-border-soft">
             {table}
         </ScrollArea>
-    );
-}
-
-function Readout({ chart, index, left, unit }: { chart: UiChartData; index: number; left: number; unit: string | undefined }) {
-    const tones = useContext(TonesContext);
-
-    return (
-        <div
-            aria-hidden
-            className="pointer-events-none absolute top-0 z-1 flex w-max max-w-56 -translate-x-1/2 flex-col gap-0.5 rounded-md bg-surface-raised px-2 py-1 text-xs shadow-raised"
-            style={{ left }}
-        >
-            <span className="font-medium wrap-anywhere text-text">{chart.labels[index]}</span>
-            {chart.series.map((series, at) => (
-                <span key={series.key} className="flex items-center gap-1.5 text-text-muted tabular-nums">
-                    <span className="size-2 rounded-xs" style={{ backgroundColor: seriesColor(at, series.key, tones) }} />
-                    {chart.series.length > 1 && <span>{series.key}</span>}
-                    <span className="text-text">{valueText(series.values[index] ?? null, unit)}</span>
-                </span>
-            ))}
-        </div>
     );
 }
 
@@ -435,7 +394,7 @@ function VerticalChart({
                     />
                 ))}
             </svg>
-            {hover !== null && <Readout chart={chart} index={hover} unit={unit} left={Math.min(Math.max(center(hover), 64), Math.max(64, width - 64))} />}
+            {hover !== null && <ChartReadout chart={chart} index={hover} unit={unit} left={Math.min(Math.max(center(hover), 64), Math.max(64, width - 64))} />}
         </>
     );
 }
@@ -508,6 +467,12 @@ function StackedChart({ chart, unit, target }: { chart: UiChartData; unit: strin
                         />
                         {target !== null && <TargetMark at={(target.value / chart.max) * 100} />}
                     </span>
+                    <span aria-hidden className="min-w-10 shrink-0 text-right text-text tabular-nums">
+                        {valueText(
+                            chart.series.reduce((sum, series) => sum + (series.values[index] ?? 0), 0),
+                            unitApart(unit) ? undefined : unit
+                        )}
+                    </span>
                 </div>
             ))}
         </div>
@@ -576,6 +541,8 @@ function DrawnChart({
     title,
     tones,
     target,
+    marks,
+    sentence,
     context,
     nodeId
 }: {
@@ -586,6 +553,9 @@ function DrawnChart({
     title: string | undefined;
     tones: ChartTones;
     target: ChartTarget | null;
+    marks: ChartMarks;
+    /* What the chart says in words, over a small shape of it that backs it up. */
+    sentence: ReactNode;
     context: UiRenderContext;
     nodeId: string;
 }) {
@@ -596,7 +566,13 @@ function DrawnChart({
     const values = uiChartValues(data);
     const { kind } = chart;
     const named = chart.series.length > 1 || chart.series.some((series) => seriesTone(series.key, tones) !== undefined);
-    const besidePlot = kind === 'hbar' || kind === 'stacked' ? target : null;
+    const small = sentence !== null;
+    // One series reads without an axis: what matters in it is marked, and the rest is a hover away.
+    const marked = chart.series.length === 1 && (kind === 'line' || kind === 'area' || (kind === 'bar' && chart.min >= 0));
+    const columns = kind === 'stacked' && !small && target === null && uiChartColumnsFit(chart, width, character);
+    // The sentence says what the good side is; a line across the plot still needs its name.
+    const beside = kind === 'hbar' || kind === 'stacked' || (marked && !(small && marks.good !== undefined));
+    const besidePlot = beside ? target : null;
     const titled = title !== undefined && title !== '';
     const summary = chartSummary(values, unit, t);
 
@@ -606,17 +582,24 @@ function DrawnChart({
                 {(titled || named || besidePlot !== null) && (
                     <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
                         {titled && <figcaption className="min-w-0 font-medium wrap-break-word text-text">{title}</figcaption>}
-                        {(named || besidePlot !== null) && <Legend chart={chart} named={named} target={besidePlot} />}
+                        {(named || besidePlot !== null) && <Legend chart={chart} named={named} target={besidePlot} good={marks.good !== undefined} />}
                     </div>
                 )}
-                {kind !== 'stacked' && unitApart(unit) && <p className="text-2xs text-text-faint">{unit}</p>}
+                {sentence !== null && <div className="text-sm wrap-break-word text-text">{sentence}</div>}
+                {unitApart(unit) && <p className="text-2xs text-text-faint">{unit}</p>}
                 <div
                     ref={measure}
                     role="img"
                     aria-label={target === null ? summary : t('blocks.chart.withTarget', { summary, target: target.label })}
                     className="relative"
                 >
-                    {kind === 'hbar' || kind === 'stacked' ? (
+                    {marked && kind === 'bar' ? (
+                        <MarkedBars chart={chart} unit={unit} target={target} marks={marks} width={width} character={character} small={small} />
+                    ) : marked ? (
+                        <MarkedLine chart={chart} unit={unit} target={target} marks={marks} width={width} character={character} small={small} />
+                    ) : columns ? (
+                        <StackedColumns chart={chart} unit={unitApart(unit) ? undefined : unit} width={width} character={character} />
+                    ) : kind === 'hbar' || kind === 'stacked' ? (
                         <div ref={measureRows}>
                             {kind === 'hbar' ? (
                                 <HorizontalChart chart={chart} unit={unit} target={target} />
@@ -633,7 +616,7 @@ function DrawnChart({
                 <ChartNotes
                     chart={chart}
                     requested={requested}
-                    cut={rowsCut || labelsCut(chart, unit, width, character)}
+                    cut={rowsCut || (marked ? kind === 'bar' && uiChartLabels(chart.labels, width, character).cut : labelsCut(chart, unit, width, character))}
                     values={values}
                     unit={unit}
                     context={context}
@@ -648,8 +631,10 @@ function DrawnChart({
  * Draws only once its node closed; until then a quiet surface of the height it will take holds its
  * place. It grows in once, and not at all for a person who asked for less motion.
  */
-export function ChartRenderer({ node, context }: UiRendererProps<UiProps<'Chart'>>) {
-    const { kind, data, unit, title, tones, target: value, targetLabel } = node.props;
+export function ChartRenderer({ node, children, context }: UiRendererProps<UiProps<'Chart'>>) {
+    const { kind, data, unit, title, tones, target: value, targetLabel, good, now } = node.props;
+    const { t } = useTranslation('agent-chat');
+    const clock = useNow(60_000);
     const chart = node.complete ? uiChartData(data, kind, value) : null;
 
     if (!node.complete) {
@@ -660,8 +645,25 @@ export function ChartRenderer({ node, context }: UiRendererProps<UiProps<'Chart'
         return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
     }
 
-    // Stacked bars start at zero, so a line below it has no place among them.
-    const target = value === undefined || (chart.kind === 'stacked' && value < 0) ? null : { value, label: targetLabel || valueText(value, unit) };
+    const at = value === undefined ? '' : valueText(value, unit);
+    const side = good === undefined ? at : t(`blocks.chart.${good}`, { target: at });
 
-    return <DrawnChart chart={chart} requested={kind} data={data} unit={unit} title={title} tones={tones} target={target} context={context} nodeId={node.id} />;
+    // Stacked bars start at zero, so a line below it has no place among them.
+    const target = value === undefined || (chart.kind === 'stacked' && value < 0) ? null : { value, label: targetLabel || side };
+
+    return (
+        <DrawnChart
+            chart={chart}
+            requested={kind}
+            data={data}
+            unit={unit}
+            title={title}
+            tones={tones}
+            target={target}
+            marks={{ good: value === undefined ? undefined : good, now: now === true ? uiChartNow(chart.labels, clock) : null }}
+            sentence={uiNodeLabel(node) === '' ? null : children}
+            context={context}
+            nodeId={node.id}
+        />
+    );
 }

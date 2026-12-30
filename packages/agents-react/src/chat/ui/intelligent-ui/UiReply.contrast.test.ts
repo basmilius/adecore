@@ -57,10 +57,11 @@ test('the count under a text field is muted text', () => {
     expect(document.querySelector('[id$="-count"]')?.className).toContain('text-text-muted');
 });
 
-test('the words of a callout are the full text color, whatever its tone', () => {
+test('the words of a callout are the full text color, and only its title wears the tone', () => {
     const document = drawnPage(
         '<Callout tone="warning" title="Migration needed">Run the migration first.</Callout><Callout tone="danger">Do not deploy.</Callout>'
     );
     const words = [...document.querySelectorAll('div.text-text')].map((element) => element.textContent);
-    expect(words.slice(-2)).toEqual(['Warning: Migration needed. Run the migration first.', 'Danger: Do not deploy.']);
+    expect(words.slice(-2)).toEqual(['Warning: Migration neededRun the migration first.', 'Danger: Do not deploy.']);
+    expect(document.querySelector('div.font-semibold')?.className).toContain('text-status-needs-you');
 });

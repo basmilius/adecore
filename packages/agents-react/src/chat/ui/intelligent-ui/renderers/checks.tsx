@@ -22,7 +22,7 @@ export function ChecksRenderer({ node, children, context }: UiRendererProps<UiPr
 
     if (done.size === checks.length) {
         return (
-            <div className="chat-ui-bleed px-3.5 py-3">
+            <div className="chat-ui-bleed px-4 py-3">
                 <CheckList>{children}</CheckList>
             </div>
         );
@@ -30,7 +30,7 @@ export function ChecksRenderer({ node, children, context }: UiRendererProps<UiPr
 
     return (
         <div className="chat-ui-bleed">
-            <div className="flex flex-col gap-1.5 px-3.5 py-3">
+            <div className="flex flex-col gap-1.5 px-4 py-3">
                 <span className="text-2xs text-text-muted">{t('blocks.checks.left')}</span>
                 {/* A child that could not be drawn as a check stands here too, once and in sight. */}
                 <CheckList>

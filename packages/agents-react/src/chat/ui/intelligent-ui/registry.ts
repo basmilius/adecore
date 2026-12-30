@@ -28,16 +28,8 @@ import { QuoteRenderer } from './renderers/quote';
 import { RadioRenderer } from './renderers/radio';
 import { ShiftRenderer, ShiftsRenderer } from './renderers/shifts';
 import { ColumnsRenderer, PaneRenderer, SectionRenderer, SectionsRenderer, TabRenderer, TabsRenderer } from './renderers/structure';
-import {
-    CalloutRenderer,
-    EventRenderer,
-    ProgressRenderer,
-    StepRenderer,
-    StepsRenderer,
-    SummaryRenderer,
-    TagRenderer,
-    TimelineRenderer
-} from './renderers/text';
+import { CalloutRenderer, ProgressRenderer, StepRenderer, StepsRenderer, SummaryRenderer, TagRenderer } from './renderers/text';
+import { EventRenderer, TimelineRenderer } from './renderers/timeline';
 import { BranchRenderer, LeafRenderer, TreeRenderer } from './renderers/tree';
 
 /*

@@ -15,9 +15,8 @@ describe('Meter', () => {
         expect(markup).toContain('aria-label="Context"');
         expect(markup).toContain('aria-valuemax="200"');
         expect(markup).toContain('aria-valuetext="142 k of 200 k, mark at 160 k, Warning"');
-        expect(markup).toContain('of 200 k');
-        expect(markup).toContain('text-status-needs-you');
-        expect(markup).toContain('lucide-triangle-alert');
+        expect(markup).toMatch(/text-status-needs-you">142\s*k<\/span> of 200/);
+        expect(markup).toContain('background-color:var(--status-needs-you)');
         expect(markup).toContain('Compacts at 160k');
     });
 
@@ -29,8 +28,20 @@ describe('Meter', () => {
     });
 });
 
+test('Parts draws a row per part, its bar against the largest one', () => {
+    const markup = drawn('<Parts unit="tokens"><Part value={6000000}>Large model</Part><Part value={3000000} tone="danger">Small model</Part></Parts>');
+    expect(markup.match(/<li/g)).toHaveLength(2);
+    expect(markup).toContain('width:100%;background-color:var(--chart-1)');
+    expect(markup).toContain('width:50%;background-color:var(--status-error)');
+    expect(markup).toContain('3,000,000\u00a0tokens');
+    expect(markup).not.toContain('Parts of the whole');
+    expect(drawn('<Parts><Part value={0}>Nothing</Part></Parts>')).not.toContain('NaN');
+});
+
 test('Parts draws one bar with a share per part, in the palette or the tone of a part', () => {
-    const markup = drawn('<Parts unit="tokens"><Part value={6000000}>Large model</Part><Part value={2000000} tone="danger">Small model</Part></Parts>');
+    const markup = drawn(
+        '<Parts unit="tokens" layout="bar"><Part value={6000000}>Large model</Part><Part value={2000000} tone="danger">Small model</Part></Parts>'
+    );
     expect(markup).toContain('aria-label="Parts of the whole"');
     expect(markup).toContain('Large model: 6,000,000 tokens, 75%');
     expect(markup).toContain('Small model: 2,000,000 tokens, 25%');
@@ -38,7 +49,7 @@ test('Parts draws one bar with a share per part, in the palette or the tone of a
     expect(markup).toContain('background-color:var(--status-error)');
     expect(markup).not.toContain('var(--chart-2)');
     // Nothing to divide leaves an empty track and a legend a screen reader reads instead.
-    const empty = drawn('<Parts><Part value={0}>Nothing</Part></Parts>');
+    const empty = drawn('<Parts layout="bar"><Part value={0}>Nothing</Part></Parts>');
     expect(empty).toContain('0%');
     expect(empty).not.toContain('<ol');
     expect(empty).not.toContain('<ul aria-hidden');
@@ -319,10 +330,12 @@ test('Countdown counts from the clock of the reader and draws a short period as 
     expect(drawn('<Countdown until="2026-12-30"/>')).toContain('Today');
 });
 
-test('NowPlaying shows how far it is only with a position and a duration, and has no button', () => {
-    const markup = drawn('<NowPlaying title="Slow Horses" kind="video" position={740} duration={3480} ends="Ends 23:20"/>');
-    expect(markup).toContain('aria-valuetext="12:20 of 58:00"');
-    expect(markup).toContain('Ends 23:20');
+test('NowPlaying says where it plays and how much is left, which takes a position and a duration, and has no button', () => {
+    const markup = drawn('<NowPlaying title="Slow Horses" kind="video" place="Living room" position={1740} duration={2820}/>');
+    expect(markup).toContain('aria-valuetext="29 min, 18 min left"');
+    expect(markup).toMatch(/>29 min<.*>18 min left</);
+    expect(markup).toContain('>Living room<');
+    expect(drawn('<NowPlaying title="Slow Horses" position={1740} duration={2820} ends="Ends 23:20"/>')).toContain('>Ends 23:20<');
     expect(markup).not.toContain('<button');
     expect(drawn('<NowPlaying title="Radio 538" kind="radio" position={740}/>')).not.toContain('role="meter"');
 });

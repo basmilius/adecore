@@ -64,7 +64,7 @@ export function ChangeRenderer({ node, children, context }: UiRendererProps<UiPr
         </>
     );
 
-    const shape = 'flex min-h-8 w-full min-w-0 items-center gap-3 px-3.5 text-left';
+    const shape = 'flex min-h-8 w-full min-w-0 items-center gap-3 px-4 text-left';
 
     return (
         <li className="flex min-w-0 flex-col">
@@ -75,7 +75,7 @@ export function ChangeRenderer({ node, children, context }: UiRendererProps<UiPr
                     {row}
                 </button>
             )}
-            {uiNodeLabel(node) !== '' && <p className="px-3.5 pb-1.5 text-2xs wrap-break-word text-text-muted">{children}</p>}
+            {uiNodeLabel(node) !== '' && <p className="px-4 pb-1.5 text-2xs wrap-break-word text-text-muted">{children}</p>}
         </li>
     );
 }

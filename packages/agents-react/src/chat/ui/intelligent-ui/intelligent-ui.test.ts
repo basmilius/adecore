@@ -1,13 +1,33 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { compileUiBlock, evaluateUiBlock, UiState, type UiComponentName, type UiViewNode } from '@adecore/intelligent-ui';
-import { formatClock, formatDay, formatDayClock, formatDayClockWithYear, formatDayWithYear, setFormatSource, type FormatSource } from '@adecore/ui/format';
+import {
+    formatClock,
+    formatDay,
+    formatDayClock,
+    formatDayClockWithYear,
+    formatDayWithYear,
+    formatWeekdayDay,
+    setFormatSource,
+    type FormatSource
+} from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
 import i18next from 'i18next';
 import { createElement, Fragment, type ComponentType, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type UiModelViewProps } from '../../../host/host';
 import { UiPageMemory } from './block-local';
-import { uiChartAxis, uiChartCharacter, uiChartData, uiChartRange, uiChartText, uiChartTextWidth, niceCeiling, UI_CHART_SERIES } from './chart-data';
+import {
+    uiChartAxis,
+    uiChartCharacter,
+    uiChartColumnsFit,
+    uiChartData,
+    uiChartNow,
+    uiChartRange,
+    uiChartText,
+    uiChartTextWidth,
+    niceCeiling,
+    UI_CHART_SERIES
+} from './chart-data';
 import { uiBlockHead, uiEventTime, uiLiveChoiceReason, uiNodeLabel, uiNodeText, uiReasonText, uiUrlDomain, uiWithUnit } from './node-text';
 import { UI_RENDERERS } from './registry';
 import type { UiRenderContext, UiRenderer, UiRendererProps } from './render-context';
@@ -98,11 +118,10 @@ describe('node text', () => {
 });
 
 describe('the frame of a block', () => {
-    test('names the block by its Summary, gives only the head an icon, and says nothing in an empty footer', () => {
+    test('names the block by its Summary, draws no icon beside it, and says nothing in an empty footer', () => {
         const html = markup('<Summary tone="danger">Head</Summary><Summary tone="success">Sub</Summary>');
         expect(html).toContain('role="group" aria-label="Head"');
-        expect(html).toContain('lucide-circle-x');
-        expect(html).not.toContain('lucide-circle-check');
+        expect(html).not.toMatch(/lucide-circle/);
         expect(html).not.toContain('Shown as text');
         expect(html).not.toContain('aria-busy');
     });
@@ -120,9 +139,23 @@ describe('the frame of a block', () => {
     });
 
     test('a badge says where the block stands, so the head leaves the totals out', () => {
-        const steps = '<Steps><Step state="done">One</Step><Step>Two</Step></Steps>';
-        expect(markup(`<Summary>Release</Summary>${steps}`)).toContain('1 of 2');
-        expect(markup(`<Summary badge="Halfway">Release</Summary>${steps}`)).not.toContain('1 of 2');
+        const checks = '<Checks><Check>One</Check><Check done={false}>Two</Check></Checks>';
+        expect(markup(`<Summary>Release</Summary>${checks}`)).toContain('1 done, 1 not');
+        expect(markup(`<Summary badge="Halfway">Release</Summary>${checks}`)).not.toContain('1 done, 1 not');
+    });
+
+    test('in a card of the host it has no border, no name and no fold of its own', () => {
+        const drawnBare = (source: string) => {
+            const { nodes } = evaluate(source);
+
+            return renderToStaticMarkup(createElement(Frame, { nodes, phase: 'final', bare: true, draw: () => 'drawn' }));
+        };
+
+        const html = drawnBare('<Summary>Release</Summary><Steps><Step>One</Step></Steps>');
+        expect(html).not.toContain('rounded-lg border');
+        expect(html).not.toContain('aria-expanded');
+        expect(html.match(/drawn/g)).toHaveLength(2);
+        expect(drawnBare('<Steps><Step>One</Step></Steps>').match(/drawn/g)).toHaveLength(1);
     });
 
     test('words, links and pictures alone stand in the reply without a card', () => {
@@ -192,10 +225,7 @@ test('closed choices of a live block say whether data is still read or why a rea
 test('a checklist, a list of sources and a table each have a name', () => {
     expect(markup('$picked = []\n<Checklist value={$picked}><Item value="a">A</Item></Checklist>')).toContain('role="group" aria-label="Checklist"');
     const sources = markup('<Sources><Source title="Docs" url="https://www.adecore.dev/guide"/></Sources>');
-    const heading = /<span id="([^"]+)"[^>]*>Sources<\/span>/.exec(sources)?.[1];
-    expect(heading).toBeDefined();
-    expect(sources).toContain(`aria-labelledby="${heading}"`);
-    expect(sources).not.toContain('aria-label="Sources"');
+    expect(sources).toContain('<ol aria-label="Sources"');
     expect(markup('<Table rows={[{name: "Core", size: 3}]}/>')).toContain('aria-label="Table of name, size"');
     expect(uiUrlDomain('https://www.adecore.dev/guide')).toBe('adecore.dev');
 });
@@ -256,24 +286,24 @@ describe('choices', () => {
 });
 
 describe('long text', () => {
-    test('a long step detail and a long badge take a line of their own instead of squeezing the title', () => {
+    test('a long step detail stands under its title, and a long badge is no head at its full size', () => {
         const long = 'Missing information and decisions before work go through the built-in question tool.';
         const step = markup(`<Steps><Step state="pending" detail="${long}">Give the question tool priority</Step></Steps>`);
-        expect(step).toContain('flex-wrap');
         expect(step).toContain(long);
         const summary = markup(`<Summary badge="${long}">Result of the research</Summary>`);
-        expect(summary).toContain(`<p class="text-2xs font-medium wrap-anywhere text-text-muted">${long}</p>`);
-        expect(summary).not.toContain('whitespace-nowrap');
+        expect(summary).toMatch(new RegExp(`<div class="[^"]*wrap-anywhere[^"]*text-sm[^"]*">${long.replaceAll('.', '\\.')}</div>`));
+        expect(summary).not.toContain('text-lg');
     });
 
-    test('a short badge of a summary is a tag in its tone at the end of the row, and its detail a muted line under the title', () => {
+    test('a badge heads a summary in its tone over the sentence, and its detail is a muted line under it', () => {
         const html = markup('<Summary tone="success" badge="v2.4.0" detail="Published 4 minutes ago">The release is live</Summary>');
-        expect(html).toMatch(/<\/div><span class="[^"]*whitespace-nowrap[^"]*bg-status-idle\/15 text-status-idle[^"]*">v2\.4\.0<\/span><\/div>/);
+        expect(html).toMatch(
+            /<div class="[^"]*text-lg[^"]*text-positive"><span class="sr-only">Success: <\/span>v2\.4\.0<\/div><div[^>]*>The release is live<\/div>/
+        );
         expect(html).toMatch(/<p class="[^"]*text-text-muted">Published 4 minutes ago<\/p>/);
-        // Good news keeps a gray icon, and says so in words.
-        expect(html).not.toMatch(/lucide-circle-check[^>]*text-(positive|status-idle)/);
-        expect(html).toContain('<span class="sr-only">Success: </span>');
-        expect(markup('<Summary badge="Draft">Release overview</Summary>')).toMatch(/bg-text\/7 text-text-muted[^"]*">Draft<\/span>/);
+        expect(markup('<Summary badge="Draft">Release overview</Summary>')).toMatch(/text-text">Draft<\/div>/);
+        // Without a badge the sentence is the head.
+        expect(markup('<Summary>Release overview</Summary>')).toMatch(/font-semibold">Release overview<\/div>/);
     });
 });
 
@@ -407,28 +437,40 @@ describe('local inputs', () => {
 });
 
 describe('text and status', () => {
-    test('progress reads its value against its max or as a percentage and wears its tone on the reading, with the icon and the word of the tone, and a detail under the bar', () => {
+    test('progress leads with its count or a percentage in its tone, says the tone in words, and has a detail under the bar', () => {
         const html = markup('<Progress value={7} max={12} tone="warning" detail="Two files need a hand">Files migrated</Progress>');
-        expect(html).toMatch(/<span aria-hidden="true" class="[^"]*text-status-needs-you">.*7 of 12<\/span>/);
-        expect(html).toContain('lucide-triangle-alert');
+        expect(html).toMatch(/text-status-needs-you">7<\/span> \/ 12<\/span>/);
+        expect(html).toContain('background-color:var(--status-needs-you)');
         expect(html).toContain('aria-valuetext="7 of 12, Warning"');
-        expect(html).toContain('<p class="text-2xs wrap-anywhere text-text-muted">Two files need a hand</p>');
+        expect(html).toContain('<p class="wrap-anywhere text-text-muted">Two files need a hand</p>');
         const quiet = markup('<Progress value={46}>Share</Progress>');
-        expect(quiet).toMatch(/<span aria-hidden="true" class="[^"]*text-text-muted">46%<\/span>/);
+        expect(quiet).toMatch(/text-text">46%<\/span><\/span>/);
         expect(quiet).toContain('aria-valuetext="46%"');
         expect(quiet).not.toContain('lucide-');
     });
 
-    test('steps are one list, where a step that went another way says its state in sight, and what it waits for under it', () => {
+    test('progress in segments has one for each step of the whole, up to twenty', () => {
+        const segments = (source: string) => markup(source).match(/<span class="h-2 [^>]*>/g) ?? [];
+        const few = segments('<Progress value={9} max={12} layout="segments">Icons</Progress>');
+        expect(few).toHaveLength(12);
+        expect(few.filter((segment) => segment.includes('var(--accent)'))).toHaveLength(9);
+        const many = segments('<Progress value={212} max={475} layout="segments">Icons</Progress>');
+        expect(many).toHaveLength(20);
+        expect(many.filter((segment) => segment.includes('var(--accent)'))).toHaveLength(9);
+        expect(markup('<Progress value={9} max={12} layout="segments">Icons</Progress>')).toContain('aria-valuetext="9 of 12"');
+    });
+
+    test('steps are one list under their count, where a step that went another way says its state in sight, and what it waits for under it', () => {
         const html = markup(
             '<Steps><Step state="done" detail="4 min">Unit tests</Step><Step state="failed">Integration</Step><Step until="the build is green">Release</Step></Steps>'
         );
 
         expect(html.match(/<li /g)).toHaveLength(3);
-        expect(html).toContain('<span class="text-2xs text-text-muted">Failed</span>');
+        expect(html).toContain('>1 of 3 done</p>');
+        expect(html).toContain('<span class="text-status-error">Failed</span>');
         expect(html).toContain('Done when the build is green');
-        expect(html).toContain('<span class="sr-only">Done</span>');
-        expect(html).toContain('<span class="sr-only">Waiting</span>');
+        expect(html).toMatch(/<span class="sr-only[^"]*">Done<\/span>/);
+        expect(html).toMatch(/<span class="sr-only[^"]*">Waiting<\/span>/);
         expect(html).toContain('>4 min</span>');
         expect(html).not.toContain('whitespace-nowrap');
     });
@@ -440,7 +482,7 @@ describe('text and status', () => {
         expect(markup(source)).toContain('42 s');
     });
 
-    test('a timeline writes each time the way the region writes it, and reads a time without an offset as written', () => {
+    test('a timeline groups its events by day, writes each time the way the region writes it, and reads a time without an offset as written', () => {
         setSystemTime(new Date(2026, 9, 14, 12));
 
         const source =
@@ -450,15 +492,15 @@ describe('text and status', () => {
             '<Event at="2026-10-14T14:20:00+02:00" tone="success">Checked</Event></Timeline>';
 
         const html = markup(source);
-        expect(html).toContain('<ol class="chat-ui-nodes');
         expect(html).toContain('<time dateTime="14:02"');
         expect(html).toContain('p95 above 2 s');
         expect(html).toContain('aria-label="02:02 PM, Alert fired, Warning, p95 above 2 s"');
         expect(html).toContain('aria-label="Oct 14, Rolled back, Info"'.replace('Oct 14', formatDay(new Date(2026, 9, 14))));
         expect(html).toContain('aria-label="' + formatDayClock(new Date(2026, 9, 14, 14, 14)) + ', Recovered"');
-        expect(html).toContain(`>${formatDay(new Date(2026, 9, 14))}</time>`);
-        expect(html).toContain(`>${formatDayClock(new Date(2026, 9, 14, 14, 14))}</time>`);
-        expect(html).toContain(`>${formatDayClock(new Date(Date.UTC(2026, 9, 14, 12, 20)))}</time>`);
+        // One heading for the day they share, and only the time beside each.
+        expect(html.match(/>Today<\/div>/g)).toHaveLength(1);
+        expect(html).toContain(`>${formatClock(new Date(2026, 9, 14, 14, 14))}</time>`);
+        expect(html).toContain(`>${formatClock(new Date(Date.UTC(2026, 9, 14, 12, 20)))}</time>`);
         expect(html).toContain('text-status-needs-you');
         const previous = setFormatSource(Object.assign(fakeFormatSource(), { region: () => 'nl-NL' }) as FormatSource);
 
@@ -468,6 +510,17 @@ describe('text and status', () => {
         } finally {
             setFormatSource(previous);
         }
+    });
+
+    test('a timeline of days names each day beside its event', () => {
+        setSystemTime(new Date(2026, 9, 14, 12));
+        const html = markup(
+            '<Timeline><Event at="2026-10-12">Tagged</Event><Event at="2026-10-13">Reviewed</Event><Event at="2026-10-14">Live</Event></Timeline>'
+        );
+        expect(html).toContain(`>${formatWeekdayDay(new Date(2026, 9, 12))}</time>`);
+        expect(html).toContain('>Yesterday</time>');
+        expect(html).toContain('>Today</time>');
+        expect(html).not.toContain('>Today</div>');
     });
 
     test('a time that wrote seconds keeps them, and one that did not stays to the minute', () => {
@@ -505,21 +558,32 @@ describe('text and status', () => {
         }
     });
 
-    test('a stat says how it changed without coloring it unless it has a tone', () => {
+    test('a stat says what it was, and in a row how it changed, which only a tone colors', () => {
         const html = markup('<Stats><Stat label="Cold start" value={1.42} previous={1.9} unit="s"/></Stats>');
         expect(html).not.toContain('25% from 1.9 s');
-        expect(html).toMatch(/tabular-nums text-text-muted">-0\.48 from 1\.9<\/span>/);
-        const fromZero = markup('<Stats><Stat label="Tests" value={3} previous={0} tone="danger"/></Stats>');
-        expect(fromZero).toMatch(/tabular-nums text-status-error">\+3 from 0<\/span>/);
+        expect(html).toContain('>was 1.9</span>');
+        const row = markup('<Stats layout="rows"><Stat label="Cold start" value={1.42} previous={1.9} unit="s"/></Stats>');
+        expect(row).toMatch(/bg-text\/7 text-text-muted[^"]*"><span aria-hidden="true">-0\.48<\/span><span class="sr-only">-0\.48 from 1\.9<\/span>/);
+        const fromZero = markup('<Stats layout="rows"><Stat label="Tests" value={3} previous={0} tone="danger"/></Stats>');
+        expect(fromZero).toMatch(/text-status-error[^"]*"><span aria-hidden="true">\+3<\/span>/);
+    });
+
+    test('the first stat leads the others, and a trend or a fifth number gives each a row', () => {
+        const stats = (count: number, extra = '') => Array.from({ length: count }, (_, index) => `<Stat label="n${index}" value={${index}}${extra}/>`).join('');
+        expect(markup(`<Stats>${stats(4)}</Stats>`).match(/text-4xl/g)).toHaveLength(1);
+        expect(markup(`<Stats>${stats(5)}</Stats>`)).not.toContain('text-4xl');
+        expect(markup(`<Stats>${stats(2, ' trend={[1, 2]}')}</Stats>`)).not.toContain('text-4xl');
+        expect(markup(`<Stats layout="lead">${stats(5)}</Stats>`)).toContain('text-4xl');
+        expect(markup(`<Stats layout="rows">${stats(2)}</Stats>`)).not.toContain('text-4xl');
     });
 
     test('a stat sets its unit apart from the value, except a percent sign, and a value in words stands as written', () => {
         const html = markup('<Stats><Stat label="CI" value={21.6} unit="min"/><Stat label="Coverage" value={71} unit="%"/></Stats>');
         expect(html).toMatch(/>21\.6<\/span><span[^>]*>min<\/span>/);
-        expect(html).toContain('tabular-nums">71%</span></div>');
+        expect(html).toMatch(/>71%<\/span><\/span>/);
         const words = markup('<Stats><Stat label="State" value="Ready" unit="min" previous={3}/></Stats>');
-        expect(words).toContain('tabular-nums">Ready</span></div>');
-        expect(words).not.toContain('from 3');
+        expect(words).toMatch(/>Ready<\/span><\/span>/);
+        expect(words).not.toContain('was 3');
     });
 
     test('a stat draws its trend as a line in the color of its tone, named by its first and last value', () => {
@@ -545,8 +609,8 @@ describe('text and status', () => {
         });
 
         expect(asked.map(([, prop]) => prop)).toEqual(['value']);
-        expect(changed).toMatch(/<span class="chat-ui-changed min-w-0 truncate text-lg font-semibold text-text tabular-nums">4<\/span>/);
-        expect(changed).toContain('+2 from 2');
+        expect(changed).toMatch(/<span class="chat-ui-changed[^"]*">4<\/span>/);
+        expect(changed).toContain('was 2');
         expect(markup(source, { liveValue: () => ({ previous: 4.001, changed: true, stale: false }) })).not.toContain('chat-ui-changed');
         // The node around a stale value dims it; the value itself keeps its color.
         const stale = markup(source, { liveValue: () => ({ changed: true, stale: true }) });
@@ -701,13 +765,14 @@ describe('tables', () => {
 });
 
 describe('entity lists', () => {
-    test('are tiles up to four entries and a list from five, unless layout says which', () => {
+    test('stand in two columns until a value is too long for one, unless layout says which', () => {
         const entries = (count: number) => Array.from({ length: count }, (_, index) => `<Entry label="k${index}">v${index}</Entry>`).join('');
 
         const tiled = (source: string) => /<dl class="[^"]*\bgrid\b/.test(markup(source));
 
         expect(tiled(`<EntityList>${entries(4)}</EntityList>`)).toBe(true);
-        expect(tiled(`<EntityList>${entries(5)}</EntityList>`)).toBe(false);
+        expect(tiled(`<EntityList>${entries(7)}</EntityList>`)).toBe(true);
+        expect(tiled(`<EntityList>${entries(2)}<Entry label="path">/Users/sam/Development/weather-station</Entry></EntityList>`)).toBe(false);
         expect(tiled(`<EntityList layout="list">${entries(2)}</EntityList>`)).toBe(false);
         expect(tiled(`<EntityList layout="tiles">${entries(6)}</EntityList>`)).toBe(true);
     });
@@ -785,6 +850,40 @@ describe('charts', () => {
         expect(html).toContain('highest Core at 10, with a line at goal 5');
         expect(markup('<Chart kind="stacked" target={4} unit="ms" data={[{"label": "Core", "a": 2, "b": 6}]}/>')).toContain('with a line at 4\u00a0ms');
         expect(markup('<Chart kind="stacked" target={-4} data={[{"label": "Core", "a": 2, "b": 6}]}/>')).not.toContain('with a line at');
+    });
+
+    test('one series of bars marks the good side of its target and this moment, on the clock of the reader', () => {
+        setSystemTime(new Date(2026, 9, 14, 12, 20));
+        const source =
+            '<Chart kind="bar" unit="ct" target={20} good="below" now data={[{"label": "11", "v": 27}, {"label": "12", "v": 22}, {"label": "13", "v": 15}]}/>';
+        const html = markup(source);
+        expect(html.match(/background-color:var\(--positive\)/g)).toHaveLength(1);
+        expect(html.match(/background-color:var\(--text\)/g)).toHaveLength(1);
+        expect(html).toContain('>now</span>');
+        expect(html).toContain('Below 20\u00a0ct');
+        expect(html).not.toContain('border-dashed');
+        expect(uiChartNow(['2026-10-13', '2026-10-14'], Date.now())).toBe(1);
+        expect(uiChartNow(['2026-10-12', '2026-10-13'], Date.now())).toBeNull();
+        expect(uiChartNow(['Core', 'Client'], Date.now())).toBeNull();
+    });
+
+    test('a sentence between the tags stands over a small shape of the chart', () => {
+        const html = markup('<Chart kind="bar" data={[{"label": "Mon", "v": 2}, {"label": "Tue", "v": 6}]}>Busiest on **Tuesday**.</Chart>');
+        expect(html).toMatch(/Busiest on .*Tuesday/);
+        expect(html).toContain('h-12');
+        expect(html).toContain('highest Tue at 6');
+    });
+
+    test('stacked rows become columns only where every one has room for its label', () => {
+        const chart = (labels: string[]) =>
+            uiChartData(
+                labels.map((label) => ({ label, a: 1, b: 2 })),
+                'stacked'
+            )!;
+        expect(uiChartColumnsFit(chart(['Mon', 'Tue', 'Wed']), 400, 7.5)).toBe(true);
+        expect(uiChartColumnsFit(chart(['Mon', 'Tue', 'Wed']), 90, 7.5)).toBe(false);
+        expect(uiChartColumnsFit(chart(['Only one']), 400, 7.5)).toBe(false);
+        expect(uiChartColumnsFit(chart(['packages/intelligent-ui', 'packages/agents-react']), 260, 7.5)).toBe(false);
     });
 
     test('stacked data with a negative value stands side by side and says why', () => {
@@ -1038,6 +1137,14 @@ describe('content', () => {
         expect(html.match(/<li data-ui-source="[^"]+" tabindex="-1"/g)).toHaveLength(2);
     });
 
+    test('sources lead with the first one, or say only where they are from', () => {
+        const sources = '<Source title="The fix" url="https://example.com/a" detail="you waited for it"/><Source title="Guide" url="https://example.org"/>';
+        expect(markup(`<Sources layout="feature">${sources}</Sources>`)).toMatch(/text-base[^"]*">The fix<\/span><span[^>]*>example\.com, you waited for it</);
+        const hosts = markup(`<Sources layout="hosts">${sources}</Sources>`);
+        expect(hosts).toContain('>example.org<');
+        expect(hosts).not.toContain('>Guide<');
+    });
+
     test('a citation is a number that loads nothing, and a button only when it can reveal its source', () => {
         const props = { number: 1, title: 'Docs', url: 'https://www.adecore.dev/ui' };
         const quiet = renderToStaticMarkup(createElement(UiSourceCitation, props));
@@ -1068,7 +1175,7 @@ describe('content', () => {
         expect(html).toMatch(/aria-expanded="true"[^>]*>.*?Details<\/span><\/button>/);
     });
 
-    test('a callout wears its tone on its icon alone and says a warning, a danger and a success in words', () => {
+    test('a callout wears its tone on its icon and title and says a warning, a danger and a success in words', () => {
         for (const [tone, color, word] of [
             ['success', 'text-positive', 'Success'],
             ['warning', 'text-status-needs-you', 'Warning'],
@@ -1076,9 +1183,8 @@ describe('content', () => {
         ] as const) {
             const html = markup(`<Callout tone="${tone}" title="Careful">Look first.</Callout>`);
             expect(html).toMatch(new RegExp(`<span class="[^"]*${color}"><svg`));
-            expect(html.match(new RegExp(color, 'g'))).toHaveLength(1);
+            expect(html).toMatch(new RegExp(`<div class="[^"]*${color}">Careful</div><div[^>]*>Look first\\.</div>`));
             expect(html).toContain(`<span class="sr-only">${word}: </span>`);
-            expect(html).toContain('>Careful. </span>Look first.');
         }
 
         expect(markup('<Callout tone="info">Note</Callout>')).not.toContain('sr-only');

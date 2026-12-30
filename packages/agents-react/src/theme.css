@@ -237,7 +237,7 @@
     /* A part whose rows reach the edges of its card pads them itself. Inside a pane or a fold, which has a padding
        of its own, it reaches back over that; what stands inside such a part has nothing left to reach over. */
     .chat-ui-inset {
-        --chat-ui-bleed: 0.875rem;
+        --chat-ui-bleed: 1rem;
     }
     .chat-ui-bleed {
         margin-inline: calc(var(--chat-ui-bleed, 0px) * -1);

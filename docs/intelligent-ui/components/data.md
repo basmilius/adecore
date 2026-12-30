@@ -23,20 +23,32 @@ Compare values and records. Give numbers as numbers, never as text, so a rendere
 <Chart kind="bar" unit="s" title="Seconds per day" data={[{"label": "Mon", "build": 41, "test": 63}, {"label": "Tue", "build": 38, "test": 59}, {"label": "Wed", "build": 44, "test": 71}]}/>
 ```
 
+## Layouts
+
+Several components have more than one shape. Each picks one by what it holds, and `layout` says which where that is not the one you want. The instructions for the agent name `layout` only on [EntityList](#entitylist-and-entry) [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+
+<Demo src="intelligent-ui/layouts" />
+
 ## Stats and Stat
 
-A small set of key numbers. `Stats` has no props and holds only `Stat`. A `Stat` stands only inside `Stats` and has no children.
+A small set of key numbers. `Stats` holds only `Stat`. A `Stat` stands only inside `Stats` and has no children.
+
+| Stats prop | Type   | Required | Notes                                                                                                |
+| ---------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `layout`   | string | No       | `lead` or `rows`; without it, `rows` once a Stat has a `trend` or there are more than four, else `lead` |
+
+With `lead` the first number is large and the rest stands beside it. With `rows` each has a line, with its trend and its change in columns.
 
 | Prop       | Type             | Required | Notes                                                                            |
 | ---------- | ---------------- | -------- | -------------------------------------------------------------------------------- |
 | `label`    | string           | Yes      |                                                                                  |
 | `value`    | number or string | Yes      | A number, or a value in words that is shown as written and compares with nothing |
-| `previous` | number           | No       | The value to compare with; the tile shows the change                             |
+| `previous` | number           | No       | The value to compare with; a row shows the change                                |
 | `unit`     | string           | No       | Stands apart from the number, in smaller type; a percent sign stays attached     |
-| `tone`     | `UiTone`         | No       | Colors the change and the trend; without it both stay neutral                    |
+| `tone`     | `UiTone`         | No       | Colors the value, the change and the trend; without it all stay neutral          |
 | `trend`    | array of numbers | No       | 2 to 64 numbers that say how the value moved, oldest first                       |
 
-The change stands under the value, as the difference and what it changed from: `-0.48 from 1.9`. A value in words shows no unit and no change. A `trend` draws as a line under the value, on a scale of its own, and a screen reader hears its first and last number.
+A row shows the change as a tag, `-0.48`. With `lead` the value it had stands under it, `was 1.9`, and no trend draws. A value in words shows no unit and no change. A `trend` draws as a line before the value, on a scale of its own, and a screen reader hears its first and last number.
 
 ## Meter
 
@@ -46,10 +58,10 @@ A value against a limit, such as a context window or a coverage target. Its chil
 | -------- | -------- | -------- | ------------------------------------------------------------------- |
 | `value`  | number   | Yes      |                                                                     |
 | `max`    | number   | No       | Above zero; 100 without it, and then only the value is written      |
-| `mark`   | number   | No       | A line across the bar, such as a target                             |
+| `mark`   | number   | No       | A line across the bar, such as a target, named under it             |
 | `unit`   | string   | No       | Written after the value and the max, a percent sign without a space |
-| `tone`   | `UiTone` | No       | Colors the value and gives it the tone's icon                       |
-| `detail` | string   | No       | A faint line under the bar                                          |
+| `tone`   | `UiTone` | No       | Colors the value and the bar                                        |
+| `detail` | string   | No       | A muted line under the bar                                          |
 
 ```ui
 <Meter value={142} max={200} mark={160} unit="k" detail="Compacts at 160k">Context</Meter>
@@ -64,7 +76,8 @@ How a whole divides, as one bar. `Parts` holds only `Part`, one to six of them. 
 
 | Prop   | Type   | Required | Notes                                   |
 | ------ | ------ | -------- | --------------------------------------- |
-| `unit` | string | No       | Written after each value in its tooltip |
+| `unit` | string | No       | Written after each value                |
+| `layout` | string | No     | `rows` or `bar`; `rows` without one     |
 
 | Part prop | Type     | Required | Notes                                                   |
 | --------- | -------- | -------- | ------------------------------------------------------- |
@@ -78,7 +91,7 @@ How a whole divides, as one bar. `Parts` holds only `Part`, one to six of them. 
 </Parts>
 ```
 
-Each part is as wide as its share of the sum. The legend under the bar names every part with its share as a percentage, and a part's tooltip gives its value.
+Each part is a row with its value, its share of the sum and a bar against the largest part. With `bar` they divide one bar, over a legend with the same words.
 
 ## EntityList and Entry
 
@@ -86,7 +99,7 @@ Labeled facts about one thing. `EntityList` holds only `Entry`. An `Entry` stand
 
 | Prop     | Type   | Required | Notes                                                                        |
 | -------- | ------ | -------- | ---------------------------------------------------------------------------- |
-| `layout` | string | No       | `tiles` or `list`; without it, tiles up to four entries and a list from five |
+| `layout` | string | No       | `tiles` or `list`; without it, a list once a value is longer than 24 characters, else two columns of tiles |
 
 | Entry prop | Type   | Required | Notes                                                                   |
 | ---------- | ------ | -------- | ----------------------------------------------------------------------- |
@@ -136,7 +149,7 @@ A table written as Markdown between the parts of a block reads as a Table. Its c
 
 ## Chart
 
-Labeled numeric series. Each row of `data` has a `label` and up to six numeric series by name. Chart has no children.
+Labeled numeric series. Each row of `data` has a `label` and up to six numeric series by name. Its children are an optional sentence that says what the chart shows.
 
 | Prop    | Type             | Required | Notes                                                      |
 | ------- | ---------------- | -------- | ---------------------------------------------------------- |
@@ -147,10 +160,18 @@ Labeled numeric series. Each row of `data` has a `label` and up to six numeric s
 | `tones` | record           | No       | A `UiTone` per series name, such as `{"failed": "danger"}` |
 | `target` | number          | No       | A dashed line across the plot, such as a goal or a limit   |
 | `targetLabel` | string     | No       | What the line is called; the number without one            |
+| `good`  | string           | No       | `below` or `above`: the side of `target` that is good news |
+| `now`   | boolean          | No       | Marks the bar or point of this moment on the reader's clock |
 
 `title` stands above the chart. A series named in `tones` wears that tone in place of its palette color, and the legend shows the tone's icon beside its name.
 
-An `area` is a line with the space down to zero filled. A value that is not a finite number is a gap. A chart without a usable series, or with numbers it cannot scale, draws as its data.
+One series draws without an axis. Bars say their values, or only the highest one where there is no room. A line says its highest point. With `good`, the bars on that side of the target are green, the best one says its value, and the target is named over the chart instead of drawn. `now` needs labels that are hours (`13`), times or dates, in order. Several series draw against an axis, and `stacked` draws columns where every label fits and rows where not, both with their totals.
+
+A sentence between the tags stands over the chart, which is then only a small shape under it.
+
+The instructions for the agent do not name `target`, `targetLabel`, `good`, `now` and the sentence [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+
+An `area` starts at zero. A `line` takes the range its values run through. A value that is not a finite number is a gap. A chart without a usable series, or with numbers it cannot scale, draws as its data.
 
 Bars and `hbar` grow from zero in either direction, so negative values work. Stacked data with a negative value draws as side-by-side bars, with a note. A drawing holds the first 60 rows and six series and names what it leaves out, with every value a press away. More than six series get `too_many_series`. The chart truncates labels that do not fit.
 
@@ -207,13 +228,14 @@ Music, radio or video that plays. It only shows what plays and has no buttons.
 | Prop       | Type                         | Required | Notes                                                    |
 | ---------- | ---------------------------- | -------- | -------------------------------------------------------- |
 | `title`    | string                       | Yes      |                                                          |
-| `detail`   | string                       | No       | Such as the artist and the room                          |
+| `detail`   | string                       | No       | Such as the artist or the episode                        |
+| `place`    | string                       | No       | Where it plays, such as a room or a device               |
 | `kind`     | `music`, `radio` or `video` | No       | Picks the icon; `music` without it                       |
 | `paused`   | boolean                      | No       |                                                          |
 | `position` | number                       | No       | Seconds played; a bar shows once `duration` is there too |
 | `duration` | number                       | No       | Seconds in all                                           |
-| `ends`     | string                       | No       | Words in place of the whole length, such as "Ends 23:20" |
+| `ends`     | string                       | No       | Words in place of what is left, such as "Ends 23:20"     |
 
 ```ui
-<NowPlaying title="Random Access Memories" detail="Daft Punk, living room" position={740} duration={3480}/>
+<NowPlaying title="Random Access Memories" detail="Daft Punk" place="Living room" position={740} duration={3480}/>
 ```

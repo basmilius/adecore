@@ -24,7 +24,7 @@ export function UiParts({ parts, parent }: { parts: readonly UiPart[]; parent: s
             key={part.id}
             className={clsx(
                 'min-w-0 transition-[opacity,translate] duration-160 ease-out not-first:border-t not-first:border-border-soft motion-safe:starting:translate-y-0.5 starting:opacity-0',
-                !part.flush && 'px-3.5 py-3',
+                !part.flush && 'px-4 py-3',
                 RUNS[part.kind]
             )}
         >

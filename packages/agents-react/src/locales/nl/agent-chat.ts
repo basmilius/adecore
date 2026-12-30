@@ -906,7 +906,8 @@ export default {
             pending: 'Wacht',
             failed: 'Mislukt',
             skipped: 'Overgeslagen',
-            until: 'Klaar als {{until}}'
+            until: 'Klaar als {{until}}',
+            count: '{{done}} van {{total}} klaar'
         },
         checks: {
             done_one: '{{count}} gedaan',
@@ -953,7 +954,12 @@ export default {
             paused: 'Gepauzeerd'
         },
         playing: {
-            paused: 'Gepauzeerd'
+            paused: 'Gepauzeerd',
+            left: 'nog {{time}}'
+        },
+        timeline: {
+            today: 'Vandaag',
+            yesterday: 'Gisteren'
         },
         weather: {
             clear: 'Helder',
@@ -982,7 +988,7 @@ export default {
         },
         stat: {
             change: '{{change}} vanaf {{previous}}',
-            from: 'vanaf {{previous}}',
+            was: 'was {{previous}}',
             trend: 'Verloop van {{first}} naar {{last}}'
         },
         node: {
@@ -995,6 +1001,7 @@ export default {
         meter: {
             label: 'Meter',
             reading: '{{value}} van {{max}}',
+            limit: 'van {{max}}',
             mark: 'markering bij {{mark}}'
         },
         parts: {
@@ -1053,6 +1060,9 @@ export default {
             values: 'Waarden',
             summary: '{{count}} waarden, hoogste {{label}} met {{value}}',
             summarySeries: '{{count}} categorieën, hoogste {{series}} bij {{label}} met {{value}}',
+            now: 'nu',
+            below: 'Onder {{target}}',
+            above: 'Boven {{target}}',
             withTarget: '{{summary}}, met een lijn op {{target}}',
             rowsLeftOut: '{{shown}} van {{total}} rijen getoond.',
             seriesLeftOut_one: '{{series}} niet getoond.',
@@ -1111,7 +1121,8 @@ export default {
         unreadable: 'Kon het blok niet lezen',
         openFailed: 'Kon deze link niet openen',
         live: {
-            read: 'Live, gelezen om {{time}}',
+            read: 'Gelezen om {{time}}',
+            readFrom: 'Gelezen om {{time}} uit {{sources}}',
             kept: 'Dit is de stand van {{time}}.',
             sources: 'Leest {{sources}}',
             failed: '{{source}} lezen lukte niet.',

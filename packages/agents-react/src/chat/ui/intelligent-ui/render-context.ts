@@ -1,6 +1,5 @@
 import type { UiComponentName, UiProps, UiViewNode } from '@adecore/intelligent-ui';
 import type { UiLinkTarget } from '@adecore/intelligent-ui/links';
-import type { LucideIcon } from 'lucide-react';
 import { createContext, type ReactNode } from 'react';
 
 export type { UiLinkTarget };
@@ -115,8 +114,8 @@ interface UiHead {
     summaryId: string | null;
     /* The one component whose name or totals stand in the head, so it leaves them out itself. */
     mainId: string | null;
-    /* The icon of the head while its Summary has no tone. */
-    icon: LucideIcon;
+    /* The card around the block has a title of its own, so a Summary without a badge reads as text under it. */
+    bare: boolean;
 }
 
 /* Undefined outside a frame, where every Summary heads. */

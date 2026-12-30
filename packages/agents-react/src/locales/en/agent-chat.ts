@@ -906,7 +906,8 @@ export default {
             pending: 'Waiting',
             failed: 'Failed',
             skipped: 'Skipped',
-            until: 'Done when {{until}}'
+            until: 'Done when {{until}}',
+            count: '{{done}} of {{total}} done'
         },
         checks: {
             done_one: '{{count}} done',
@@ -953,7 +954,12 @@ export default {
             paused: 'Paused'
         },
         playing: {
-            paused: 'Paused'
+            paused: 'Paused',
+            left: '{{time}} left'
+        },
+        timeline: {
+            today: 'Today',
+            yesterday: 'Yesterday'
         },
         weather: {
             clear: 'Clear',
@@ -982,7 +988,7 @@ export default {
         },
         stat: {
             change: '{{change}} from {{previous}}',
-            from: 'from {{previous}}',
+            was: 'was {{previous}}',
             trend: 'Trend from {{first}} to {{last}}'
         },
         node: {
@@ -995,6 +1001,7 @@ export default {
         meter: {
             label: 'Meter',
             reading: '{{value}} of {{max}}',
+            limit: 'of {{max}}',
             mark: 'mark at {{mark}}'
         },
         parts: {
@@ -1053,6 +1060,9 @@ export default {
             values: 'Values',
             summary: '{{count}} values, highest {{label}} at {{value}}',
             summarySeries: '{{count}} categories, highest {{series}} for {{label}} at {{value}}',
+            now: 'now',
+            below: 'Below {{target}}',
+            above: 'Above {{target}}',
             withTarget: '{{summary}}, with a line at {{target}}',
             rowsLeftOut: 'Showing {{shown}} of {{total}} rows.',
             seriesLeftOut_one: '{{series}} not shown.',
@@ -1111,7 +1121,8 @@ export default {
         unreadable: 'Could not read block',
         openFailed: 'Could not open this link',
         live: {
-            read: 'Live, read at {{time}}',
+            read: 'Read at {{time}}',
+            readFrom: 'Read at {{time}} from {{sources}}',
             kept: 'This is how it was at {{time}}.',
             sources: 'Reads {{sources}}',
             failed: 'Could not read {{source}}.',

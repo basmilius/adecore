@@ -174,7 +174,7 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
             return `${uiPlainText(label)}: ${uiPlainText(props.value)}${unit}${previous}\n`;
         }
         case 'Source':
-            return `${uiPlainText(label)}: ${uiPlainText(props.url ?? props.node)}\n`;
+            return `${uiPlainText(label)}${given(props.detail) ? ` (${uiPlainText(props.detail)})` : ''}: ${uiPlainText(props.url ?? props.node)}\n`;
         case 'Column':
             return `${uiPlainText(props.title ?? props.key)}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}\n`;
         case 'Countdown':
@@ -190,9 +190,10 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
         }
         case 'NowPlaying': {
             const detail = given(props.detail) ? `, ${uiPlainText(props.detail)}` : '';
+            const place = given(props.place) ? `, ${uiPlainText(props.place)}` : '';
             const course = given(props.position) && given(props.duration) ? `, ${uiPlainText(props.position)} of ${uiPlainText(props.duration)} s` : '';
 
-            return `${uiPlainText(props.title)}${detail}${course}${props.paused === true ? ' (paused)' : ''}${given(props.ends) ? `: ${uiPlainText(props.ends)}` : ''}\n`;
+            return `${uiPlainText(props.title)}${detail}${place}${course}${props.paused === true ? ' (paused)' : ''}${given(props.ends) ? `: ${uiPlainText(props.ends)}` : ''}\n`;
         }
         case 'Hop': {
             const at = given(props.at) ? `${uiPlainText(props.at)}: ` : '';
@@ -229,7 +230,7 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
         case 'Chart': {
             const target = given(props.target) ? `, ${uiPlainText(props.targetLabel || 'target')} ${uiPlainText(props.target)}` : '';
 
-            return `${given(props.title) ? `${uiPlainText(props.title)}\n` : ''}${uiPlainText(props.data ?? [])}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}${target}\n`;
+            return `${given(props.title) ? `${uiPlainText(props.title)}\n` : ''}${children.trim() ? `${children.trim()}\n` : ''}${uiPlainText(props.data ?? [])}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}${target}\n`;
         }
         case 'Compare':
             return `[Compare: ${uiPlainText(props.beforeLabel || 'Before')} ${uiPlainText(props.before)}, ${uiPlainText(props.afterLabel || 'After')} ${uiPlainText(props.after)}]${children.trim() ? ` ${children.trim()}` : ''}\n`;

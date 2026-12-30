@@ -68,7 +68,15 @@ export const UI_CATALOG = {
     Progress: {
         group: 'status',
         description: 'Progress with a label; omit value for indeterminate progress.',
-        schema: z.strictObject({ value: number.nonnegative().optional(), max: number.positive().optional(), tone, detail: text.optional() }),
+        schema: z.strictObject({
+            value: number.nonnegative().optional(),
+            max: number.positive().optional(),
+            tone,
+            detail: text.optional(),
+            // The count over a thin bar, or segments a person can count.
+            layout: z.enum(['count', 'segments']).optional()
+        }),
+        unannounced: ['layout'],
         text: 'label',
         quantity: { props: ['value', 'max'] },
         example: '<Progress value={7} max={12}>Files migrated</Progress>'
@@ -229,7 +237,9 @@ export const UI_CATALOG = {
     Stats: {
         group: 'data',
         description: 'A small set of key numbers.',
-        schema: empty,
+        // The first number large with the rest beside it, or a row for each.
+        schema: z.strictObject({ layout: z.enum(['lead', 'rows']).optional() }),
+        unannounced: ['layout'],
         children: ['Stat'],
         example: '<Stats><Stat label="Tests" value={6777} previous={6412} tone="success"/><Stat label="CI" value={21.6} unit="min"/></Stats>'
     },
@@ -266,8 +276,10 @@ export const UI_CATALOG = {
     },
     Parts: {
         group: 'data',
-        description: 'How a whole divides, as one bar of up to six parts.',
-        schema: z.strictObject({ unit: text.optional() }),
+        description: 'How a whole divides into up to six parts.',
+        // A row for each part, or one bar divided by them.
+        schema: z.strictObject({ unit: text.optional(), layout: z.enum(['rows', 'bar']).optional() }),
+        unannounced: ['layout'],
         children: ['Part'],
         count: { min: 1, max: 6 },
         example: '<Parts unit="tokens"><Part value={6100000}>Large model</Part><Part value={2400000}>Small model</Part></Parts>'
@@ -281,7 +293,7 @@ export const UI_CATALOG = {
     },
     EntityList: {
         group: 'data',
-        description: 'Labeled facts about an entity, as tiles up to four and as a list from five unless layout says otherwise.',
+        description: 'Labeled facts about an entity, in two columns, or as a list where a value is long, unless layout says otherwise.',
         schema: z.strictObject({ layout: z.enum(['tiles', 'list']).optional() }),
         children: ['Entry'],
         example: '<EntityList><Entry label="ci">21 min 38 sec</Entry><Entry label="far-future-clock">16 min 46 sec</Entry></EntityList>'
@@ -338,9 +350,14 @@ export const UI_CATALOG = {
             tones,
             // A line across the plot, such as a goal or a limit, and what it is called.
             target: number.optional(),
-            targetLabel: text.optional()
+            targetLabel: text.optional(),
+            // The side of the target that is good news, whose bars wear the color of success.
+            good: z.enum(['below', 'above']).optional(),
+            // Marks the bar of this moment, for labels that are hours, times or dates.
+            now: z.boolean().optional()
         }),
-        unannounced: ['target', 'targetLabel'],
+        unannounced: ['target', 'targetLabel', 'good', 'now', '$text'],
+        text: 'sentence',
         aliases: { type: 'kind', rows: 'data' },
         series: { prop: 'data', label: 'label', unit: 'unit' },
         example: '<Chart kind="stacked" data={[{"label": "Core", "passed": 32, "failed": 1}, {"label": "Client", "passed": 58, "failed": 4}]}/>'
@@ -379,6 +396,8 @@ export const UI_CATALOG = {
         schema: z.strictObject({
             title: text,
             detail: text.optional(),
+            // Where it plays, such as a room or a device.
+            place: text.optional(),
             kind: z.enum(['music', 'radio', 'video']).default('music'),
             paused: z.boolean().optional(),
             position: number.nonnegative().optional(),
@@ -386,8 +405,8 @@ export const UI_CATALOG = {
             ends: text.optional()
         }),
         unannounced: true,
-        aliases: { name: 'title', artist: 'detail', type: 'kind' },
-        example: '<NowPlaying title="Random Access Memories" detail="Daft Punk, living room" position={740} duration={3480}/>'
+        aliases: { name: 'title', artist: 'detail', type: 'kind', room: 'place', device: 'place' },
+        example: '<NowPlaying title="Random Access Memories" detail="Daft Punk" place="Living room" position={740} duration={3480}/>'
     },
     Tabs: {
         group: 'structure',
@@ -536,7 +555,9 @@ export const UI_CATALOG = {
     Sources: {
         group: 'content',
         description: 'Numbered sources without preloading.',
-        schema: empty,
+        // The first one large over the rest, or only where they all are from.
+        schema: z.strictObject({ layout: z.enum(['list', 'feature', 'hosts']).optional() }),
+        unannounced: ['layout'],
         children: ['Source'],
         example: '<Sources><Source title="The API reference" url="https://example.com/api"/></Sources>'
     },
@@ -544,8 +565,9 @@ export const UI_CATALOG = {
         group: 'content',
         description: 'An HTTP or HTTPS source by url, or a host node by its id; exactly one.',
         schema: z
-            .strictObject({ title: text, url: text.regex(/^https?:\/\//i).optional(), node: name.optional() })
+            .strictObject({ title: text, url: text.regex(/^https?:\/\//i).optional(), node: name.optional(), detail: text.optional() })
             .refine((props) => (props.url === undefined) !== (props.node === undefined), 'Give url or node, exclusively.'),
+        unannounced: ['detail'],
         parent: 'Sources',
         needs: 'title url|node',
         link: { type: 'Node', props: { id: 'node' } }
@@ -731,7 +753,9 @@ export const UI_CATALOG = {
     Choices: {
         group: 'choices',
         description: 'Shortcuts after finished work, never a question you wait on.',
-        schema: empty,
+        // Tiles beside each other weigh a few options, under what they answer.
+        schema: z.strictObject({ layout: z.enum(['tiles']).optional(), title: text.optional() }),
+        unannounced: ['layout', 'title'],
         children: ['Choice'],
         example: '<Choices><Choice primary context="Commit the three files and push">Commit and push</Choice><Choice>Not yet</Choice></Choices>'
     },
