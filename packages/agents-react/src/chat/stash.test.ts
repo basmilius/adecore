@@ -188,6 +188,25 @@ describe('unstashInto', () => {
     });
 });
 
+test('a numbered name keeps its view on the shelf, and gets another number where the draft has one', () => {
+    const planned = {
+        ...EMPTY_DRAFT,
+        text: '#Plan and #Plan 2',
+        references: ['view-a', 'view-b'],
+        referenceNames: { 'view-a': 'Plan', 'view-b': 'Plan 2' }
+    };
+
+    const [shelved] = parseStash(JSON.stringify([stashedFrom(planned, 'id-1', 5, 'chat-a')]));
+    expect(unstashInto(EMPTY_DRAFT, shelved!, [], 'chat-a')).toEqual(planned);
+
+    const typed = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['view-c'], referenceNames: { 'view-c': 'Plan' } };
+
+    expect(unstashInto(typed, shelved!, [], 'chat-a')).toMatchObject({
+        text: 'see #Plan\n\n#Plan 3 and #Plan 2',
+        referenceNames: { 'view-c': 'Plan', 'view-a': 'Plan 3', 'view-b': 'Plan 2' }
+    });
+});
+
 describe('a stash that several windows share', () => {
     const items = new Map<string, string>();
     let own: PropertyDescriptor | undefined;

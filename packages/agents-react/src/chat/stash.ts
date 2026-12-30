@@ -4,9 +4,9 @@ import { isRecord } from '@adecore/utils/record';
 import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageConfiguration } from '../storage';
 import { uploadBytes } from './attachments';
-import { isEmptyDraft, union, type ChatDraft } from './drafts';
+import { EMPTY_DRAFT, isEmptyDraft, joinDrafts, type ChatDraft } from './drafts';
 import { toWire } from './image-refs';
-import { joinBodies, quotedBody, validDraftQuotes, type DraftBody, type DraftQuote } from './quote';
+import { quotedBody, validDraftQuotes, type DraftQuote } from './quote';
 
 /* Puts the draft away, or takes the last one back on an empty box. */
 export const STASH_SHORTCUT = shortcut('Mod+S');
@@ -40,10 +40,20 @@ export interface StashedPrompt {
     createdAt: number;
     /* Views and nodes of the project picked with `#`; an entry from before this field has none. */
     references: string[];
+    /* How the text spells each of `chats` and `references`, by id; an entry from before this field goes by their current names. */
+    referenceNames?: Record<string, string>;
 }
 
 function strings(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+function namesIn(value: unknown): Pick<StashedPrompt, 'referenceNames'> {
+    if (!isRecord(value)) {
+        return {};
+    }
+
+    return { referenceNames: Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) };
 }
 
 function attachments(value: unknown): StashedAttachment[] {
@@ -96,7 +106,8 @@ export function parseStash(raw: string | null): StashedPrompt[] {
                 chats: strings(entry.chats),
                 attachments: attachments(entry.attachments),
                 createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
-                references: strings(entry.references)
+                references: strings(entry.references),
+                ...namesIn(entry.referenceNames)
             }))
             .slice(0, STASH_LIMIT);
     } catch {
@@ -127,7 +138,8 @@ export function stashedFrom(draft: ChatDraft, id: string, now: number, chatId: s
         chats: [...draft.chats],
         attachments: files.map((attachment) => ({ name: attachment.name, mime: attachment.mime, size: uploadBytes(attachment) })),
         createdAt: now,
-        references: [...draft.references]
+        references: [...draft.references],
+        ...(draft.referenceNames === undefined ? {} : { referenceNames: { ...draft.referenceNames } })
     };
 }
 
@@ -151,17 +163,20 @@ export function restorableChats(stashed: readonly string[], referable: ReadonlyS
  */
 export function unstashInto(current: ChatDraft, prompt: StashedPrompt, chats: readonly string[], chatId: string): ChatDraft {
     const quotes = prompt.quotes?.map(({ source, ...quote }) => (source === undefined || prompt.chatId !== chatId ? quote : { ...quote, source }));
-    const stashed: DraftBody = { text: prompt.text, ...(quotes === undefined ? {} : { quotes }) };
 
-    return {
-        ...current,
-        // A label in a stashed text names no file of the box.
-        ...joinBodies(current, stashed),
-        mentions: union(current.mentions, prompt.mentions),
-        skills: union(current.skills, prompt.skills),
-        chats: union(current.chats, chats).slice(0, STASH_CHATS_LIMIT),
-        references: union(current.references, prompt.references)
-    };
+    // A label in a stashed text names no file of the box, so it brings none and always fits.
+    const { draft } = joinDrafts(current, {
+        ...EMPTY_DRAFT,
+        text: prompt.text,
+        mentions: prompt.mentions,
+        skills: prompt.skills,
+        chats: [...chats],
+        references: prompt.references,
+        ...(prompt.referenceNames === undefined ? {} : { referenceNames: prompt.referenceNames }),
+        ...(quotes === undefined ? {} : { quotes })
+    });
+
+    return { ...draft, chats: draft.chats.slice(0, STASH_CHATS_LIMIT) };
 }
 
 const storage = persistedJson<StashedPrompt[]>(storageKey, parseStash, [], () => chatStorageLegacyKeys('stash'));

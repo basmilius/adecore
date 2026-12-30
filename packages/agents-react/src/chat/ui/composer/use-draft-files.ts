@@ -10,6 +10,7 @@ import { carriesMentions, droppedMentions, pastedMentions, readClipboardChips, t
 import type { ComposerInputHandle } from '../ComposerInput';
 import {
     copyWithChipsFromEditor,
+    dispatchPaste,
     IMAGE_PILL_DRAG_TYPE,
     pastePills,
     pasteWithChips,
@@ -392,6 +393,7 @@ export function useDraftFiles({
             skills,
             referables,
             referenced: [...draft.chats, ...draft.references],
+            held: { mentions: draft.mentions, skills: draft.skills, references: referenceChips },
             mentions: capabilities?.mentions !== false
         };
 
@@ -404,10 +406,12 @@ export function useDraftFiles({
 
         if (named !== null) {
             const copied = readClipboardChips(data);
-            view.dispatch(named);
 
-            if (copied !== null) {
-                setDraft((current) => withPastedChips(current, copied, choices));
+            if (copied === null) {
+                view.dispatch(named);
+            } else {
+                const chips = dispatchPaste(view, named, copied, choices);
+                setDraft((current) => withPastedChips(current, chips, choices));
             }
 
             return true;

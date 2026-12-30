@@ -3,7 +3,7 @@ import type { EditorState, StateEffect, TransactionSpec } from '@codemirror/stat
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
 import { uploadBytes } from '../../attachments';
-import type { ChatDraft } from '../../drafts';
+import { namesInPlace, union, type ChatDraft } from '../../drafts';
 import { placeholderOf, rewritten, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
 import {
     chipRanges,
@@ -27,6 +27,8 @@ export interface PasteChoices {
     referables: readonly Referable[];
     /* Ids the draft already points at, which win over another of the same name. */
     referenced: readonly string[];
+    /* What the draft holds already, with each reference under the name its text spells. */
+    held: Pick<ChatDraft, 'mentions' | 'skills'> & { references: readonly ReferenceToken[] };
     /* False for a CLI that does not read `@path`, which gets the text as it is. */
     mentions: boolean;
 }
@@ -38,7 +40,11 @@ export interface PasteChoices {
 export function pastedChipsIn(text: string, from: number, to: number, code: readonly TextRange[], choices: PasteChoices): ClipboardChips {
     const outside = [...code, { from: 0, to: from }, { from: to, to: text.length }];
     const skills = chipRanges(text, [], [...choices.skills], outside);
-    const references = namedReferenceRanges(text, choices.referables, choices.referenced, outside);
+    // A name the draft already gave to something reads as that in this text, whatever the project calls so now.
+    const known = chipRanges(text, [], [], outside, choices.held.references);
+    const references = namedReferenceRanges(text, choices.referables, choices.referenced, outside).filter(
+        (range) => !known.some((held) => held.from === range.from && held.to >= range.to)
+    );
 
     return clipboardChipsOf(
         text.slice(from, to),
@@ -84,14 +90,48 @@ export function withPastedChips(draft: ChatDraft, chips: ClipboardChips, choices
 }
 
 /*
+ * Makes a paste in the editor and says which chips it brings, each reference under the name it got in this
+ * draft. The names are part of the paste, so one undo takes both back.
+ */
+export function dispatchPaste(view: EditorView, paste: TransactionSpec, chips: ClipboardChips, choices: PasteChoices): ClipboardChips {
+    const pasted = view.state.update(paste);
+    let from = pasted.newDoc.length;
+    let to = 0;
+
+    pasted.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+        from = Math.min(from, fromB);
+        to = Math.max(to, toB);
+    });
+
+    const { mentions, skills, references } = choices.held;
+    const { uploads, refs } = imagesOf(pasted.state);
+
+    const { changes, tokens } = namesInPlace(
+        {
+            text: pasted.newDoc.toString(),
+            mentions: choices.mentions ? union(mentions, chips.mentions) : mentions,
+            skills: union(skills, chips.skills),
+            attachments: uploads,
+            imageRefs: refs,
+            quotes: quotesOf(pasted.state)
+        },
+        { from, to },
+        chips.references,
+        references
+    );
+
+    view.dispatch(changes.length === 0 ? pasted : view.state.update(pasted, { changes, sequential: true }));
+
+    return { ...chips, references: tokens };
+}
+
+/*
  * Puts a paste in the editor and says which chips it brings: the ones it was copied with, or the ones
  * its plain text spells. Null when there are none, so the editor pastes it as it always does.
  */
 export function pasteWithChips(view: EditorView, clip: string, copied: ClipboardChips | null, choices: PasteChoices): ClipboardChips | null {
     if (copied !== null && hasClipboardChips(copied)) {
-        view.dispatch(view.state.replaceSelection(copied.text), { scrollIntoView: true, userEvent: 'input.paste' });
-
-        return copied;
+        return dispatchPaste(view, { ...view.state.replaceSelection(copied.text), scrollIntoView: true, userEvent: 'input.paste' }, copied, choices);
     }
 
     if (!mayHoldChips(clip)) {
@@ -108,9 +148,7 @@ export function pasteWithChips(view: EditorView, clip: string, copied: Clipboard
         return null;
     }
 
-    view.dispatch(inserted, { scrollIntoView: true, userEvent: 'input.paste' });
-
-    return found;
+    return dispatchPaste(view, { ...inserted, scrollIntoView: true, userEvent: 'input.paste' }, found, choices);
 }
 
 /* Beside the plain text of a copy from a composer: the files its pills name, for a paste into the same draft. */

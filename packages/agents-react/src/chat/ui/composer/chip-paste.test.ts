@@ -29,6 +29,7 @@ const choices: PasteChoices = {
         { id: 'chat-plan', name: 'Plan', kind: 'chat', group: 'views' }
     ],
     referenced: [],
+    held: { mentions: [], skills: [], references: [] },
     mentions: true
 };
 

@@ -899,6 +899,138 @@ describe('# references', () => {
         });
     });
 
+    describe('two views with one name', () => {
+        const plans: Referables = {
+            items: [
+                { id: 'view-canvas', name: 'Plan', kind: 'canvas', group: 'views' },
+                { id: 'chat-plan', name: 'Plan', kind: 'chat', group: 'views' }
+            ],
+            chatsOnly: false
+        };
+
+        const both = { chats: ['chat-plan'], references: ['view-canvas'], referenceNames: { 'view-canvas': 'Plan', 'chat-plan': 'Plan 2' } };
+
+        const chipsOf = (text: string, ...references: Array<{ id: string; name: string }>) => ({
+            clipboardData: clipboardOf({
+                'text/plain': text,
+                'application/x-adecore-chips': JSON.stringify({ text, mentions: [], skills: [], references })
+            })
+        });
+
+        const paste = (composer: Mounted, ...copied: Parameters<typeof chipsOf>) => composer.fire(composer.view().contentDOM, 'paste', chipsOf(...copied));
+
+        async function withFirst(): Promise<Mounted> {
+            const composer = await mount({ host: { useReferables: () => plans } });
+            await composer.type('#Pl');
+            await composer.press('Enter');
+            await settle();
+            await composer.caret(composer.text().length);
+
+            return composer;
+        }
+
+        test('the second pick gets a number, and the send points at both', async () => {
+            const composer = await withFirst();
+            await composer.type('and #Pl');
+            expect(optionTexts(composer)).toEqual(['Plan']);
+            await composer.press('Enter');
+            expect(composer.text()).toBe('#Plan and #Plan 2 ');
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '#Plan and #Plan 2', extras: both });
+        });
+
+        test('a pick keeps clear of a number that stands in the text', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks, #Pl');
+            await composer.press('Enter');
+            expect(composer.text()).toBe('#Plan 2 weeks, #Plan 3 ');
+        });
+
+        test('an undo that brings a deleted pick back finds its own view again', async () => {
+            const composer = await withFirst();
+            await act(async () => composer.view().dispatch({ changes: { from: 0, to: 6 }, userEvent: 'delete' }));
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan 2');
+            await act(async () => void undo(composer.view()));
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe('#Plan ');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras.references).toEqual(['view-canvas']);
+        });
+
+        test('a pasted copy gets the number in the same step, which an undo and a redo take whole', async () => {
+            const composer = await withFirst();
+            await paste(composer, 'and #Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan and #Plan 2');
+            expect(composer.view().state.selection.main.head).toBe(composer.text().length);
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe('#Plan ');
+            await act(async () => void redo(composer.view()));
+            expect(composer.text()).toBe('#Plan and #Plan 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '#Plan and #Plan 2', extras: both });
+        });
+
+        test('a view that is there already is pasted under the name it has here', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan', { id: 'view-canvas', name: 'Plan' });
+            await paste(composer, ' and #Plan', { id: 'chat-plan', name: 'Plan' });
+            await paste(composer, ' or #Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan and #Plan 2 or #Plan 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject(both);
+        });
+
+        test('a paste leaves the text around it alone and takes the number itself', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks ');
+            await paste(composer, '#Plan 2', { id: 'chat-plan', name: 'Plan 2' });
+            expect(composer.text()).toBe('#Plan 2 weeks #Plan 2 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras.references).toEqual(['view-canvas']);
+            expect(composer.sent[0]?.extras.chats).toEqual(['chat-plan']);
+        });
+
+        test('a view that is there already becomes words where its name here would read as the other', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            await paste(composer, ' in #Plan 2 weeks', { id: 'view-canvas', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 2 in Plan 2 weeks');
+        });
+
+        test('a copy pasted in code stays as it was and points at nothing', async () => {
+            const composer = await withFirst();
+            await composer.type('``');
+            await composer.caret(composer.text().length - 1);
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan `#Plan`');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: [], references: ['view-canvas'] });
+        });
+
+        test('a copy with a quote gets the number and keeps its quote', async () => {
+            const composer = await withFirst();
+            await composer.type('see ');
+            const quoted = 'Which port?';
+
+            await act(async () => composer.quote([quoted], 'reply'));
+            await composer.type('#Pl');
+            await composer.press('Enter');
+            await settle();
+            await act(async () => composer.view().dispatch({ selection: { anchor: composer.text().indexOf(quoted), head: composer.text().length } }));
+
+            const clipboardData = clipboardOf();
+            await composer.fire(composer.view().contentDOM, 'cut', { clipboardData });
+            const chips = JSON.parse(clipboardData.data['application/x-adecore-chips']!);
+            expect(chips.references).toEqual([{ id: 'chat-plan', name: 'Plan 2' }]);
+            await composer.fire(composer.view().contentDOM, 'paste', { clipboardData });
+            await composer.press('Enter');
+            expect(composer.sent[0]?.text).toContain('#Plan 2');
+            expect(composer.sent[0]?.extras).toMatchObject(both);
+            expect(composer.sent[0]?.extras.quotes).toHaveLength(1);
+        });
+    });
+
     test('the send carries only the references the box draws', async () => {
         const image = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
         const text = 'see #Plan [image] and @docs #Plan 2.md, not `#Sketch`';
