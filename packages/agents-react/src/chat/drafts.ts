@@ -513,6 +513,13 @@ function numbersBehind(name: string, texts: readonly string[]): Set<number> {
 // How often a text is read for its names, far more than a draft a person wrote takes. What has no name by then becomes text.
 const NAME_READINGS = 12;
 
+/* The chips of a draft whose text also ends at `cut`: a name that stops there is whole, whatever stands behind it. */
+function chipsAround(draft: ChipDraft, references: readonly ReferenceToken[], cut?: number): ChipRange[] {
+    const chips = shownChips(draft, references);
+
+    return cut === undefined ? chips : [...shownChips(draft, references, cut), ...chips.filter(({ from }) => from >= cut)];
+}
+
 interface Naming {
     /* The references whose places have to find their own id, in text order. */
     references: readonly ChipRange[];
@@ -526,7 +533,10 @@ interface Naming {
     picks: Pick<ChipDraft, 'mentions' | 'skills' | 'attachments'>;
     /* The texts the names go into, whose numbers they pass over. */
     texts: readonly string[];
-    written(names: Names, asText: ReadonlySet<ChipRange>): { body: Pick<ChipDraft, 'text' | 'imageRefs' | 'quotes'>; places: readonly TextRange[] };
+    written(
+        names: Names,
+        asText: ReadonlySet<ChipRange>
+    ): { body: Pick<ChipDraft, 'text' | 'imageRefs' | 'quotes'>; places: readonly TextRange[]; cut?: number };
 }
 
 /*
@@ -584,8 +594,8 @@ function ownNames({ references, wanted, fixed, picks, texts, written }: Naming):
             break;
         }
 
-        const { body, places } = written(names, asText);
-        const shown = shownChips({ ...picks, ...body }, tokensOf(names));
+        const { body, places, cut } = written(names, asText);
+        const shown = chipsAround({ ...picks, ...body }, tokensOf(names), cut);
         const own = new Map(references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value]])));
         const again = new Set<string>();
         const lost: ChipRange[] = [];
@@ -713,23 +723,34 @@ export function namesInPlace(
     const around = [...referencesIn(held, place.from), ...referencesIn(held).filter(({ from }) => from >= place.to)];
     const inside = referencesIn(spelled, place.to).filter(({ from }) => from >= place.from);
     const references = [...around, ...inside].sort((a, b) => a.from - b.from);
+    const last = inside.at(-1);
+    const read = referencesIn([...held, ...spelled]).find(({ from }) => from === last?.from);
+    // Pasted right before a word it is no chip yet. It is named as the one it becomes once a space is typed there.
+    const isOpen = last?.to === place.to && (read === undefined || read.to < place.to);
 
     const written: Naming['written'] = (given, words) => {
         const { text, at } = rewritten(draft.text, references, (index) => spelling(draft.text, references[index]!, given, words));
         const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
 
-        return { body: { text, imageRefs: draft.imageRefs?.map(moved), quotes: draft.quotes?.map(moved) }, places: references.map(moved) };
+        return {
+            body: { text, imageRefs: draft.imageRefs?.map(moved), quotes: draft.quotes?.map(moved) },
+            places: references.map(moved),
+            cut: isOpen ? at(place.to) : undefined
+        };
     };
 
     /* The names while these stay, and which of what came in then reads as another view because of the words behind it. */
     const namedWith = (fixed: Names): { names: Names; asText: ReadonlySet<ChipRange>; misread: ChipRange[] } => {
         const wanted = new Map(inside.filter(({ value }) => !fixed.has(value)).map(({ value, from, to }) => [value, draft.text.slice(from + 1, to)]));
         const { names, asText } = ownNames({ references, wanted, fixed, picks: draft, texts: [draft.text], written });
-        const { body, places } = written(names, asText);
-        const read = new Map(shownChips({ ...draft, ...body }, tokensOf(names)).map((chip) => [chip.from, chip.value]));
-        const misread = references.filter(
-            (reference, index) => inside.includes(reference) && fixed.has(reference.value) && read.get(places[index]!.from) !== reference.value
-        );
+        const { body, places, cut } = written(names, asText);
+        const shown = new Map(chipsAround({ ...draft, ...body }, tokensOf(names), cut).map((chip) => [chip.from, chip.value]));
+
+        const misread = references.filter((reference, index) => {
+            const other = shown.get(places[index]!.from);
+
+            return inside.includes(reference) && fixed.has(reference.value) && other !== undefined && other !== reference.value;
+        });
 
         return { names, asText, misread };
     };
