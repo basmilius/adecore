@@ -4,6 +4,7 @@ export { AnsiOutput } from './AnsiOutput';
 export { BackgroundCommand } from './BackgroundCommand';
 export { BookmarkSubmenu } from './BookmarkSubmenu';
 export { ChatActivity, StatusIcon } from './ChatActivity';
+export { ChatList, type ChatListEntry, type ChatListProps } from './ChatList';
 export { DisplayImage } from './DisplayImage';
 export { CodeBlock } from './CodeBlock';
 export { Composer } from './Composer';

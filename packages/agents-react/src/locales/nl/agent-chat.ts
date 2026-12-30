@@ -757,6 +757,26 @@ export default {
         strip: 'Berichten',
         tasks: 'Taken'
     },
+    chatList: {
+        label: 'Chats',
+        none: 'Nog geen chats',
+        noneOpen: 'Geen open chats',
+        actions: 'Acties voor {{title}}',
+        archive: 'Gearchiveerd',
+        archived: 'Gearchiveerd ({{total}})',
+        day: {
+            today: 'Vandaag',
+            yesterday: 'Gisteren',
+            thisWeek: 'Deze week',
+            earlier: 'Eerder'
+        },
+        state: {
+            'needs-you': 'Wacht op jou',
+            failed: 'Mislukt',
+            paused: 'Gepauzeerd',
+            working: 'Bezig'
+        }
+    },
     bookmarks: {
         menu: 'Bladwijzers',
         add: 'Bladwijzer plaatsen',

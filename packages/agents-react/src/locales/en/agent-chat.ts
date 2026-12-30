@@ -757,6 +757,26 @@ export default {
         strip: 'Messages',
         tasks: 'Tasks'
     },
+    chatList: {
+        label: 'Chats',
+        none: 'No chats yet',
+        noneOpen: 'No open chats',
+        actions: 'Actions for {{title}}',
+        archive: 'Archived',
+        archived: 'Archived ({{total}})',
+        day: {
+            today: 'Today',
+            yesterday: 'Yesterday',
+            thisWeek: 'This week',
+            earlier: 'Earlier'
+        },
+        state: {
+            'needs-you': 'Needs you',
+            failed: 'Failed',
+            paused: 'Paused',
+            working: 'Working'
+        }
+    },
     bookmarks: {
         menu: 'Bookmarks',
         add: 'Bookmark message',

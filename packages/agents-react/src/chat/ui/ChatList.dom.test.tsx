@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { Menu } from '@adecore/ui';
+import { act, type ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { ChatList, type ChatListEntry } from './ChatList';
+
+const NOW = new Date('2026-06-10T12:00');
+
+const at = (moment: string): Date => new Date(moment);
+const chat = (id: string, createdAt: string, patch: Partial<ChatListEntry> = {}): ChatListEntry => ({
+    id,
+    title: `Chat ${id}`,
+    createdAt: at(createdAt),
+    ...patch
+});
+
+let root: Root;
+let host: HTMLElement;
+
+beforeEach(() => {
+    setSystemTime(NOW);
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+
+afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    jest.useRealTimers();
+    setSystemTime();
+});
+
+async function draw(props: Partial<ComponentProps<typeof ChatList>>): Promise<void> {
+    await act(async () => root.render(<ChatList chats={[]} onOpen={() => {}} {...props} />));
+}
+
+/* The heading of each section with the titles under it. */
+function sections(): [string, string[]][] {
+    return [...host.querySelectorAll('section')].map((section) => [
+        (section.querySelector('h3') ?? section.querySelector('[aria-expanded]'))!.textContent,
+        [...section.querySelectorAll('[data-chat-id]')].map((row) => (row as HTMLElement).dataset.chatId!)
+    ]);
+}
+
+const rowOf = (id: string): HTMLElement => host.querySelector<HTMLElement>(`[data-chat-id="${id}"]`)!;
+const archiveButton = (): HTMLButtonElement => host.querySelector<HTMLButtonElement>('button[aria-expanded]:not([aria-haspopup])')!;
+
+describe('ChatList', () => {
+    test('puts the chats that wait first and the rest by day, the newest first', async () => {
+        await draw({
+            chats: [
+                chat('old', '2026-05-01T09:00'),
+                chat('morning', '2026-06-10T08:00'),
+                chat('asks', '2026-06-01T09:00', { state: 'needs-you' }),
+                chat('noon', '2026-06-10T11:00', { state: 'working' }),
+                chat('monday', '2026-06-08T09:00'),
+                chat('night', '2026-06-09T23:59')
+            ]
+        });
+
+        expect(sections()).toEqual([
+            ['Needs you', ['asks']],
+            ['Today', ['noon', 'morning']],
+            ['Yesterday', ['night']],
+            ['This week', ['monday']],
+            ['Earlier', ['old']]
+        ]);
+        expect(rowOf('noon').textContent).toContain('Working');
+        expect(rowOf('asks').textContent).not.toContain('Needs you');
+    });
+
+    test('moves a chat to yesterday when midnight passes while the list is open', async () => {
+        jest.useFakeTimers();
+        setSystemTime(at('2026-06-10T23:59:50'));
+        await draw({ chats: [chat('late', '2026-06-10T23:00')] });
+        expect(sections()).toEqual([['Today', ['late']]]);
+
+        await act(async () => {
+            jest.advanceTimersByTime(30_000);
+        });
+        expect(sections()).toEqual([['Yesterday', ['late']]]);
+    });
+
+    test('folds the archive, and says there that a chat waits', async () => {
+        await draw({ chats: [chat('open', '2026-06-10T08:00'), chat('put-away', '2026-06-10T09:00', { archived: true, state: 'needs-you' })] });
+        expect(sections()).toEqual([
+            ['Today', ['open']],
+            ['Archived (1)', []]
+        ]);
+
+        await act(async () => archiveButton().click());
+        expect(sections()[1]).toEqual(['Archived (1)', ['put-away']]);
+        expect(rowOf('put-away').textContent).toContain('Needs you');
+    });
+
+    test('leaves the archive to an app that holds it', async () => {
+        const asked: boolean[] = [];
+        await draw({ chats: [chat('put-away', '2026-06-10T09:00', { archived: true })], archiveOpen: true, onArchiveOpenChange: (open) => asked.push(open) });
+        await act(async () => archiveButton().click());
+
+        expect(asked).toEqual([false]);
+        expect(rowOf('put-away')).not.toBeNull();
+    });
+
+    test('says that no chat is open, or what the app says instead', async () => {
+        await draw({});
+        expect(host.textContent).toBe('No chats yet');
+
+        const archived = [chat('put-away', '2026-06-10T09:00', { archived: true })];
+        await draw({ chats: archived });
+        expect(host.textContent).toBe('No open chatsArchived (1)');
+
+        await draw({ chats: archived, empty: <p>Start with a question</p> });
+        expect(host.textContent).toBe('Start with a questionArchived (1)');
+    });
+
+    test('opens a chat, and offers the menu only when the app has one', async () => {
+        const opened: string[] = [];
+        const chats = [chat('one', '2026-06-10T09:00')];
+        const onOpen = ({ id }: ChatListEntry): void => void opened.push(id);
+        await draw({ chats, onOpen, currentId: 'one' });
+        await act(async () => rowOf('one').click());
+
+        expect(opened).toEqual(['one']);
+        expect(rowOf('one').getAttribute('aria-current')).toBe('true');
+        expect(host.querySelector('[aria-label="Actions for Chat one"]')).toBeNull();
+
+        await draw({ chats, onOpen, menu: ({ title }) => <Menu.Item>Rename {title}</Menu.Item> });
+        await act(async () => host.querySelector<HTMLElement>('[aria-label="Actions for Chat one"]')!.click());
+        expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Rename Chat one');
+    });
+
+    test('keeps the focus on a chat that moves to another section', async () => {
+        await draw({ chats: [chat('one', '2026-06-10T09:00')] });
+        rowOf('one').focus();
+        await draw({ chats: [chat('one', '2026-06-10T09:00', { state: 'needs-you' })] });
+
+        expect(document.activeElement).toBe(rowOf('one'));
+    });
+
+    test('keeps the focus in the list when a chat goes into the folded archive', async () => {
+        await draw({ chats: [chat('one', '2026-06-10T09:00'), chat('two', '2026-06-10T08:00')] });
+        rowOf('one').focus();
+        await draw({ chats: [chat('one', '2026-06-10T09:00', { archived: true }), chat('two', '2026-06-10T08:00')] });
+
+        expect(document.activeElement).toBe(host.querySelector('nav'));
+    });
+
+    test('leaves the focus alone when it is outside the list', async () => {
+        await draw({ chats: [chat('one', '2026-06-10T09:00')] });
+        await draw({ chats: [chat('one', '2026-06-10T09:00', { archived: true })] });
+
+        expect(document.activeElement).toBe(document.body);
+    });
+});
