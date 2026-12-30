@@ -174,6 +174,51 @@ describe('a queued message taken back to edit', () => {
         expect(joinDrafts({ ...EMPTY_DRAFT, text: 'first' }, named).draft.text).toBe('first\n\nsee #Plan');
     });
 
+    test('gives the longer name a number where the shorter one stands before the same words', () => {
+        const plan = { ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } };
+        const second = { ...EMPTY_DRAFT, text: 'see #Plan 2', references: ['two'], referenceNames: { two: 'Plan 2' } };
+        const idsIn = ({ text, references, referenceNames = {} }: ChatDraft): string[] =>
+            presentReferences(
+                text,
+                references,
+                Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
+            );
+
+        const { draft } = joinDrafts(plan, second);
+        expect(draft.text).toBe('#Plan 2 weeks\n\nsee #Plan 2 2');
+        expect(idsIn(draft)).toEqual(['one', 'two']);
+
+        // The words of a person stay as typed, also where the longer name stands above them.
+        const { draft: turned } = joinDrafts(second, plan);
+        expect(turned.text).toBe('see #Plan 2 2\n\n#Plan 2 weeks');
+        expect(idsIn(turned)).toEqual(['two', 'one']);
+
+        const deleted = joinDrafts(plan, { ...second, text: 'nothing' }).draft;
+        expect(idsIn(deleted)).toEqual(['one']);
+    });
+
+    test('checks a number against the text as it reads once its shared names are renamed', () => {
+        const above = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['one'], referenceNames: { one: 'Plan' } };
+        const below = { ...EMPTY_DRAFT, text: 'check #Old 2 and #Plan', references: ['one', 'two'], referenceNames: { one: 'Old', two: 'Plan' } };
+        const { draft } = joinDrafts(above, below);
+
+        expect(draft.text).toBe('see #Plan\n\ncheck #Plan 2 and #Plan 3');
+        expect(draft.referenceNames).toEqual({ one: 'Plan', two: 'Plan 3' });
+    });
+
+    test('numbers a name against the ones a message from the queue was sent with', () => {
+        const queued = { text: 'see #Plan', references: ['one'], referenceNames: { one: 'Plan' } };
+        const typed = { ...EMPTY_DRAFT, text: 'and #Plan', references: ['two'], referenceNames: { two: 'Plan' } };
+
+        expect(takeBackIntoDraft(typed, sentDraft(queued, [])).draft).toMatchObject({
+            text: 'see #Plan\n\nand #Plan 2',
+            referenceNames: { one: 'Plan', two: 'Plan 2' }
+        });
+
+        // One queued before the names were kept comes back as it did.
+        expect(sentDraft({ text: 'see #Plan', references: ['one'] }, [])).not.toHaveProperty('referenceNames');
+    });
+
     test('gives two names of one thing the same spelling, and its files stay in place', () => {
         const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
         const above = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };

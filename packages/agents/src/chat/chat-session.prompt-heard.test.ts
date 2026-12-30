@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TurnInput } from '../backends/backend.ts';
+import { claudeProvider } from '../testing/providers.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
 
 /* Notes a host reads from the prompt's text: one for every `$own-` skill it names. */
@@ -62,6 +63,17 @@ describe("a host's own skills", () => {
             ['again $own-design', []]
         ]);
         expect(run.session.thread.list().find((item) => item.kind === 'user')).toMatchObject({ skills: ['own-design', 'review'] });
+        await run.session.dispose();
+    });
+
+    test('are the only skills in a chat whose provider runs none, where a skill of another CLI is text', async () => {
+        const provider = { ...claudeProvider, capabilities: { ...claudeProvider.capabilities, skills: false } };
+        const sent: TurnInput[] = [];
+        const run = rig({ provider: { ...provider, createBackend: () => ({ ...run.backend, sendTurn: (input) => void sent.push(input) }) } });
+        run.session.send('$review this', { skills: ['review'] });
+        await flush();
+
+        expect(sent.map((input) => [input.text, input.skills])).toEqual([['$review this', []]]);
         await run.session.dispose();
     });
 

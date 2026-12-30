@@ -318,7 +318,7 @@ function ChatComposer({
     const editorExtensions = [
         chipDecorations({
             mentions: draft.mentions,
-            skills: draft.skills,
+            skills: menus.pickedSkills,
             references: menus.referenceChips,
             referenceIcon: host.ReferenceIcon,
             named: menus.namedLook,

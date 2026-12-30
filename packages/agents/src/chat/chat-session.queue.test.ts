@@ -911,6 +911,45 @@ describe('what a message pointed at', () => {
         await run.session.dispose();
     });
 
+    test('keeps the spelling it was sent with, through the queue and an edit, and only of what the host knows', async () => {
+        const asked: unknown[] = [];
+
+        const run = rig({
+            references: (attached) => {
+                asked.push(attached.names);
+
+                return named(attached);
+            }
+        });
+
+        const spelled = { 'view-sketch': 'Sketch 2', gone: 'Gone' };
+        run.session.send('#Sketch 2', { references: ['view-sketch', 'gone'], referenceNames: spelled });
+        await flush();
+        run.session.send('and #Sketch 2', { references: ['view-sketch'], referenceNames: spelled });
+        const waiting = run.session.info.queue![0]!;
+        expect(waiting.referenceNames).toEqual(spelled);
+        run.session.editQueued(waiting.id, 'or #Sketch 3', { references: ['view-sketch'], referenceNames: { 'view-sketch': 'Sketch 3' } });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        await flush();
+
+        const users = run.session.thread.list().filter((item) => item.kind === 'user');
+        expect(users.map((item) => item.referenceNames)).toEqual([{ 'view-sketch': 'Sketch 2' }, { 'view-sketch': 'Sketch 3' }]);
+        expect(asked).toEqual([spelled, { 'view-sketch': 'Sketch 3' }]);
+        await run.session.dispose();
+    });
+
+    test('keeps the spelling of a message that steers', async () => {
+        const run = rig({ references: named });
+        run.backend.steerTurn = async () => true;
+        run.session.send('original');
+        await flush();
+        await run.session.sendInput('#Sketch 2', { delivery: 'steer', references: ['view-sketch'], referenceNames: { 'view-sketch': 'Sketch 2' } });
+
+        const users = run.session.thread.list().filter((item) => item.kind === 'user');
+        expect(users.at(-1)?.referenceNames).toEqual({ 'view-sketch': 'Sketch 2' });
+        await run.session.dispose();
+    });
+
     test('is dropped without a host that names it', async () => {
         const run = rig();
         run.session.send('look at #Sketch', { references: ['view-sketch'] });

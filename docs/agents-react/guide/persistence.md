@@ -79,7 +79,7 @@ function draftArrived(chatId: string, packed: PackedDraft): void {
 - `listenDrafts(listener)` calls `listener(chatId, draft)` on every change of a `ChatDraft`: typing, a file, a pick, `offerDraft`, and the empty draft after a send. That is every keystroke, so wait a moment before you send one on. It does not report a draft that `setDraft` put there, so two devices never echo. It returns the function that stops it.
 - `setDraft(chatId, draft)` replaces the draft, also in a composer on screen. A file still being read is left out, and a send that waits for one is called off. A queued message open in the box stays open, and the new draft waits under it. Use `writeDraft` only for a chat without a composer.
 - `packDraft(draft, { files })` makes the JSON of a draft, a `PackedDraft`, and `unpackDraft` reads it. `imageRefs` of a `ChatDraft` only means something on the page that made it, so never send that object itself. With `files: false` the files stay behind and the text reads `[Image #N]` where it named one.
-- `joinDrafts(above, below)` makes one draft of two and gives `{ draft, rejected }`. When the files of `above` do not fit, `draft` is `below` as it was and `rejected` names those files.
+- `joinDrafts(above, below)` makes one draft of two and gives `{ draft, rejected }`. When the files of `above` do not fit, `draft` is `below` as it was and `rejected` names those files. Where both use one name for two things, one of the names gets a number in the text and in `referenceNames`, so each still points at its own.
 - `isEmptyDraft(draft)` says whether there is nothing in it to send.
 
 ## Another window

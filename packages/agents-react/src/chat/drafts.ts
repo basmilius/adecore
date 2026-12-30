@@ -8,6 +8,7 @@ import {
     carriageReturns,
     fromWire,
     restoredImageRefs,
+    rewritten,
     storedImageRefs,
     toWire,
     validImageRefs,
@@ -15,7 +16,7 @@ import {
     type ImageRef,
     type StoredImageRef
 } from './image-refs';
-import { chipRanges, presentReferences, withoutRanges } from './mentions';
+import { chipRanges, type ReferenceToken, type TextRange } from './mentions';
 import {
     joinBodies,
     movedQuotes,
@@ -396,11 +397,17 @@ function tellListeners(chatId: string, draft: ChatDraft): void {
     for (const listener of [...listeners]) {
         // One that fails keeps nobody else from the draft, nor the message that empties the box from going out.
         try {
-            listener(chatId, draft);
+            // An async function is a listener as well, whatever the type says it returns.
+            const answer: unknown = listener(chatId, draft);
+            void Promise.resolve(answer).catch(reportListener);
         } catch (error) {
-            console.error('A listener for drafts failed.', error);
+            reportListener(error);
         }
     }
+}
+
+function reportListener(error: unknown): void {
+    console.error('A listener for drafts failed.', error);
 }
 
 function sameList(first: readonly string[], second: readonly string[]): boolean {
@@ -450,12 +457,35 @@ export function union(first: readonly string[], second: readonly string[]): stri
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
-type Spelled = Pick<ChatDraft, 'text' | 'referenceNames' | 'quotes'>;
+/* Where a text points at something: a range over `#name`, and the id it stands for. */
+interface ReferencePlace extends TextRange {
+    id: string;
+}
 
-function spelledIn({ text, referenceNames = {}, quotes = [] }: Spelled): string[] {
-    const tokens = Object.entries(referenceNames).map(([id, name]) => ({ id, name }));
+function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
+    return [...names].map(([id, name]) => ({ id, name }));
+}
 
-    return presentReferences(withoutRanges(text, quotes), Object.keys(referenceNames), tokens);
+function placesIn({ text, referenceNames = {}, quotes = [] }: ChatDraft): ReferencePlace[] {
+    return chipRanges(text, [], [], quotes, tokensOf(Object.entries(referenceNames))).map(({ from, to, value }) => ({ from, to, id: value }));
+}
+
+/* The body with the name of each place written as `names` has it, its ranges moved along. */
+function spelledWith(
+    { text, imageRefs, quotes }: DraftBody,
+    places: readonly ReferencePlace[],
+    names: ReadonlyMap<string, string>
+): { body: DraftBody; places: ReferencePlace[] } {
+    const spelled = rewritten(text, places, (index) => `#${names.get(places[index]!.id)!}`);
+
+    return {
+        body: {
+            text: spelled.text,
+            imageRefs: imageRefs?.map((ref) => ({ ...ref, from: spelled.at(ref.from), to: spelled.at(ref.to) })),
+            ...movedQuotes(quotes, spelled.at)
+        },
+        places: places.map(({ from, to, id }) => ({ from: spelled.at(from), to: spelled.at(to), id }))
+    };
 }
 
 /*
@@ -463,46 +493,68 @@ function spelledIn({ text, referenceNames = {}, quotes = [] }: Spelled): string[
  * the name of a pick a person deleted again, so the name that stands in a text goes first. Where both
  * texts hold another name for the same thing, the one below takes over that of the one above. Where they
  * hold one name for two things, the one below gets a number, since a name finds what it stands for.
+ *
+ * Every place a draft pointed from is known before the names change, and the texts are read again with
+ * the new ones: a name that is found at the place of another, or a number that is a word of the
+ * sentence, gets the next number until each place finds its own.
  */
-function spelledAlike(above: Spelled, below: ChatDraft): { below: DraftBody; names: Record<string, string> } {
-    const both = { ...below.referenceNames, ...above.referenceNames };
-    const names: Record<string, string> = {};
+function spelledAlike(above: ChatDraft, below: ChatDraft): { above: DraftBody; below: DraftBody; names: Record<string, string> } {
+    const abovePlaces = placesIn(above);
+    const belowPlaces = placesIn(below);
 
-    const give = (id: string, name: string): void => {
-        if (Object.hasOwn(names, id)) {
-            return;
+    const wanted = new Map([
+        ...abovePlaces.map(({ id }) => [id, above.referenceNames![id]!] as const),
+        ...belowPlaces.filter(({ id }) => !abovePlaces.some((place) => place.id === id)).map(({ id }) => [id, below.referenceNames![id]!] as const)
+    ]);
+
+    for (const [id, name] of Object.entries({ ...below.referenceNames, ...above.referenceNames })) {
+        if (!wanted.has(id)) {
+            wanted.set(id, name);
         }
-
-        const taken = new Set(Object.values(names));
-        let given = name;
-
-        // Nor a name that stands in a text already, where the number is a word of the sentence.
-        for (let number = 2; taken.has(given) || (given !== name && [above, below].some(({ text }) => text.includes(`#${given}`))); number++) {
-            given = `${name} ${number}`;
-        }
-
-        names[id] = given;
-    };
-
-    spelledIn(above).forEach((id) => give(id, above.referenceNames![id]!));
-    spelledIn(below).forEach((id) => give(id, below.referenceNames![id]!));
-    Object.entries(both).forEach(([id, name]) => give(id, name));
-
-    let { text, imageRefs, quotes } = below;
-    const tokens = Object.entries(below.referenceNames ?? {}).map(([id, name]) => ({ id, name }));
-
-    const renamed = chipRanges(text, [], [], quotes, tokens).filter(({ kind, value }) => kind === 'reference' && names[value] !== below.referenceNames![value]);
-
-    // From the end, so the ranges before it stay where they are.
-    for (const { from, to, value } of renamed.reverse()) {
-        const token = `#${names[value]}`;
-        text = `${text.slice(0, from)}${token}${text.slice(to)}`;
-        const by = token.length - (to - from);
-        imageRefs = imageRefs?.map((ref) => (ref.from >= to ? { ...ref, from: ref.from + by, to: ref.to + by } : ref));
-        quotes = movedQuotes(quotes, (place) => (place >= to ? place + by : place)).quotes;
     }
 
-    return { below: { text, imageRefs, quotes }, names };
+    const names = new Map<string, string>();
+    const numbers = new Map<string, number>();
+
+    const giveNext = (id: string): void => {
+        const name = wanted.get(id)!;
+        names.delete(id);
+        const taken = new Set(names.values());
+        let number = numbers.get(id) ?? 0;
+        let given: string;
+
+        do {
+            number += 1;
+            given = number === 1 ? name : `${name} ${number}`;
+        } while (taken.has(given));
+
+        numbers.set(id, number);
+        names.set(id, given);
+    };
+
+    /* The id whose name is found where it does not belong. A name without a number may stand in a text a person typed. */
+    const misplacedIn = ({ body, places }: ReturnType<typeof spelledWith>): string | undefined =>
+        chipRanges(body.text, [], [], [], tokensOf(names)).find(({ from, to, value }) => {
+            const place = places.find((candidate) => from < candidate.to && to > candidate.from);
+
+            return place === undefined ? numbers.get(value)! > 1 : place.id !== value;
+        })?.value;
+
+    for (const id of wanted.keys()) {
+        giveNext(id);
+    }
+
+    for (;;) {
+        const first = spelledWith(above, abovePlaces, names);
+        const second = spelledWith(below, belowPlaces, names);
+        const misplaced = misplacedIn(first) ?? misplacedIn(second);
+
+        if (misplaced === undefined) {
+            return { above: first.body, below: second.body, names: Object.fromEntries(names) };
+        }
+
+        giveNext(misplaced);
+    }
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
@@ -539,9 +591,9 @@ export function takeBackIntoDraft(
         return { draft: current, rejected: checked.rejected };
     }
 
-    const { below, names } = spelledAlike(taken, current);
+    const { above, below, names } = spelledAlike(taken, current);
     const attachments = [...taken.attachments, ...current.attachments];
-    const { text, imageRefs: refs = [], quotes = [] } = joinBodies(taken, below);
+    const { text, imageRefs: refs = [], quotes = [] } = joinBodies(above, below);
     const imageRefs = validImageRefs(text, refs, attachments);
 
     return {
@@ -577,7 +629,7 @@ export function outgoingMessage(draft: ChatDraft): Pick<ChatDraft, 'text' | 'att
 
 /* A message as a draft again; its labels become pills of its own files, and its quotes the lines they were typed as. */
 export function sentDraft(
-    message: Pick<ChatQueuedMessage, 'text' | 'quotes' | 'mentions' | 'skills' | 'chats' | 'references'>,
+    message: Pick<ChatQueuedMessage, 'text' | 'quotes' | 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>,
     uploads: ChatAttachmentUpload[]
 ): ChatDraft {
     return {
@@ -586,7 +638,8 @@ export function sentDraft(
         skills: message.skills ?? [],
         chats: message.chats ?? [],
         attachments: uploads,
-        references: message.references ?? []
+        references: message.references ?? [],
+        ...(message.referenceNames === undefined ? {} : { referenceNames: message.referenceNames })
     };
 }
 

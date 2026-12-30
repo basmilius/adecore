@@ -77,6 +77,8 @@ interface PromptMenusInput<D extends PromptDraft> {
     /* Where `@` searches for files; null offers none. */
     cwd: string | null;
     skills: readonly ChatSkill[];
+    /* False where only the host's own skills run, so a skill picked for another CLI is text. */
+    runsSkills?: boolean;
     /* The host's own skills, offered above the CLI's. */
     hostSkills?: readonly HostSkill[];
     slashCommands: readonly string[];
@@ -131,6 +133,7 @@ export function usePromptMenus<D extends PromptDraft>({
     inputRef,
     cwd,
     skills,
+    runsSkills = true,
     hostSkills = NO_HOST_SKILLS,
     slashCommands,
     localCommands = NO_COMMANDS,
@@ -304,6 +307,9 @@ export function usePromptMenus<D extends PromptDraft>({
     const excluded = ownId === undefined ? picked : [ownId, ...picked];
     const referenceMatches = referenceMenuOpen ? referenceSuggestions(referables, referenceQuery.query, excluded, REFERENCE_RESULTS) : [];
 
+    // The draft keeps every pick, so a skill is one again once the chat goes back to a CLI that runs it.
+    const pickedSkills = runsSkills ? draft.skills : draft.skills.filter((name) => hostSkills.some((skill) => skill.name === name));
+
     // One menu is open at a time, so they share an id.
     const listId = useId();
     const menuOpen = commandMenuOpen || skillMenuOpen || mentionMenuOpen || referenceMenuOpen;
@@ -319,7 +325,7 @@ export function usePromptMenus<D extends PromptDraft>({
         const empty = selection.from === selection.to;
         const tree = empty ? (ensureSyntaxTree(state, selection.from, 50) ?? syntaxTree(state)) : null;
         const caret = tree !== null && !inCode(tree, value, selection.from) ? selection.from : null;
-        const chips = caret === null ? [] : withNamedChips(value, chipRanges(value, draft.mentions, draft.skills, [], referenceChips));
+        const chips = caret === null ? [] : withNamedChips(value, chipRanges(value, draft.mentions, pickedSkills, [], referenceChips));
         const skill = caret === null ? null : queryOutsideChips(findSkillQuery(value, caret), chips);
         setSkillQuery((current) => (sameQuery(current, skill) ? current : skill));
         const next = caret === null ? null : queryOutsideChips(findMentionQuery(value, caret), chips);
@@ -519,6 +525,8 @@ export function usePromptMenus<D extends PromptDraft>({
         offersViews: offersReferences && !referables.chatsOnly,
         skillNames: [...hostSkills.map((skill) => skill.name), ...skills.map((skill) => skill.name)],
         hostSkills,
+        /* The skills of the draft that run in this chat. */
+        pickedSkills,
         commandQuery,
         commands,
         typedExpanding,

@@ -886,7 +886,15 @@ describe('# references', () => {
 
         expect(composer.sent[0]).toEqual({
             text: 'Draw in #Sketch and #Research Q3',
-            extras: { delivery: 'queue', mentions: [], skills: [], chats: ['view-q3'], attachments: [], references: ['view-sketch'] }
+            extras: {
+                delivery: 'queue',
+                mentions: [],
+                skills: [],
+                chats: ['view-q3'],
+                attachments: [],
+                references: ['view-sketch'],
+                referenceNames: { 'view-q3': 'Research Q3', 'view-sketch': 'Sketch' }
+            }
         });
     });
 
@@ -1243,6 +1251,15 @@ describe('skills and commands', () => {
             await settle();
             await composer.type('$des');
             expect([...composer.page.host.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['designDesign a screen']);
+        });
+
+        test('are the only ones a draft from another provider still sends there, while the text stays', async () => {
+            writeDraft(CHAT, { ...EMPTY_DRAFT, text: '$review with $own-design', skills: ['review', 'own-design'] });
+            const composer = await mount({ skills: cliSkills, capabilities: { skills: false }, host: { useSkills: () => ownSkills } });
+            await settle();
+            expect(composer.page.host.querySelectorAll('.text-skill')).toHaveLength(1);
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '$review with $own-design', extras: { skills: ['own-design'] } });
         });
 
         test('stand above a CLI skill of the same title under their own mark, found by title', async () => {
@@ -1642,7 +1659,12 @@ describe('drafts and history', () => {
 
         expect(composer.sent[0]).toMatchObject({
             text: '$review look at #Design and #Plan',
-            extras: { skills: ['review'], chats: ['chat-plan'], references: ['view-design'] }
+            extras: {
+                skills: ['review'],
+                chats: ['chat-plan'],
+                references: ['view-design'],
+                referenceNames: { 'view-design': 'Design', 'chat-plan': 'Plan' }
+            }
         });
     });
 });

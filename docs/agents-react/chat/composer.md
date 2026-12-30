@@ -46,7 +46,7 @@ Pass `footer` to draw it as the composer's card, with that row under the text. [
 
 ## Sending
 
-`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. `quotes` says which parts of the text quote a reply and which answer it. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
+`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. `quotes` says which parts of the text quote a reply and which answer it. Paths and skill names stay in the text too; the lists are what the thread draws as chips. `referenceNames` says how the text spells each of `chats` and `references`, by id, so send it along: without it a `#Name` that differs from the current name draws no chip in the thread. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
 
 A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text, where a reply's `[Name](#id)` reads `#Name`. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 

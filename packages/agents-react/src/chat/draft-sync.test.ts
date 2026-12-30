@@ -115,6 +115,18 @@ describe('a host that follows the drafts', () => {
         expect(heard).toHaveLength(2);
     });
 
+    test('reports a listener whose promise is rejected', async () => {
+        const reported = spyOn(console, 'error').mockImplementation(() => undefined);
+        const failure = new Error('The listener failed.');
+        stop = listenDrafts(() => Promise.reject(failure));
+        writeDraft(CHAT, typed('one'));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(reported.mock.calls).toEqual([['A listener for drafts failed.', failure]]);
+        reported.mockRestore();
+    });
+
     test('is told to the others when one of them fails', () => {
         const reported = spyOn(console, 'error').mockImplementation(() => undefined);
         const stopFirst = listenDrafts(() => {

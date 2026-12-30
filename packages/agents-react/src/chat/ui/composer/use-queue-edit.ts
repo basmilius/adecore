@@ -98,7 +98,8 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             chats: extras.chats ?? [],
             quotes: extras.quotes,
             attachments: extras.attachments ?? [],
-            references: extras.references ?? []
+            references: extras.references ?? [],
+            referenceNames: extras.referenceNames
         };
 
         const key = scope.keyOf(chatId);

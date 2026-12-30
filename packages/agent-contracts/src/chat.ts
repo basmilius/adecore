@@ -179,6 +179,8 @@ export const ChatQueuedMessageSchema = z.object({
     uiChoice: ChatUiChoiceOriginSchema.optional(),
     quotes: z.array(ChatQuoteSchema).optional(),
     references: z.array(z.string()).optional(),
+    // As sent; absent on a message queued by a client that does not say it.
+    referenceNames: z.record(z.string(), z.string()).optional(),
     // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
     requestId: z.string().optional(),
     // Set on a message sent into the running turn. It stands in the thread and is no task: missed, it goes to the agent ahead of them.
@@ -536,7 +538,7 @@ export const ChatUserItemSchema = z.object({
     quotes: z.array(ChatQuoteSchema).optional(),
     // Views and nodes the person picked with `#`, by id; like `chats`, the agent reads them itself.
     references: z.array(z.string()).optional(),
-    // The name each of `chats` and `references` had when this was sent, by id, which is how the text spells it.
+    // The name the text spells each of `chats` and `references` by, by id: as the client sent it, else the name it had then.
     referenceNames: z.record(z.string(), z.string()).optional(),
     // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
     requestId: z.string().optional()
@@ -1395,6 +1397,8 @@ const ChatMessageFieldsSchema = z.object({
     quotes: z.array(ChatQuoteSchema).optional(),
     attachments: ChatAttachmentUploadsSchema.optional(),
     references: z.array(z.string().min(1)).max(16).optional(),
+    // The name the text spells each of `chats` and `references` by, by id, which may not be the name it has.
+    referenceNames: z.record(z.string(), z.string()).optional(),
     // Chosen by the client per message, so a send repeated after a dropped connection answers as the first one did.
     requestId: z.string().min(1).max(128).optional(),
     // Puts the message on the list: behind the turn that runs, also one the CLI opened itself, and behind a queue that waits for the person. Without it a message goes to the agent there.
