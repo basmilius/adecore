@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatScopeContext, type ChatScope } from '../scope';
 import { useUsageStore } from '../state/usage';
 import { ChatTransportError } from '../transport';
+import { UsageLimits } from './UsageLimits';
 import { UsageLimitsCard } from './UsageLimitsCard';
 
 const SCOPE = 'usage-limits-card-test';
@@ -21,7 +22,7 @@ const READ: UsageLimitsProvider = {
 
 let root: Root | null = null;
 
-const draw = async (answer: Promise<UsageLimitsSnapshot>): Promise<void> => {
+const draw = async (answer: Promise<UsageLimitsSnapshot>, content?: ReactNode): Promise<void> => {
     const scope = {
         id: SCOPE,
         transport: { status: 'open', request: () => answer, on: () => () => {}, subscribeStatus: () => () => {} }
@@ -34,9 +35,11 @@ const draw = async (answer: Promise<UsageLimitsSnapshot>): Promise<void> => {
     await act(async () =>
         root!.render(
             <ChatScopeContext value={scope}>
-                <UsageLimitsCard open>
-                    <button type="button">Limits</button>
-                </UsageLimitsCard>
+                {content ?? (
+                    <UsageLimitsCard open>
+                        <button type="button">Limits</button>
+                    </UsageLimitsCard>
+                )}
             </ChatScopeContext>
         )
     );
@@ -83,6 +86,18 @@ test.each(['answers', 'fails'])('a read that %s after its host was forgotten lea
     useUsageStore.getState().forget(SCOPE);
 
     await act(async () => (end === 'answers' ? read.resolve({ providers: [READ] }) : read.reject(new Error('No answer'))));
+    expect(useUsageStore.getState().byScope[SCOPE]).toBeUndefined();
+});
+
+test('a refresh that fails after its host was forgotten leaves nothing behind', async () => {
+    const read = Promise.withResolvers<UsageLimitsSnapshot>();
+    await draw(read.promise, <UsageLimits />);
+    await act(async () => document.querySelector('button')!.click());
+
+    await act(async () => root!.unmount());
+    useUsageStore.getState().forget(SCOPE);
+
+    await act(async () => read.reject(new Error('No answer')));
     expect(useUsageStore.getState().byScope[SCOPE]).toBeUndefined();
 });
 

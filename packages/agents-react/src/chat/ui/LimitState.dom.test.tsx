@@ -49,8 +49,11 @@ function offer(): string | undefined {
     return [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Work'))?.textContent;
 }
 
-async function draw(entry: UsageLimitsProvider): Promise<void> {
-    useUsageStore.getState().setLimits(scopeId, { providers: [entry] });
+/* Null for `entry` is a host whose limits are not known yet, and `first` its answer when it is asked for them. */
+async function draw(entry: UsageLimitsProvider | null, { chats = 1, first }: { chats?: number; first?: Promise<UsageLimitsSnapshot> } = {}): Promise<void> {
+    if (entry !== null) {
+        useUsageStore.getState().setLimits(scopeId, { providers: [entry] });
+    }
 
     const transport = {
         get status() {
@@ -63,7 +66,7 @@ async function draw(entry: UsageLimitsProvider): Promise<void> {
                 refreshes.push(answer);
             }
 
-            return answer.promise;
+            return type === 'usage.limits' && first !== undefined ? first : answer.promise;
         },
         on: () => () => {},
         subscribeStatus: (handler: (status: ChatTransportStatus) => void) => {
@@ -78,7 +81,9 @@ async function draw(entry: UsageLimitsProvider): Promise<void> {
             <UIProvider i18n={i18next}>
                 <ChatHostProvider host={HOST}>
                     <ChatScopeContext.Provider value={testScope(scopeId, { transport })}>
-                        <LimitDock chatId="chat" info={INFO} />
+                        {Array.from({ length: chats }, (_, i) => (
+                            <LimitDock key={i} chatId={`chat-${i}`} info={INFO} />
+                        ))}
                     </ChatScopeContext.Provider>
                 </ChatHostProvider>
             </UIProvider>
@@ -146,16 +151,79 @@ test('a read asked for while the link is down waits until it opens', async () =>
     expect(offer()).toContain('Work');
 });
 
-test('a read a dropped link cut off does not count, and is asked again as soon as the link is back', async () => {
+test('a read a dropped link cut off counts, also when the link keeps going', async () => {
+    await draw(UNREAD);
+
+    for (let minute = 0; minute < 60; minute++) {
+        await setLink('closed');
+        await act(async () => refreshes.at(-1)!.reject(new ChatTransportError('disconnected', 'The link is gone')));
+        await setLink('open');
+
+        if (minute < 5) {
+            expect(refreshes).toHaveLength(1);
+        }
+
+        await pass(MINUTE);
+    }
+
+    expect(refreshes).toHaveLength(3);
+});
+
+test('the chats of a host share its reads, also after they were off screen', async () => {
+    await draw(UNREAD, { chats: 2 });
+
+    for (let minute = 0; minute < 25; minute++) {
+        await act(async () => refreshes.at(-1)!.reject(new Error('No answer')));
+        await pass(MINUTE);
+    }
+
+    expect(refreshes).toHaveLength(3);
+
+    await act(async () => root.render(null));
+    await draw(UNREAD);
+    await pass(10 * MINUTE);
+    expect(refreshes).toHaveLength(3);
+});
+
+test('a chat that comes back on screen waits for the read that is still under way', async () => {
+    await draw(UNREAD);
+    await act(async () => root.render(null));
+    await pass(10 * MINUTE);
     await draw(UNREAD);
     expect(refreshes).toHaveLength(1);
 
-    await setLink('closed');
-    await act(async () => refreshes[0]!.reject(new ChatTransportError('disconnected', 'The link is gone')));
+    await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));
+    expect(offer()).toContain('Work');
+});
+
+test('a chat that comes on screen an hour after the last read gets reads of its own', async () => {
+    await draw(UNREAD);
+
+    for (let minute = 0; minute < 15; minute++) {
+        await act(async () => refreshes.at(-1)!.reject(new Error('No answer')));
+        await pass(MINUTE);
+    }
+
+    await act(async () => root.render(null));
+    await pass(60 * MINUTE);
+    await draw(UNREAD);
+    expect(refreshes).toHaveLength(4);
+});
+
+test('a host that never answered with its limits is asked to read them again', async () => {
+    await draw(null, { first: Promise.reject(new Error('No answer')) });
     expect(refreshes).toHaveLength(1);
 
-    await setLink('open');
-    expect(refreshes).toHaveLength(2);
+    await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));
+    expect(offer()).toContain('Work');
+});
+
+test('a read that takes longer than five minutes is not followed by another at once', async () => {
+    await draw(UNREAD);
+    await pass(6 * MINUTE);
+    await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));
+    expect(offer()).toContain('Work');
+    expect(refreshes).toHaveLength(1);
 });
 
 test('a failed read is tried again after five minutes, three times in all', async () => {

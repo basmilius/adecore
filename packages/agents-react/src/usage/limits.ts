@@ -15,6 +15,11 @@ interface Hold {
 /* Asking the CLIs is expensive, so everything that shows the windows shares one read per host. */
 const holds = new Map<string, Hold>();
 
+/* Whether anything on screen shows this host's limits. One that nothing shows may be forgotten, so a late answer leaves it alone. */
+export function showsLimits(scopeId: string): boolean {
+    return holds.has(scopeId);
+}
+
 /* The snapshot a host last gave, for `failedRead` to compare with. */
 export function knownLimits(scopeId: string): UsageLimitsSnapshot | null {
     return useUsageStore.getState().byScope[scopeId]?.limits ?? null;
