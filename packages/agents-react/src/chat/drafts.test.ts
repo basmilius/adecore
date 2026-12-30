@@ -54,6 +54,15 @@ test('a composer takes what is offered again once the second one of its chat goe
     expect(taken).toEqual(['second one', 'first two']);
 });
 
+function shownIn({ text, mentions, skills, referenceNames = {} }: ChatDraft): string[] {
+    return shownChips(
+        { text, mentions, skills },
+        Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
+    )
+        .filter(({ kind }) => kind === 'reference')
+        .map(({ value }) => value);
+}
+
 describe('a queued message taken back to edit', () => {
     const upload = (name: string) => ({ name, mime: 'text/plain', data: 'aGVsbG8=' });
 
@@ -274,32 +283,47 @@ describe('a queued message taken back to edit', () => {
         expect(chips.map(({ value }) => value)).toEqual(['view-a', 'docs #Plan.md', 'docs', 'view-a']);
     });
 
-    test('ends where no number keeps a name out of a file mention', () => {
+    test('leaves the words of a reference that no number keeps out of a file mention', () => {
         const above = { ...EMPTY_DRAFT, text: 'see #Plan', mentions: ['docs #Plan'], references: ['view-a'], referenceNames: { 'view-a': 'Plan' } };
         const below = { ...EMPTY_DRAFT, text: '@docs #Old', mentions: ['docs'], references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
         const { draft } = joinDrafts(above, below);
-        const name = draft.referenceNames!['view-a']!;
 
-        expect(draft.text).toBe(`see #${name}\n\n@docs #${name}`);
-        expect(presentReferences(draft.text, ['view-a'], [{ id: 'view-a', name }])).toEqual(['view-a']);
+        expect(draft.text).toBe('see #Plan\n\n@docs Old');
+        expect(shownIn(draft)).toEqual(['view-a']);
     });
 
-    test('renames no word of indented code, and gives the other name the number so its chip stays', () => {
-        const above = { ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } };
-        const below = { ...EMPTY_DRAFT, text: 'see #Plan 2:\n\n    echo #Plan 2', references: ['two'], referenceNames: { two: 'Plan 2' } };
-        const shown = ({ text, mentions, skills, referenceNames = {} }: ChatDraft): string[] =>
-            shownChips(
-                { text, mentions, skills },
-                Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
-            ).map(({ value }) => value);
+    test('keeps a reference in indented text on its view, as anywhere the editor draws a chip', () => {
+        const plan = (id: string, text = '    #Plan'): ChatDraft => ({ ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: 'Plan' } });
+        const two = joinDrafts(plan('a'), plan('b')).draft;
 
-        const { draft } = joinDrafts(above, below);
-        expect(draft.text).toBe('#Plan 3 2 weeks\n\nsee #Plan 2:\n\n    echo #Plan 2');
-        expect(shown(draft)).toEqual(['one', 'two', 'two']);
+        expect(two.text).toBe('    #Plan\n\n    #Plan 2');
+        expect(shownIn(two)).toEqual(['a', 'b']);
+        expect(shownIn(joinDrafts(two, plan('c', 'see #Plan')).draft)).toEqual(['a', 'b', 'c']);
+    });
 
-        const same = joinDrafts({ ...above, text: 'see #Plan' }, { ...below, text: 'run:\n\n    echo #Plan', referenceNames: { two: 'Plan' } }).draft;
-        expect(same.text).toBe('see #Plan 2\n\nrun:\n\n    echo #Plan');
-        expect(shown(same)).toEqual(['one', 'two']);
+    test('ends where one name holds the other', () => {
+        const above = { ...EMPTY_DRAFT, text: '    #Release #Plan', references: ['a'], referenceNames: { a: 'Release #Plan' } };
+        const below = { ...EMPTY_DRAFT, text: 'see #Release #Plan', references: ['b'], referenceNames: { b: 'Plan' } };
+
+        expect(shownIn(joinDrafts(above, below).draft)).toEqual(['a', 'b']);
+        expect(shownIn(joinDrafts(below, above).draft)).toEqual(['b', 'a']);
+    });
+
+    test('leaves the words of a reference that falls in an open fence, which no later join can point elsewhere', () => {
+        const plan = (id: string, text: string): ChatDraft => ({ ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: 'Plan' } });
+        const open = joinDrafts({ ...EMPTY_DRAFT, text: '```\ncode' }, plan('a', 'see #Plan')).draft;
+        expect(open.text).toBe('```\ncode\n\nsee Plan');
+
+        const more = joinDrafts(plan('c', '#Plan\n\n```'), open).draft;
+        expect(shownIn(more)).toEqual(['c']);
+    });
+
+    test('makes no reference of words that were typed in the other draft', () => {
+        const picked = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['a'], referenceNames: { a: 'Plan' } };
+
+        expect(joinDrafts(picked, { ...EMPTY_DRAFT, text: 'the tag #Plan' }).draft.text).toBe('see #Plan 2\n\nthe tag #Plan');
+        // A message from before the names were kept points at it all the same.
+        expect(joinDrafts({ ...EMPTY_DRAFT, text: 'on #Plan', references: ['a'] }, picked).draft.text).toBe('on #Plan\n\nsee #Plan');
     });
 
     test('shows the same chips once the white space around a message is gone', () => {

@@ -434,7 +434,7 @@ function trimmedId(id: string): string {
 }
 
 /* Whether a range overlaps one of these, asked for many ranges at the cost of one sort. */
-export function overlapping(ranges: readonly TextRange[]): (from: number, to: number) => boolean {
+function overlapping(ranges: readonly TextRange[]): (from: number, to: number) => boolean {
     const apart: TextRange[] = [];
 
     for (const { from, to } of [...ranges].sort((a, b) => a.from - b.from)) {

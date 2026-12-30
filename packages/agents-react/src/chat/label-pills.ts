@@ -32,21 +32,6 @@ export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[
     return found;
 }
 
-/* The lines of a text that Markdown reads as code for their indent, where the composer does draw chips. */
-export function indentedCodeIn(text: string): Array<{ from: number; to: number }> {
-    const found: Array<{ from: number; to: number }> = [];
-
-    composerMarkdown.parse(text).iterate({
-        enter: (node) => {
-            if (node.name === 'CodeBlock') {
-                found.push({ from: node.from, to: node.to });
-            }
-        }
-    });
-
-    return found;
-}
-
 // Where Markdown draws no label as a pill. A link and a picture join these only once their name is known (`isLink`).
 const NO_PILL = new Set(['Blockquote', 'InlineCode', 'FencedCode', 'CodeBlock', 'Autolink', 'URL']);
 
