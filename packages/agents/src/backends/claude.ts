@@ -29,13 +29,12 @@ export function claudeEffort(selection: ModelSelection): EffortLevel | null {
 
 /*
  * Fast mode has no flag of its own; the CLI reads it from the settings blob, which is also the
- * opt-in the init frame asks for (without it the frame answers `sdk_opt_in_required`). It only
- * takes on a model that offers it, so the catalog puts the option on those models alone.
- * A 200k pick turns auto-compact on over the person's own setting, since `claudeEnv` only moves
- * where it compacts and a CLI under `-p` never stops at a window (measured on Claude Code 2.1.283).
- * The window rides in the blob's `env` as well: an `env` in the person's own settings.json wins
- * over the process environment, and this blob wins over that file. The memory folder can only stand
- * here or in the person's own settings, since the CLI ignores it in a project's checked-in file.
+ * opt-in the init frame asks for (without it the frame answers `sdk_opt_in_required`). A 200k pick
+ * turns auto-compact on over the person's own setting, since `claudeEnv` only moves where it
+ * compacts and a CLI under `-p` never stops at a window (measured on Claude Code 2.1.283). The
+ * window rides in the blob's `env` as well: an `env` in the person's own settings.json wins over
+ * the process environment, and this blob wins over that file. The memory folder stands here because
+ * the CLI ignores it in a project's checked-in file.
  */
 export function claudeSettings(selection: ModelSelection, memoryFolder?: string): ClaudeSettings | null {
     const env = claudeEnv(selection);

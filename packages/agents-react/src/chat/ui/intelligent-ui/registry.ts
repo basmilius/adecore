@@ -36,8 +36,7 @@ import { BranchRenderer, LeafRenderer, TreeRenderer } from './renderers/tree';
 /*
  * A renderer for every component of the catalog; a name missing here fails the typecheck. Null draws
  * nothing for the node itself: the runtime resolves Show and Each before rendering, and Column,
- * Option and Part are metadata their parent reads from its node (a table its columns, Segmented,
- * Select and Radio their options, a bar its parts).
+ * Option and Part are metadata their parent reads from its node.
  */
 export const UI_RENDERERS: UiRenderers = {
     Summary: SummaryRenderer,

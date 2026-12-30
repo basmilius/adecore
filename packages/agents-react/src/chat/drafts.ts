@@ -363,10 +363,9 @@ const listeners = new Set<DraftListener>();
 const lastKnown = new Map<string, ChatDraft>();
 
 /*
- * Tells a host each time a person's draft changes: typed, given a file or a pick, offered to, or
- * emptied by a send. It is called on every keystroke, so whoever sends it on waits a moment first. A
- * draft written as it already was is no change, and neither is one that `setDraft` put there, so two
- * devices that follow each other never echo.
+ * Tells a host each time a person's draft changes. It is called on every keystroke, so whoever sends
+ * it on waits a moment first. A draft written as it already was is no change, and neither is one
+ * that `setDraft` put there, so two devices that follow each other never echo.
  */
 export function listenDrafts(listener: DraftListener): () => void {
     // An entry of its own, so the same function given twice is two listeners.
@@ -514,15 +513,13 @@ function numbersBehind(name: string, texts: readonly string[]): Set<number> {
 const JOIN_READINGS = 12;
 
 /*
- * Two drafts as one, which holds one name per id. Where both texts hold another name for the same
- * thing, the one below takes over that of the one above. Where they hold one name for two things, the
- * one below gets a number, since a name finds what it stands for.
- *
- * What the editor draws as a reference keeps its view, and everything else stays text. So the joined
- * text is read the way the editor will, with the picks of both, and a name that is found anywhere but
- * at its own places gets another number. All numbers that stand in the texts are passed over at once,
- * so a long list of them costs no reading each. A reference no name can save, such as one that now
- * stands in a fence, becomes text for good: a later join would find another view in it.
+ * Two drafts as one. Where both texts hold another name for the same thing, the one below takes over
+ * that of the one above. Where they hold one name for two things, the one below gets a number, since
+ * a name finds what it stands for. The joined text is read the way the editor will, and a name that
+ * is found anywhere but at its own places gets another number. All numbers that stand in the texts
+ * are passed over at once, so a long list of them costs no reading each. A reference no name can
+ * save, such as one that now stands in a fence, becomes text for good: a later join would find
+ * another view in it.
  */
 function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names } {
     const inAbove = drawnReferences(above, below);
@@ -660,14 +657,10 @@ const NO_ROOM_RESERVED: ReservedRoom = { count: 0, bytes: 0 };
 
 /*
  * A queued message taken back to edit goes above what was typed since, with its files beside the
- * draft's. Both sides keep their quotes and the pictures their text names: the ranges of what was
- * typed move down with it, and since a
- * number is only the place of a first mention, two messages that each name an "image 1" read 1 and 2
- * once joined.
- *
- * All of it or none: when a file does not fit within the limits, the draft comes back as it was with
- * the files that stood in the way. Half a message would lose those files and leave a placeholder in
- * the text that names nothing, so whoever asked keeps the whole message until it fits.
+ * draft's. The numbers are given anew, since each is only the place of a first mention: two messages
+ * that each name an "image 1" read 1 and 2 once joined. All of it or none: when a file does not fit
+ * within the limits, the draft comes back as it was with the files that stood in the way. Half a
+ * message would lose those files and leave a placeholder in the text that names nothing.
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
@@ -709,8 +702,8 @@ export function takeBackIntoDraft(
 
 /*
  * A draft as it leaves: pills as the wire's labels, with the files they name first, and each quote as
- * a blockquote with its answer under it and its place beside the text. The one text both the length
- * limit counts and the send hands over, so the two never disagree.
+ * a blockquote with its answer under it. The length limit counts this text and the send hands it
+ * over, so the two never disagree.
  */
 export function outgoingMessage(draft: ChatDraft): Pick<ChatDraft, 'text' | 'attachments'> & { quotes?: ChatQuote[] } {
     if (draft.quotes !== undefined && draft.quotes.length > 0) {
@@ -740,9 +733,9 @@ export function sentDraft(
 
 /*
  * A message that comes back to the box (one the host did not take, or one taken out of the queue)
- * goes back as the draft it was, pills, quotes and files included, above what was typed since. When
- * its files do not fit beside the ones added since, nothing is joined and they come back rejected:
- * the caller keeps the whole message apart rather than lose them.
+ * goes back as the draft it was, above what was typed since. When its files do not fit beside the
+ * ones added since, nothing is joined and they come back rejected, so the caller can keep the whole
+ * message.
  */
 export function giveBackUnsent(
     current: ChatDraft,

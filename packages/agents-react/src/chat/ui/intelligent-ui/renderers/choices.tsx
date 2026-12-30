@@ -51,11 +51,9 @@ export function ChoicesRenderer({ node, children, context }: UiRendererProps<UiP
 }
 
 /*
- * A button that shows what it sends: the label, and the context the agent receives under it, or in the tooltip of
- * a short one. It stays closed while the reply streams, once the block is answered and without a host to send it, and
- * remains focusable then so a screen reader hears why. A finished Choice the host would refuse for
- * its label is no button at all, but its text. The primary one stands first and says the key that picks it
- * while the focus is in the block (`UiBlockFrame`).
+ * A button that shows what it sends: the label, and the context the agent receives under it, or in the tooltip of a
+ * short one. It stays focusable while it is closed, so a screen reader hears why. A finished Choice the host would
+ * refuse for its label is no button at all, but its text.
  */
 export function ChoiceRenderer({ node, children, context }: UiRendererProps<UiProps<'Choice'>>) {
     const { t } = useTranslation('agent-chat');

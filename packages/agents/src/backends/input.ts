@@ -284,10 +284,10 @@ export function splitSkillPrompt(text: string, skills: string[]): { lead: string
 
 /*
  * The list that tells a model which attachment a label in the text names. A kind is labeled only
- * when the text names one of it, so a message without a label reads as it always did. ACP sends one
- * block per attachment and needs a path only for files sent as links: a picture or a file that went
- * as a block of its own is named by the place of that block instead. Claude Code gets the path of a
- * picture beside its block (`inlined`), since the agent may have to edit or copy the file.
+ * when the text names one of it, so a message without a label reads as it always did. ACP needs a
+ * path only for files sent as links: one that went as a block of its own is named by the place of
+ * that block. Claude Code gets the path of a picture beside its block (`inlined`), since the agent
+ * may have to edit or copy the file.
  */
 export function attachmentNote(
     attachments: ChatAttachment[],

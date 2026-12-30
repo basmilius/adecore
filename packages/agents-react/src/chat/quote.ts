@@ -169,10 +169,10 @@ const LABEL = /\[(?:Image|File) #[1-9][0-9]{0,2}\]/;
 
 /*
  * A text as it leaves, without the white space around it. One with a label in it keeps the
- * indentation of its first line where that means something: four columns are code, where a label is
- * text and names nothing, and a list marker counts the lines under it from where it stands. That is
- * how the draft was read when its files were numbered and put in order, so cut off, a label would
- * name another file, or one where it named none, to everyone who reads the message.
+ * indentation of its first line where that means something: four columns are code, where a label
+ * names nothing, and a list marker counts the lines under it from where it stands. The draft's
+ * files were numbered with that indentation, so without it a label would name another file, or one
+ * where it named none.
  */
 export function trimmedAsRead(text: string, labeled = LABEL.test(text)): string {
     if (!labeled) {

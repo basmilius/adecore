@@ -2068,11 +2068,10 @@ export class ChatCore {
     }
 
     /*
-     * Leaves a chat on disk alone once memory has no use for it. That holds when nobody reads it or
-     * follows the conversation of one of its tasks, no turn, request, hold or move is under way, its CLI
-     * holds no work, no resume is owed, and it holds no preamble that is asked again before it is said
-     * (`NoteDelivery.holds`). A CLI left idle ends with it, or every chat nobody reads would keep a
-     * process for good. Answers whether it left.
+     * Leaves a chat on disk alone once memory has no use for it: nobody reads it or follows the
+     * conversation of one of its tasks, nothing is under way or owed, its CLI holds no work, and it
+     * holds no preamble that is asked again before it is said (`NoteDelivery.holds`). A CLI left idle
+     * ends with it, or every chat nobody reads would keep a process for good. Answers whether it left.
      * The next create, attach or note loads it again from its record, as after a restart.
      */
     async unloadIdle(chatId: string): Promise<boolean> {

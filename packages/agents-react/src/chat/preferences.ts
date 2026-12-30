@@ -30,9 +30,9 @@ export interface ChatPreferences {
     readingWidth: ChatReadingWidth;
     /* Which key sends from the composer. It never reaches a machine either. */
     sendKey: ChatSendKey;
-    /* Whether the task list of a composer opens as one line, as the person left the last one. Nor does this. */
+    /* Whether the task list of a composer opens as one line, as the person left the last one. It never reaches a machine either. */
     tasksFolded: boolean;
-    /* The models a person starred, per CLI, which the pickers list first. Neither does this. */
+    /* The models a person starred, per CLI, which the pickers list first. It never reaches a machine either. */
     favoriteModels: Partial<Record<AgentKind, string[]>>;
     /* When a person last changed any of it; what settles whose pick a machine uses when several clients told it one. */
     changedAt: number;

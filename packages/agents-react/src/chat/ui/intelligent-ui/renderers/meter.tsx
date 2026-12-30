@@ -57,10 +57,8 @@ export function MeterRenderer({ node, children }: UiRendererProps<UiProps<'Meter
 }
 
 /*
- * What each part is, its value and its share, as a row with a bar against the largest part, or as one bar divided by
- * the values over a legend. A part wears the next color of the chart palette, which has one for each of the six parts
- * the catalog allows, or its tone. The one bar is the list a screen reader hears, with every value in it; the legend
- * repeats it for the eye.
+ * What each part is, as a row with a bar against the largest part, or as one bar divided by the values over a legend.
+ * The one bar is the list a screen reader hears, with every value in it; the legend repeats it for the eye.
  */
 export function PartsRenderer({ node }: UiRendererProps<UiProps<'Parts'>>) {
     const { t } = useTranslation('agent-chat');

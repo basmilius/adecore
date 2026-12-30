@@ -890,9 +890,8 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
 }
 
 /*
- * What the model thought before it answered, folded away once the answer starts, because the thought is
- * worth a glance and rarely worth reading twice: its line is the heading or the first sentence it opens
- * with, and opening that adds the rest as Markdown.
+ * What the model thought before it answered, folded away once the answer starts, because it is worth a
+ * glance and rarely worth reading twice. Its line is the heading or the first sentence it opens with.
  */
 export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: ChatThinkingItem }) {
     const { t } = useTranslation('agent-chat');
@@ -957,9 +956,9 @@ interface NoteRowProps {
 }
 
 /*
- * A line from the machine in the thread. A note of more than one line (a summary a fork sent back)
- * shows its first line and folds the rest open as markdown; one that came from a fork leads to it. One the
- * person can do something about, a login that no longer works, is a card with a button.
+ * A line from the machine in the thread. A note of more than one line (a summary a fork sent back) folds
+ * the rest open as markdown. One the person can do something about, a login that no longer works, is a
+ * card with a button.
  */
 export function NoteRow({ id, level, text, from, said, at, chatId, stops, signIn }: NoteRowProps) {
     const { saidBy } = useChatHost();

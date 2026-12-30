@@ -689,10 +689,10 @@ export class ThreadProjector {
 
     /*
      * Whatever was open when the turn or the process ended: nobody is going to answer it now. A
-     * background subagent is the exception, with the calls it makes, since it outlives the turn that
-     * launched it on purpose; only a process that is gone takes it down too. A request is another: the
-     * CLI takes one of its own turn back itself, and one of work running beside the turn waits until a
-     * person stops the turn.
+     * background subagent stays open with the calls it makes, since it outlives its turn on purpose;
+     * only a process that is gone takes it down too. A request stays open as well: the CLI takes one
+     * of its own turn back itself, and one of work running beside the turn waits until a person stops
+     * the turn.
      */
     private settleOpenItems(events: ChatEvent[], processGone = false, dropRequests = processGone): void {
         this.thinking = null;

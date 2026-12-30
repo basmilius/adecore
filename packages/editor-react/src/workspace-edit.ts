@@ -247,20 +247,20 @@ function problemWith(steps: readonly WorkspaceEditStep[], host: WorkspaceEditHos
 /*
  * Applies an LSP workspace edit step by step, after planning it against every text (`planWorkspaceOperations`)
  * so one that does not fit changes nothing. What the host supports follows `host.files`: moves need `rename`,
- * makes need `create` and deletes need `delete`. Just before the first step runs, every open editor must still
- * hold the text and version the plan was made from, and a delete must not lose unsaved work. Each text step
- * and each delete checks that again right before it runs, since the steps before it are awaited.
+ * makes need `create` and deletes need `delete`.
  *
- * A file an editor holds takes its edits as one undo step per step of the edit; any other file gets an unsaved
- * draft, since nothing is written to disk on a server's word alone, unless the edit also moves files: then it
- * is one change, saved and moved through the machine. A create or a move over a file that is there is refused,
- * unless it says `overwrite` and `files.supportsOverwrite` is set. Then it is refused only when the target, or
- * anything under a folder target, has unsaved work, checked again right before the step runs. `overwrite` wins
- * over `ignoreIfExists`, as the protocol says. A created file that an editor still holds shows its new text.
- * The steps run in order and a step that no longer fits stops the edit there, with the steps before it applied
- * and nothing rolled back. A closed file with several text steps is saved by the last of them. A text step
- * on a file that a later step deletes or replaces is left out. A folder that only exists because an earlier
- * move in the same edit made it is looked for where it was and refused.
+ * The open editors must still hold the text and version the plan was made from, and a delete must not lose
+ * unsaved work. Each text step and each delete checks that again right before it runs, since the steps before
+ * it are awaited. A step that no longer fits stops the edit there, and nothing is rolled back.
+ *
+ * A file an editor holds takes its edits as one undo step per step of the edit. Any other file gets an unsaved
+ * draft, since nothing is written to disk on a server's word alone, unless the edit also moves files: then the
+ * last of its text steps saves it. A text step on a file that a later step deletes or replaces is left out.
+ *
+ * A create or a move over a file that is there needs `overwrite`, which wins over `ignoreIfExists` as the
+ * protocol says, and `files.supportsOverwrite`. It is still refused when the target, or anything under a folder
+ * target, has unsaved work. A folder that only exists because an earlier move in the same edit made it is looked
+ * for where it was and refused.
  */
 export async function applyWorkspaceEdit(edit: WorkspaceEdit, host: WorkspaceEditHost): Promise<ApplyWorkspaceEditResult> {
     const reads: Reads = { open: new Map(), disks: new Map() };
