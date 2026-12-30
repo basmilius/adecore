@@ -478,16 +478,23 @@ export function PaneBar({
     useLayoutEffect(() => {
         const element = actionsRef.current;
 
-        if (element === null) {
+        if (!folded) {
+            const lost = moreFocused.current && document.activeElement === document.body;
+            const controls = lost ? Array.from(element?.querySelectorAll<HTMLElement>(CONTROLS) ?? []) : [];
+
+            moreFocused.current = false;
+
+            // The first one that takes the focus, which a disabled button does not.
+            controls.some((control) => {
+                control.focus();
+
+                return document.activeElement === control;
+            });
+
             return;
         }
 
-        if (!folded) {
-            if (moreFocused.current) {
-                moreFocused.current = false;
-                element.querySelector<HTMLElement>(CONTROLS)?.focus();
-            }
-
+        if (element === null) {
             return;
         }
 

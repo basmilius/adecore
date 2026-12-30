@@ -625,7 +625,7 @@ describe('PaneBar that folds', () => {
         await act(async () => button.click());
         await arrive();
         await act(async () => button.click());
-        button.focus();
+        await act(async () => button.focus());
         await rest();
         await resize(width);
         expect(more()).toBe(button);
@@ -689,7 +689,7 @@ describe('PaneBar that folds', () => {
     test('hands the focus over between the overflow button and the first control as it unfolds and folds', async () => {
         await show(bar());
         await resize(200);
-        more()!.focus();
+        await act(async () => more()!.focus());
 
         await resize(600);
         expect(more()).toBeNull();
@@ -697,6 +697,49 @@ describe('PaneBar that folds', () => {
 
         await resize(200);
         expect(document.activeElement).toBe(more());
+    });
+
+    test('gives the focus to the first control that takes it as it unfolds', async () => {
+        await show(
+            bar({
+                actions: (
+                    <>
+                        <button type="button" disabled>
+                            Back
+                        </button>
+                        <button type="button">Reload</button>
+                    </>
+                )
+            })
+        );
+        await resize(200);
+        await act(async () => more()!.focus());
+
+        await resize(600);
+        expect(document.activeElement?.textContent).toBe('Reload');
+    });
+
+    test.each(['another field', 'nothing'])('leaves the focus on %s after its actions went away and came back', async (place) => {
+        const outside = document.createElement('input');
+
+        document.body.append(outside);
+        await show(bar());
+        await resize(200);
+        await act(async () => more()!.focus());
+        await show(bar({ actions: null }));
+        outside.focus();
+
+        if (place === 'nothing') {
+            outside.blur();
+        }
+
+        const before = document.activeElement;
+
+        await show(bar());
+        await resize(600);
+        await rest();
+        expect(more()).toBeNull();
+        expect(document.activeElement).toBe(before);
     });
 
     test('folds again with its popover closed', async () => {
