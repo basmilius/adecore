@@ -1201,6 +1201,26 @@ describe('a call that opened tasks', () => {
         }
     });
 
+    test('keeps its line when the envelope of its answer says it failed, whatever the host reads in the text', () => {
+        const failed = [
+            { content: [{ type: 'text', text: start.output }], isError: true },
+            { type: 'MCP', output: { ErrorOutput: start.output } }
+        ];
+
+        for (const envelope of failed) {
+            expect(idsOf([{ ...start, output: JSON.stringify(envelope) }, row('task-1')])).toContain('start');
+        }
+
+        const fine = [
+            { content: [{ type: 'text', text: start.output }], isError: false },
+            { type: 'MCP', output: { OkayOutput: start.output } }
+        ];
+
+        for (const envelope of fine) {
+            expect(idsOf([{ ...start, output: JSON.stringify(envelope) }, row('task-1')])).not.toContain('start');
+        }
+    });
+
     test('is named with the row that stands for it, per turn as the thread draws them', () => {
         const later = { ...start, id: 'later', output: 'task\ttask-9' };
 
@@ -1214,6 +1234,8 @@ describe('a call that opened tasks', () => {
     });
 
     test('of a subagent stays among the work of that subagent', () => {
+        // The thread draws no row for a parent id that is empty either, so it stands for no call.
+        expect(idsOf([start, { ...row('task-1'), parentToolUseId: '' }])).toEqual(['working-t1', 'start']);
         expect(taskCallsOf([{ ...start, parentToolUseId: 'toolu_1' }, row('task-1')], LOOKS).size).toBe(0);
     });
 

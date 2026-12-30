@@ -138,7 +138,7 @@ const CREW_SERVER: ToolLook = {
 ```
 
 - Return `null` for a call that opened nothing, such as one that lists tasks or was refused, and for an answer with something a person has to see. Those calls keep their line.
-- A call also keeps its line while it runs, when it failed, when its answer is cut off (`outputRef`), and until every task it opened has a row below it in the same turn. Without `openedTasks` every call keeps its line.
+- A call also keeps its line while it runs, when it failed (also when only the MCP result says so, with `isError`), when its answer is cut off (`outputRef`), and until every task it opened has a row below it in the same turn. Without `openedTasks` every call keeps its line.
 - `jumpToTimelineItem` with the id of such a call lands on the row of its first task. `taskCallsOf(items, toolLooks)` from `@adecore/agents-react/chat` gives these calls as a map from the id of the call to the id of that row, so a find of your own can leave the call out or point it at the row.
 
 ### A run as one card

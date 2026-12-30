@@ -147,6 +147,30 @@ export function runsInBackground(tool: ChatToolItem): boolean {
     return isRecord(tool.input) && tool.input.run_in_background === true;
 }
 
+function jsonObjectOf(output: string | null): Record<string, unknown> | null {
+    if (output === null || !output.trimStart().startsWith('{')) {
+        return null;
+    }
+
+    try {
+        const parsed: unknown = JSON.parse(output);
+
+        return isRecord(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+/*
+ * Whether the envelope around an answer says the call failed, which an agent may do on a call it reports as
+ * completed. `toolResultText` leaves that out. Any outcome of Grok's envelope but `OkayOutput` counts as failed.
+ */
+export function answerFailed(output: string | null): boolean {
+    const answer = jsonObjectOf(output);
+
+    return answer !== null && (answer.isError === true || (answer.type === 'MCP' && isRecord(answer.output) && !('OkayOutput' in answer.output)));
+}
+
 const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);
 
 /*
@@ -182,19 +206,9 @@ function mcpResultText(result: Record<string, unknown>): string | null {
  * JSON. Any other output stays as it is.
  */
 export function toolResultText(output: string | null): string | null {
-    if (output === null || !output.trimStart().startsWith('{')) {
-        return output;
-    }
+    const parsed = jsonObjectOf(output);
 
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(output);
-    } catch {
-        return output;
-    }
-
-    if (!isRecord(parsed)) {
+    if (parsed === null) {
         return output;
     }
 

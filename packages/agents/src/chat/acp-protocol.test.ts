@@ -890,6 +890,21 @@ describe('an update of a tool call', () => {
         expect(state('other', { exit_code: 1 })).toBe('done');
     });
 
+    test('a completed call whose MCP result says it failed is a failed one', () => {
+        const state = (update: Record<string, unknown>): unknown => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+            const call = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'deploy', kind: 'other', status: 'completed', ...update };
+            const done = protocol.update('s', { sessionId: 's', update: call }).find((event) => event.type === 'tool.done');
+
+            return done?.type === 'tool.done' ? done.state : null;
+        };
+        const content = [{ type: 'text', text: 'No such site' }];
+
+        expect(state({ rawOutput: { content, isError: true } })).toBe('error');
+        expect(state({ content: [{ type: 'content', content: content[0] }], rawOutput: { content, isError: true } })).toBe('error');
+        expect(state({ rawOutput: { content, isError: false } })).toBe('done');
+    });
+
     test('a call_mcp_tool is a tool of a server only while its input names both', () => {
         const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
         protocol.nameMcpTools('mcp_', ['host']);

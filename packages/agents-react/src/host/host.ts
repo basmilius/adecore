@@ -490,7 +490,7 @@ export interface ToolLook {
     /*
      * The ids of the tasks a finished call opened, as `taskRowId` got them. The call draws no line once each of them
      * has its row below it. Null keeps the line: for a call that opened none, such as one that lists tasks or was
-     * refused, and for an answer with something a person has to see. Asked once per answer, and never for one that is cut off.
+     * refused, and for an answer with something a person has to see. Asked once per answer, and never for one that is cut off or failed.
      */
     openedTasks?(call: ToolLookCall): readonly string[] | null;
     /* Draws a run of some of its calls as a card, which folds away with its turn; left out, every call is a line. */

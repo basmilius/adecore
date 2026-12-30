@@ -1,6 +1,7 @@
 import { taskIdOfRow } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { ToolLook } from '../../host/host';
+import { parentOf } from './parent-call';
 import { matchToolLook } from './tool-looks';
 
 /*
@@ -13,8 +14,7 @@ export function taskCallsIn(turnItems: readonly ChatThreadItem[], looks: readonl
     const below = new Map<string, string>();
 
     for (const item of turnItems.toReversed()) {
-        // What a subagent did is drawn under its own row.
-        if ((item.kind !== 'subagent' && item.kind !== 'tool') || item.parentToolUseId) {
+        if ((item.kind !== 'subagent' && item.kind !== 'tool') || parentOf(item) !== null) {
             continue;
         }
 

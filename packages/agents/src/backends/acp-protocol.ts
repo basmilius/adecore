@@ -1093,11 +1093,18 @@ function commandStreams(raw: Record<string, unknown>): string | null {
     return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
-/* Whether a command ended on another exit code than 0, which agy reports on a call it calls completed. */
-function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
-    const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
+/*
+ * Whether the output of a call the agent calls completed says it failed: an MCP result with `isError`, or a command
+ * that ended on another exit code than 0, as agy reports it.
+ */
+function endedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
+    if (!isRecord(tool.rawOutput)) {
+        return false;
+    }
 
-    return typeof exitCode === 'number' && exitCode !== 0;
+    const exitCode = tool.kind === 'execute' ? tool.rawOutput.exit_code : null;
+
+    return tool.rawOutput.isError === true || (typeof exitCode === 'number' && exitCode !== 0);
 }
 
 /* What an agent asks permission for, in the plain form the backend judges it by. */
@@ -2145,7 +2152,7 @@ export class AcpProtocol {
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' && !exitedOnError(tool) ? 'done' : 'error',
+                state: tool.status === 'completed' && !endedOnError(tool) ? 'done' : 'error',
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

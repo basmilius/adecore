@@ -9,6 +9,7 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
+import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
@@ -274,11 +275,6 @@ export function turnLabel(turn: ChatThreadTurn, items: readonly ChatThreadItem[]
         default:
             return i18next.t('agent-chat:turn.worked', { duration });
     }
-}
-
-// A subagent's own work, and an agent it opened, belong to its row, not to the thread; an old record has no row for it.
-function parentOf(item: ChatThreadItem): string | null {
-    return item.kind === 'tool' || item.kind === 'assistant' || item.kind === 'subagent' ? (item.parentToolUseId ?? null) : null;
 }
 
 // Deeper than the CLI forwards any call; it also ends a chain of rows that would name each other.
