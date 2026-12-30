@@ -401,7 +401,7 @@ export function RunSettings({
                 <Menu.Group>
                     {grouped && (
                         <Menu.GroupLabel className="flex items-center gap-1.5">
-                            <AgentIcon kind={entry.kind} size={12} />
+                            <AgentIcon kind={entry.kind} size={12} decorative />
                             {entry.name}
                         </Menu.GroupLabel>
                     )}
@@ -586,7 +586,7 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
             <Menu.Popup className="min-w-64">
                 <Menu.Group>
                     <Menu.GroupLabel className="flex items-center gap-1.5">
-                        <AgentIcon kind={provider} size={12} />
+                        <AgentIcon kind={provider} size={12} decorative />
                         {choice.providerName}
                     </Menu.GroupLabel>
                     <Menu.RadioGroup value={currentId ?? NO_ACCOUNT} onValueChange={pick}>

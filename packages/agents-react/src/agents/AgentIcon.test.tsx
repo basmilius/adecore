@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type AgentMark } from '../host/host';
 import { AgentIcon } from './AgentIcon';
+import { AgentModelLabel } from './AgentModelLabel';
 
 function draw(kind: string, agentMarks?: Record<string, AgentMark>): string {
     const icon = createElement(AgentIcon, { kind });
@@ -26,6 +27,18 @@ describe('AgentIcon', () => {
 
     test('a host mark keeps the box it was drawn in', () => {
         expect(draw('antigravity', { antigravity: { title: 'Antigravity', path: 'M0 0h16v16H0Z', viewBox: '0 0 16 16' } })).toContain('viewBox="0 0 16 16"');
+    });
+
+    test('a decorative mark is hidden from a screen reader', () => {
+        const markup = renderToStaticMarkup(createElement(AgentIcon, { kind: 'codex', decorative: true }));
+        expect(markup).toContain('aria-hidden="true"');
+        expect(markup).not.toContain('role="img"');
+        expect(markup).not.toContain('aria-label');
+    });
+
+    test('a label that names the CLI itself says it once, and one that names a model keeps the CLI in its mark', () => {
+        expect(renderToStaticMarkup(createElement(AgentModelLabel, { provider: 'gemini' }))).not.toContain('aria-label');
+        expect(renderToStaticMarkup(createElement(AgentModelLabel, { provider: 'gemini', model: 'neon' }))).toContain('aria-label="Google Gemini"');
     });
 
     test('a host may draw a built-in kind its own way', () => {

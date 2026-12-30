@@ -179,7 +179,7 @@ export function InstallPage({ provider, signedIn, extra }: InstallPageProps) {
         <>
             <header className="flex min-w-0 items-start gap-3">
                 <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-sunken">
-                    <CliMark kind={provider.kind} size={20} />
+                    <CliMark kind={provider.kind} size={20} decorative />
                 </span>
                 <div className="flex min-w-0 grow flex-col">
                     <div className="flex min-w-0 items-center gap-2">
