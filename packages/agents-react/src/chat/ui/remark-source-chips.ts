@@ -2,8 +2,8 @@ import { attachmentTokenRanges } from '@adecore/agent-contracts';
 import type { Processor } from 'unified';
 import { draftChipRanges } from '../draft-chips';
 import { codeRangesIn, composerMarkdown } from '../label-pills';
-import type { ChipRange } from '../mentions';
-import { CHIP_TAG, messagePills, remarkImageChips, type ChipNotes, type ChipOptions, type MessagePill } from './rehype-chips';
+import type { ChipRange, TextRange } from '../mentions';
+import { CHIP_TAG, remarkImageChips, type ChipNotes, type ChipOptions } from './rehype-chips';
 
 export interface SourceChipOptions extends ChipOptions {
     /** How many pictures and other files the labels of the text may name. */
@@ -27,29 +27,24 @@ interface CoveredChip {
 
 interface CoveredText {
     text: string;
+    ranges: readonly TextRange[];
 
     /** What each stand-in character covers. */
     chips: ReadonlyMap<string, CoveredChip>;
 
-    /** Finds any stand-in whole. Null without chips. */
-    pattern: RegExp | null;
+    /** Finds any stand-in whole. */
+    pattern: RegExp;
 }
 
 // The private use area. Markdown reads one of these as a letter, so nothing in a covered chip is markup.
 const FIRST_COVER = 0xe000;
 const LAST_COVER = 0xf8ff;
 
-// What Markdown can draw without its text, or with an address: covering a name may never make or break one of these.
-const KEPT = new Set(['link', 'linkReference', 'image', 'imageReference', 'definition', 'footnoteReference', 'footnoteDefinition', 'html', 'table']);
-
-// A text without any of these characters holds none of `KEPT`, but for a bare address.
-const MAY_HOLD_KEPT = /[[<|]/;
-
 /*
  * The text with every file, skill and reference the composer drew in it covered by one repeated character,
  * at the same length, so the source offsets Markdown gives still point into the text as it was written.
  * A model or an account is left to `rehypeChips`, since the composer takes the Markdown right behind one
- * into its id. Null when a name holds a line break, which decides where a block of the text starts.
+ * into its id. Null without a character left to cover with.
  */
 function coverChips(text: string, { mentions = [], skills = [], references = [], imageCount, fileCount }: SourceChipOptions): CoveredText | null {
     const images = attachmentTokenRanges(text, { images: imageCount, files: fileCount });
@@ -66,10 +61,6 @@ function coverChips(text: string, { mentions = [], skills = [], references = [],
         const spelled = text.slice(range.from, range.to);
         const key = `${range.kind}\u0000${range.value}\u0000${spelled}`;
         let cover = covers.get(key);
-
-        if (/[\r\n]/.test(spelled)) {
-            return null;
-        }
 
         if (cover === undefined) {
             // An icon a person pasted may be one of these, and stays what it is.
@@ -92,54 +83,52 @@ function coverChips(text: string, { mentions = [], skills = [], references = [],
         cursor = range.to;
     }
 
-    return { text: covered + text.slice(cursor), chips, pattern: patterns.length === 0 ? null : new RegExp(patterns.join('|'), 'g') };
+    return { text: covered + text.slice(cursor), ranges, chips, pattern: new RegExp(patterns.join('|'), 'g') };
 }
 
-function keptNodes(node: MarkdownNode): MarkdownNode[] {
-    const below = node.children?.flatMap(keptNodes) ?? [];
+function elementsOf(node: MarkdownNode): MarkdownNode[] {
+    return node.children?.flatMap((child) => (child.type === 'text' ? [] : [child, ...elementsOf(child)])) ?? [];
+}
 
-    return KEPT.has(node.type) ? [node, ...below] : below;
+function hasPosition(node: MarkdownNode): boolean {
+    return node.position?.start.offset !== undefined && node.position.end.offset !== undefined;
+}
+
+function isSame(node: MarkdownNode, typed: MarkdownNode): boolean {
+    return node.type === typed.type && node.position!.start.offset === typed.position!.start.offset && node.position!.end.offset === typed.position!.end.offset;
 }
 
 /*
- * Gives every link, image and the like of the covered tree the address and words it has in the tree of the
- * text as it was typed. False when the two trees do not hold the same ones at the same places.
+ * Whether covering the names took out the markup inside a name and changed nothing else: every element of
+ * the covered tree stands in the tree of the text as it was typed, and the other way around, except for one
+ * inside a covered name. An element without a position, which Markdown gives a bare address behind an open
+ * `[`, cannot be held to that. The elements then take their addresses and names from the typed text.
  */
-function takeKept(tree: MarkdownNode, typed: MarkdownNode): boolean {
-    const nodes = keptNodes(tree);
-    const originals = keptNodes(typed);
+function takesOnlyMarkupInNames(tree: MarkdownNode, typed: MarkdownNode, ranges: readonly TextRange[]): boolean {
+    const elements = elementsOf(tree);
+    const originals = elementsOf(typed);
 
-    const same = (node: MarkdownNode, original: MarkdownNode | undefined): boolean =>
-        node.type === original?.type &&
-        node.position?.start.offset === original.position?.start.offset &&
-        node.position?.end.offset === original.position?.end.offset;
-
-    if (nodes.length !== originals.length || !nodes.every((node, index) => same(node, originals[index]))) {
+    if (![...elements, ...originals].every(hasPosition)) {
         return false;
     }
 
-    for (const [index, node] of nodes.entries()) {
-        // The text of a tag is drawn as text, so the chips in it stay covered until they are put back.
-        const { children: _children, position: _position, value: _value, ...words } = originals[index]!;
-        Object.assign(node, words);
+    const isInName = ({ position }: MarkdownNode): boolean => ranges.some(({ from, to }) => from <= position!.start.offset! && position!.end.offset! <= to);
+    let next = 0;
+
+    for (const original of originals) {
+        const node = elements[next];
+
+        if (node !== undefined && isSame(node, original)) {
+            // The text of a tag is drawn as text, so the chips in it stay covered until they are put back.
+            const { children: _children, position: _position, value: _value, ...words } = original;
+            Object.assign(node, words);
+            next += 1;
+        } else if (!isInName(original)) {
+            return false;
+        }
     }
 
-    return true;
-}
-
-/* Whether the labels of files draw the same pills in both texts, which a row that numbers its files counts on. */
-function samePills(covered: string, typed: string, { imageCount, fileCount }: SourceChipOptions): boolean {
-    const [pills, originals] = [covered, typed].map((text) => messagePills(text, { images: imageCount, files: fileCount })) as [MessagePill[], MessagePill[]];
-
-    return pills.length === originals.length && pills.every(({ kind, n }, index) => kind === originals[index]!.kind && n === originals[index]!.n);
-}
-
-/* Whether some part of a stand-in stands in the tree without the rest of it, so its chip cannot be put back. */
-function holdsPartOfChip(node: MarkdownNode, chips: CoveredText['chips'], pattern: RegExp): boolean {
-    return (
-        Object.values(node).some((value) => typeof value === 'string' && [...value.replace(pattern, '')].some((char) => chips.has(char))) ||
-        (node.children?.some((child) => holdsPartOfChip(child, chips, pattern)) ?? false)
-    );
+    return next === elements.length;
 }
 
 /* The text of a node cut into its chips and the text around them. */
@@ -194,7 +183,7 @@ function uncover(parent: MarkdownNode, chips: CoveredText['chips'], pattern: Reg
  * before Markdown turns `&#50;` into `2` or takes the `*` out of a name. The labels of files become
  * chips here as well, before the text nodes lose the source offsets `remarkImageChips` reads.
  *
- * A message whose links, tables or pills would change with its names covered is parsed as it was typed, and
+ * Where covering changes more than the markup inside a name, the text is parsed as it was typed and
  * `rehypeChips` finds its references in what Markdown left. It may show another view, but never loses text.
  */
 export function remarkSourceChips(this: Processor, options: SourceChipOptions) {
@@ -207,26 +196,23 @@ export function remarkSourceChips(this: Processor, options: SourceChipOptions) {
         source = document;
         covered = coverChips(document, options);
 
-        if (covered === null || covered.pattern === null) {
-            return parse(document, file);
+        const typed = parse(document, file);
+
+        if (covered === null || covered.ranges.length === 0) {
+            return typed;
         }
 
         const tree = parse(covered.text, file);
-        const typed = MAY_HOLD_KEPT.test(document) ? parse(document, file) : null;
 
-        if (
-            (typed === null || takeKept(tree as MarkdownNode, typed as MarkdownNode)) &&
-            !holdsPartOfChip(tree as MarkdownNode, covered.chips, covered.pattern) &&
-            samePills(covered.text, document, options)
-        ) {
-            source = covered.text;
+        if (!takesOnlyMarkupInNames(tree as MarkdownNode, typed as MarkdownNode, covered.ranges)) {
+            covered = null;
 
-            return tree;
+            return typed;
         }
 
-        covered = null;
+        source = covered.text;
 
-        return typed ?? parse(document, file);
+        return tree;
     };
 
     return (tree: MarkdownNode, file: { data: object }) => {
@@ -238,7 +224,7 @@ export function remarkSourceChips(this: Processor, options: SourceChipOptions) {
 
         Object.assign(file.data, { hasReferences: true } satisfies ChipNotes);
 
-        if (covered.pattern !== null) {
+        if (covered.ranges.length > 0) {
             uncover(tree, covered.chips, covered.pattern);
         }
     };

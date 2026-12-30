@@ -65,7 +65,9 @@ describe('the chips of a sent message', () => {
         ['a list and a quote', '- #Plan *draft*\n\n> #Plan', [plan, draft], ['draft', 'plan']],
         ['a tag', '<b> #Plan *draft* </b>', [plan, draft], ['draft']],
         ['a block of HTML', '<div>\n#Plan *draft*\n</div>', [plan, draft], ['draft']],
-        ['a pipe in a name in a table', '| a |\n| --- |\n| #In|out |', [{ id: 'pipe', name: 'In|out' }], ['pipe']]
+        ['a tag in a name', 'Sort the #List<T> first', [{ id: 'list', name: 'List<T>' }], ['list']],
+        ['a link by reference in a name', 'See #Notes [x]\n\n[x]: https://example.com', [{ id: 'notes', name: 'Notes [x]' }], ['notes']],
+        ['an address in a name', 'See #Fix https://example.com/a_b now', [{ id: 'fix', name: 'Fix https://example.com/a_b' }], ['fix']]
     ];
 
     test.each(cases)('are those of the composer with %s', (_name, text, references, expected) => {
@@ -93,7 +95,7 @@ describe('the chips of a sent message', () => {
 
     const odd: Picks = {
         mentions: ['app/[id]/page.tsx', 'docs/my plan.md', 'src/a)b.ts'],
-        references: ['Plan', 'Plan 2', 'Plan (v2)', 'Plan(', 'Plan [draft]', 'Plan) 2', 'Plan "draft"', 'Plan "', 'In|out', 'a-->b'].map((name) => ({
+        references: ['Plan', 'Plan 2', 'Plan (v2)', 'Plan(', 'Plan [draft]', 'Plan) 2', 'Plan "draft"', 'Plan "', 'In|out', 'A | No', 'a-->b'].map((name) => ({
             id: name,
             name
         }))
@@ -122,7 +124,10 @@ describe('the chips of a sent message', () => {
         '[Plan]( #Plan "draft" )',
         '[a](https://example.com " #Plan &amp; more")',
         '<!-- #a-->b -->',
-        '| #In|out |\n| - |\n| a | b |'
+        '| #In|out |\n| - |\n| a | b |',
+        '| a | b | c |\n| - | - | - |\n| #A | No | yes | 3 |',
+        'See #Plan and #Plan.team@example.com',
+        '[ #Plan and #Plan.team@example.com'
     ])('change no link, picture or table, and lose no word: %s', (text) => {
         const drawn = html(text, odd);
         const plain = html(text, {});
@@ -131,6 +136,16 @@ describe('the chips of a sent message', () => {
         expect(addresses(linked(drawn))).toEqual(addresses(linked(plain)));
         expect(wordsOf(drawn)).toBe(wordsOf(plain));
         expect(drawn).not.toMatch(/[\uE000-\uF8FF]|%EE|%EF/i);
+    });
+
+    test.each([
+        ['Calculate 3*$release*4, then use $release', '3*'],
+        ['foo*$release*', 'foo*']
+    ])('keep the characters around a skill that are no emphasis: %s', (text, kept) => {
+        const markup = html(text, { skills: ['release'] });
+
+        expect(markup).toContain(kept);
+        expect(markup).not.toContain('<em>');
     });
 
     test('are found after Markdown in a message whose links would change', () => {
