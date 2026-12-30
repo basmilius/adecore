@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentKind, ChatFileChange, ChatQuestion, ChatTurnLimit, RuntimeMode } from '@adecore/agent-contracts';
+import { mcpOutcomeOf, type AgentKind, type ChatFileChange, type ChatQuestion, type ChatTurnLimit, type RuntimeMode } from '@adecore/agent-contracts';
 import { diffLines, type Change } from '@adecore/merge';
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
@@ -1061,6 +1061,11 @@ export function toolRow(
 }
 
 function toolOutput(tool: ToolState): string | null {
+    // Only the envelope can still tell a reader that nobody knows how the call ended.
+    if (mcpOutcomeOf(tool.rawOutput) === 'unknown') {
+        return JSON.stringify(tool.rawOutput);
+    }
+
     if (tool.text.length > 0) {
         return tool.text.join('\n');
     }
@@ -1094,17 +1099,13 @@ function commandStreams(raw: Record<string, unknown>): string | null {
 }
 
 /*
- * Whether the output of a call the agent calls completed says it failed: an MCP result with `isError`, or a command
+ * Whether the output of a call the agent calls completed says it failed: the envelope of an MCP answer, or a command
  * that ended on another exit code than 0, as agy reports it.
  */
 function endedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
-    if (!isRecord(tool.rawOutput)) {
-        return false;
-    }
+    const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
 
-    const exitCode = tool.kind === 'execute' ? tool.rawOutput.exit_code : null;
-
-    return tool.rawOutput.isError === true || (typeof exitCode === 'number' && exitCode !== 0);
+    return mcpOutcomeOf(tool.rawOutput) === 'failed' || (typeof exitCode === 'number' && exitCode !== 0);
 }
 
 /* What an agent asks permission for, in the plain form the backend judges it by. */

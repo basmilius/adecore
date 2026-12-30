@@ -1,4 +1,4 @@
-import { toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
+import { mcpOutcomeOf, toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { patchCounts } from './patch-counts';
 import { toolEntry } from './tool-catalog';
@@ -161,14 +161,9 @@ function jsonObjectOf(output: string | null): Record<string, unknown> | null {
     }
 }
 
-/*
- * Whether the envelope around an answer says the call failed, which an agent may do on a call it reports as
- * completed. `toolResultText` leaves that out. Any outcome of Grok's envelope but `OkayOutput` counts as failed.
- */
-export function answerFailed(output: string | null): boolean {
-    const answer = jsonObjectOf(output);
-
-    return answer !== null && (answer.isError === true || (answer.type === 'MCP' && isRecord(answer.output) && !('OkayOutput' in answer.output)));
+/* Whether nothing in the envelope around an answer, which `toolResultText` leaves out, puts in doubt that the call went well. */
+export function answeredWell(output: string | null): boolean {
+    return mcpOutcomeOf(jsonObjectOf(output)) === 'ok';
 }
 
 const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);

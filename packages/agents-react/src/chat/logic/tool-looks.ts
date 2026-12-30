@@ -2,7 +2,7 @@ import { clipText, type ChatThinkingItem, type ChatToolItem } from '@adecore/age
 import { isRecord } from '@adecore/utils/record';
 import type { ToolLook, ToolLookMatch, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
-import { answerFailed, toolResultText } from './tools';
+import { answeredWell, toolResultText } from './tools';
 
 // A folded value keeps this many characters of what it says.
 export const FOLD_LENGTH = 40;
@@ -157,10 +157,10 @@ function detailOf(match: ToolLookMatch, input: Readonly<Record<string, unknown>>
 
 /*
  * An answer that is cut off may leave out a task or a warning, and the host gets the text of an answer without the
- * envelope that says it failed, so it is asked about neither.
+ * envelope that says how it ended, so it is asked about neither.
  */
 function openedTasksOf(item: ChatToolItem, look: ToolLook, call: McpCall): readonly string[] {
-    if (item.state !== 'done' || item.outputRef !== undefined || answerFailed(item.output)) {
+    if (item.state !== 'done' || item.outputRef !== undefined || !answeredWell(item.output)) {
         return [];
     }
 

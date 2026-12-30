@@ -1201,10 +1201,11 @@ describe('a call that opened tasks', () => {
         }
     });
 
-    test('keeps its line when the envelope of its answer says it failed, whatever the host reads in the text', () => {
+    test('keeps its line when the envelope of its answer does not say it went well, whatever the host reads in the text', () => {
         const failed = [
             { content: [{ type: 'text', text: start.output }], isError: true },
-            { type: 'MCP', output: { ErrorOutput: start.output } }
+            { type: 'MCP', output: { ErrorOutput: start.output } },
+            { type: 'MCP', output: { PartialOutput: start.output } }
         ];
 
         for (const envelope of failed) {

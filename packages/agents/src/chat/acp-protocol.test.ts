@@ -890,6 +890,22 @@ describe('an update of a tool call', () => {
         expect(state('other', { exit_code: 1 })).toBe('done');
     });
 
+    test("the outcome in Grok's envelope counts beside content the call shows", () => {
+        const ended = (output: unknown) => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Grok'));
+            const content = [{ type: 'content', content: { type: 'text', text: 'task\tt1' } }];
+            const rawOutput = { type: 'MCP', tool_name: 'agent_start', server_name: 'host', output };
+            const update = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'use_tool', kind: 'other', status: 'completed', content, rawOutput };
+
+            return protocol.update('s', { sessionId: 's', update }).find((event) => event.type === 'tool.done');
+        };
+
+        expect(ended({ ErrorOutput: 'task\tt1' })).toMatchObject({ state: 'error', output: 'task\tt1' });
+        expect(ended({ OkayOutput: 'task\tt1' })).toMatchObject({ state: 'done', output: 'task\tt1' });
+        // An outcome nobody knows is not shown as failed, and its envelope goes along for whoever has to know it ended well.
+        expect(ended({ PartialOutput: 'task\tt1' })).toMatchObject({ state: 'done', output: expect.stringContaining('PartialOutput') });
+    });
+
     test('a completed call whose MCP result says it failed is a failed one', () => {
         const state = (update: Record<string, unknown>): unknown => {
             const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
