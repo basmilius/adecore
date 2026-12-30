@@ -523,6 +523,27 @@ describe('the page of a table', () => {
         });
     });
 
+    test('names three columns of a conflict and compares them all', async () => {
+        const names = ['street', 'zip', 'city', 'country', 'phone'];
+        const columns = [customers.columns[0]!, ...names.map((name) => ({ ...customers.columns[1]!, name }))];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows({ ...pageOf([[1, ...names]]), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })) });
+
+        for (const name of names) {
+            await edit(name, `my ${name}`);
+        }
+
+        recorded.respond('cell', ({ column }) => ({ value: `their ${column}` }));
+        await rowsChanged();
+        await submit();
+        await waitFor(() =>
+            expect(text()).toContain("changed in the meantime: street = 'their street', zip = 'their zip', city = 'their city', 2 more columns.")
+        );
+
+        await click(byText('button', 'Compare'));
+        expect(findAll('[role=dialog] h3').map((heading) => heading.textContent)).toEqual(names);
+    });
+
     describe('with a preview of a value', () => {
         const cut = pageOf([[1, { kind: 'longText', preview: 'cut', length: 5 }]]);
 

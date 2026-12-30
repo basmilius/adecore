@@ -288,6 +288,8 @@ export default {
             edits_other: 'Je {{formatted}} bewerkingen staan er nog.',
             updated: 'Bijgewerkt door {{name}}, {{time}}',
             conflict: 'Er is niets opgeslagen. Rij {{row}} is intussen gewijzigd: {{values}}.',
+            moreColumns_one: 'nog {{formatted}} kolom',
+            moreColumns_other: 'nog {{formatted}} kolommen',
             useTheirs: 'Hun waarde gebruiken',
             keepMine: 'Mijn waarde houden',
             compare: 'Vergelijken',

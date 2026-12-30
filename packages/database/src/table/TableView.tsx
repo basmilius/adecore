@@ -29,7 +29,7 @@ import {
     useDatabaseSelectionAction,
     useDatabaseStorage
 } from '../client-context.ts';
-import { DatabaseRequestError, type Connection } from '../client/types.ts';
+import { DatabaseRequestError, type Connection, type SchemaChange } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
 import { isPreview } from '../grid/display.ts';
@@ -148,6 +148,9 @@ const MENU_VALUE_LENGTH = 40;
 
 const DUPLICATE_ROWS = shortcut('Mod+D');
 
+/* How often a submit reads the edited cells while the table changes under it. After that the last read counts, or a table that never rests could not be submitted to. */
+const MAX_CONFLICT_CHECKS = 3;
+
 /*
  * The rows of one table: read a page at a time, filtered and sorted with SQL a person types, and
  * editable in place. Changes pile up as pending and go to the server together on Submit.
@@ -222,6 +225,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // What changed since the page on screen was read. It stays until another page is there, since a reload may fail.
     const [outside, setOutside] = useState<OutsideChange | null>(null);
     const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
+    // A change of the shape nobody decided about yet: whether the page is read again depends on the edits there are once it is rendered.
+    const [newShape, setNewShape] = useState<Pick<SchemaChange, 'by'> | null>(null);
     // Who changed the shape the next page shows. It says so only once that page is there, since the reload may fail.
     const [reloadedFor, setReloadedFor] = useState<{ name: string; at: number } | null>(null);
     // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
@@ -361,12 +366,22 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         forgetCount();
         tablePage.expireStructure();
         setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
+        setNewShape({ by: change.by });
+    });
 
+    const showNewShape = useStableCallback(({ by }: Pick<SchemaChange, 'by'>): void => {
         if (unsaved === 0 && !isTyping()) {
-            setReloadedFor(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
+            setReloadedFor(by === undefined ? null : { name: by.name, at: Date.now() });
             tablePage.reload();
         }
     });
+
+    // An edit made in the same moment as the change is rendered by now, so it is not thrown away with the page.
+    useEffect(() => {
+        if (newShape !== null) {
+            showNewShape(newShape);
+        }
+    }, [newShape, showNewShape]);
 
     useRowsChange(connection.id, schema, table, (change) => {
         outsideChanges.current++;
@@ -415,6 +430,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         reverts.current++;
         setPending(emptyPending);
         setSelected(NO_KEYS);
+        setConflicts(null);
     };
 
     /*
@@ -455,6 +471,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const showPageAt = (nextOffset: number, before: readonly number[] = []): void => {
         setOffset(Math.max(0, nextOffset));
         setWalked(before);
+        // A person asked for this page, so it is not the answer to a change of the shape.
+        setReloadedFor(null);
     };
 
     /* A change that leaves the SQL alone only remembers the filters and keeps the page. */
@@ -900,15 +918,17 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 const edited = { schema, table, structure, loaded, pending: submitted };
                 let checked: number;
                 let found: EditConflict[];
+                let checks = 0;
 
                 do {
+                    checks++;
                     checked = outsideChanges.current;
                     found = await findEditConflicts(session, edited, { signal: checking.signal });
 
                     if (checking.signal.aborted) {
                         return;
                     }
-                } while (checked !== outsideChanges.current);
+                } while (checked !== outsideChanges.current && checks < MAX_CONFLICT_CHECKS);
 
                 const open = found.filter((conflict) => !isSettled(conflict, settled));
 

@@ -18,6 +18,9 @@ const NAME = '\u0000';
 // Enough to recognize a value by, while a whole text or file would push the table out of view.
 const SHOWN_CHARACTERS = 80;
 
+// The banner stays about one line long, however many columns two people changed. Compare shows them all.
+const SHOWN_COLUMNS = 3;
+
 // Two long values are shown from a little before where they part, a piece at a time.
 const SHARED_CHARACTERS = 200;
 const COMPARED_CHARACTERS = 100_000;
@@ -95,12 +98,15 @@ export function ConflictBanner({ conflict, mine, onUseTheirs, onKeepMine }: Conf
     const { t } = useTranslation('database');
     const [comparing, setComparing] = useState(false);
     const theirs = Object.entries(conflict.theirs).map(([column, value]) => ({ column, value, text: valueText(value) }));
-    const values = theirs.map(({ column, text }) => `${column} = ${shorten(text, SHOWN_CHARACTERS)}`).join(', ');
+    const shown = theirs.slice(0, SHOWN_COLUMNS).map(({ column, text }) => `${column} = ${shorten(text, SHOWN_CHARACTERS)}`);
+    const left = theirs.length - shown.length;
+    const values = [...shown, ...(left === 0 ? [] : [t('table.outside.moreColumns', { count: left, formatted: formatNumber(left) })])].join(', ');
+    const cut = left > 0 || theirs.some(({ column, text }) => text.length > SHOWN_CHARACTERS || comparedText(mine[column]).length > SHOWN_CHARACTERS);
     const row = describeKey(conflict.key);
 
     return (
         <Banner icon={CircleAlert} tone="error" message={t('table.outside.conflict', { row, values })} className="shrink-0 pt-2">
-            {theirs.some(({ column, text }) => text.length > SHOWN_CHARACTERS || comparedText(mine[column]).length > SHOWN_CHARACTERS) && (
+            {cut && (
                 <Button size="xs" onClick={() => setComparing(true)}>
                     {t('table.outside.compare')}
                 </Button>

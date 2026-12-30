@@ -288,6 +288,8 @@ export default {
             edits_other: 'Your {{formatted}} edits are still here.',
             updated: 'Updated by {{name}}, {{time}}',
             conflict: 'Nothing was saved. Row {{row}} changed in the meantime: {{values}}.',
+            moreColumns_one: '{{formatted}} more column',
+            moreColumns_other: '{{formatted}} more columns',
             useTheirs: 'Use theirs',
             keepMine: 'Keep mine',
             compare: 'Compare',

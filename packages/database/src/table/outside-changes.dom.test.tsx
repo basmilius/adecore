@@ -100,6 +100,43 @@ describe('a table that changes outside the view', () => {
         expect(page()).not.toContain('Order totals');
     });
 
+    test.each([
+        ['names nobody for two authors with the same name', { id: 'b', name: 'Order totals' }, 'The table changed.'],
+        ['goes on naming one author under a new name', { id: 'a', name: 'Invoices' }, 'Invoices changed rows here 2 times']
+    ])('%s', async (_, next, message) => {
+        await rowsChanged({ ...here, by: { id: 'a', name: 'Order totals' } });
+        await rowsChanged({ ...here, by: next });
+        expect(page()).toContain(message);
+    });
+
+    test('keeps an edit made in the same moment as the shape changes', async () => {
+        const before = reads();
+
+        await perform(() => {
+            byLabel('Add row').click();
+            client.notifySchemaChange({ ...here, by });
+        });
+
+        expect(reads()).toBe(before);
+        expect(page()).toContain('Order totals changed this table. Your edit is still here.');
+    });
+
+    test('calls no page updated that a person asked for with a new filter', async () => {
+        let release = (): void => undefined;
+        held = new Promise((resolve) => (release = resolve));
+        await shapeChanged();
+        recorded.respond('rows', () => ({ columns: [{ name: 'id', type: 'INTEGER', kind: 'integer' }], rows: [[7]], hasMore: false, elapsedMs: 0 }));
+        const command = findAll('input')[0] as HTMLInputElement;
+        await focus(command);
+        await type(command, 'id > 6');
+        await press(command, 'Enter');
+        held = null;
+        await perform(release);
+
+        await waitFor(() => expect(cellWith('7')).toBeDefined());
+        expect(find('footer').textContent).not.toContain('Updated by');
+    });
+
     test('reads a page again that was still on its way, without a message', async () => {
         const before = reads();
         let release = (): void => undefined;
@@ -483,6 +520,27 @@ describe('a table that changes outside the view', () => {
             await waitFor(() => expect(reads()).toBeGreaterThan(before));
             await waitFor(() => expect(cellWith('Ada')).toBeDefined());
             expect(applied()).toEqual([]);
+        });
+
+        test('is saved after three checks of a table that never stops changing', async () => {
+            let checks = 0;
+            await rowsChanged();
+
+            recorded.respond('cell', ({ key }) => {
+                // Each check reads both rows, and the table changes again during every one of them.
+                checks += key.id === 1 ? 1 : 0;
+                client.notifyRowsChange({ ...here, by });
+
+                if (checks > 10) {
+                    throw new Error('The check never ends.');
+                }
+
+                return { value: key.id === 1 ? 'Ada' : 'Linus' };
+            });
+
+            await submit();
+            await waitFor(() => expect(applied()).toHaveLength(1));
+            expect(checks).toBe(3);
         });
 
         test('reads no cell again when nobody said the table changed', async () => {
