@@ -185,6 +185,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
     ]),
     group('Hooks', [
         ['useAsyncAction', '/ui/hooks/use-async-action'],
+        ['useCameraWheel', '/ui/hooks/use-camera-wheel'],
         ['useColumnResize', '/ui/hooks/use-column-resize'],
         ['useContentSize', '/ui/hooks/use-content-size'],
         ['useNow', '/ui/hooks/use-now'],

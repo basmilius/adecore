@@ -187,6 +187,15 @@ export {
 } from './toast-store.ts';
 
 export { useAsyncAction, type AsyncAction } from './useAsyncAction.ts';
+export {
+    createCameraWheel,
+    type CameraWheel,
+    type CameraWheelOptions,
+    type PanZoomCamera,
+    type SurfacePoint,
+    type WheelInput
+} from './camera-wheel/camera-wheel.ts';
+export { useCameraWheel } from './camera-wheel/use-camera-wheel.ts';
 export { clampColumnSize, useColumnResize, type ColumnEdge, type ColumnResize, type ColumnResizeOptions } from './useColumnResize.ts';
 export { useContentSize, type ContentSize } from './useContentSize.ts';
 export { useMeasuredWidth } from './useMeasuredWidth.ts';
