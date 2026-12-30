@@ -439,6 +439,7 @@ export {
     type OpenWords,
     type UnknownWord
 } from './tolerance.ts';
+export { mcpOutcomeOf } from './mcp-outcome.ts';
 export { type ToolFileEdit, type ToolFileEditPiece, toolFileEdit } from './tool-edits.ts';
 export {
     UsageProviderSchema,

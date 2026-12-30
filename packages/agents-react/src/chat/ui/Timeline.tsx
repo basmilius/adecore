@@ -44,7 +44,7 @@ import {
 } from '../logic/scrubber';
 import { steeredRows } from '../logic/steered-messages';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself } from '../logic/timeline';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself, taskCallsOf } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
@@ -820,7 +820,14 @@ export function Timeline({
             return;
         }
 
-        const index = rowOfTick(rows, seeking.itemId, items, order);
+        const taskRow =
+            items && order
+                ? taskCallsOf(
+                      order.map((id) => items[id]!),
+                      host.toolLooks
+                  ).get(seeking.itemId)
+                : undefined;
+        const index = rowOfTick(rows, taskRow ?? seeking.itemId, items, order);
 
         if (index !== -1) {
             setSeeking(null);
@@ -856,7 +863,7 @@ export function Timeline({
 
         setSeeking(null);
         seeking.options?.onMissing?.();
-    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory, host.toolLooks]);
 
     /*
      * A jump ends with the page it waited for, or the next change of the thread would run it long after

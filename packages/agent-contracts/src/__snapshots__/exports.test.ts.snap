@@ -263,6 +263,7 @@ exports[`the public API . exports these names 1`] = `
   "injectVisualBootstrap",
   "isChatImage",
   "lossyItems",
+  "mcpOutcomeOf",
   "messageLine",
   "messageParts",
   "notResumedNote",

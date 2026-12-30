@@ -2,7 +2,7 @@ import { clipText, type ChatThinkingItem, type ChatToolItem } from '@adecore/age
 import { isRecord } from '@adecore/utils/record';
 import type { ToolLook, ToolLookMatch, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
-import { toolResultText } from './tools';
+import { answeredWell, toolResultText } from './tools';
 
 // A folded value keeps this many characters of what it says.
 export const FOLD_LENGTH = 40;
@@ -26,6 +26,8 @@ interface McpCall {
 interface ToolLookRun extends LookRun {
     readonly look: ToolLook;
     readonly call: McpCall;
+    /* The tasks the host says the call opened; empty for a call that keeps its line. */
+    readonly openedTasks: readonly string[];
 }
 
 const caches = new WeakMap<readonly ToolLook[], WeakMap<ChatToolItem, ToolLookRun | null>>();
@@ -153,6 +155,18 @@ function detailOf(match: ToolLookMatch, input: Readonly<Record<string, unknown>>
     return { detail, words };
 }
 
+/*
+ * An answer that is cut off may leave out a task or a warning, and the host gets the text of an answer without the
+ * envelope that says how it ended, so it is asked about neither.
+ */
+function openedTasksOf(item: ChatToolItem, look: ToolLook, call: McpCall): readonly string[] {
+    if (item.state !== 'done' || item.outputRef !== undefined || item.outcomeUnknown === true || !answeredWell(item.output)) {
+        return [];
+    }
+
+    return look.openedTasks?.({ tool: call.tool, input: call.input, state: item.state, output: call.output }) ?? [];
+}
+
 function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | null {
     const call = mcpCallOf(
         item,
@@ -168,6 +182,7 @@ function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | nul
     return {
         look,
         call,
+        openedTasks: openedTasksOf(item, look, call),
         label: match.label,
         group: match.group,
         ...detailOf(match, call.input),

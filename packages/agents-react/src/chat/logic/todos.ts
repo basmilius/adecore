@@ -2,6 +2,7 @@ import type { ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { TodoItem } from '../../host/timeline-row';
+import { parentOf } from './parent-call';
 
 function stateOf(status: unknown): TodoItem['state'] {
     if (status === 'completed') {
@@ -38,7 +39,7 @@ interface TodoList {
  */
 export function todoListOf(turnItems: readonly ChatThreadItem[]): TodoList | null {
     const updates = turnItems.flatMap((item) => {
-        const todos = item.kind === 'tool' && !item.parentToolUseId ? todosOf(item) : null;
+        const todos = item.kind === 'tool' && parentOf(item) === null ? todosOf(item) : null;
 
         return item.kind === 'tool' && todos !== null ? [{ tool: item, todos }] : [];
     });

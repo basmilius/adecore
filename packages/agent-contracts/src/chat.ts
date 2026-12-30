@@ -708,6 +708,8 @@ export const ChatToolItemSchema = z.object({
     state: ChatToolStateSchema,
     // Set on a call in `error` that was cut off by a stop, the end of its turn or a process that ended, not one that failed.
     stopped: z.boolean().optional(),
+    // Set on a call in `done` whose agent reported an outcome the host does not know (`mcpOutcomeOf`), so nothing says it went well.
+    outcomeUnknown: z.boolean().optional(),
     // Set for a tool call made by a subagent, with the id of the Task call that spawned it.
     parentToolUseId: z.string().nullable(),
     progress: ChatToolProgressSchema.optional(),

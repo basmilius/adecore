@@ -110,10 +110,36 @@ A call of `site_deploy` reads `Deploy Site deploy site=Website message="Ship it"
 - Every CLI's shape matches: `mcp__deploy__site_deploy`, `deploy/site_deploy`, a Grok `use_tool` call that names `deploy__site_deploy`, and an ACP call of an agent that marks no server, titled `deploy__site_deploy`, `deploy_site_deploy` or `deploy-site_deploy`. `mcpCallOf(item, servers)` reads the server, the tool and its arguments out of any of them, with the answer taken out of the envelope a CLI wraps it in.
 - A name that says its server wins over a title: `mcp__other__write` titled `deploy-site_deploy` is no call of `deploy`. The timeline tries the servers longest name first, so `mcp__deploy__site__push` goes to a server `deploy__site` before `deploy`. A title only counts on a generic ACP row (`Tool`, or a `Read` without a `file_path`).
 - `group`, `sentence` and `sent` work as they do for a `CommandLook`. `sent` gets the tool, its input, its state and its answer.
+- `openedTasks` names the tasks a call opened, so the call gives way to their rows. See [Calls that open tasks](#calls-that-open-tasks).
 - `runCard` draws a run of calls as one card of your own instead of a line for each, such as everything an agent did in one window. See [A run as one card](#a-run-as-one-card).
 - A shell line goes to `commandLooks` first. `lookRunOf(item, commandLooks, toolLooks)` returns what a row draws for either.
 - `describe` returns a `ToolLookMatch`, and `sent` gets a `ToolLookCall`. `mcpCallOf` returns the call read out of an item. A `Look` is either kind of look.
 - `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the line for a run of calls: "4 files, 2 commands", or the `sentence` of a look all of them are runs of. In a mixed run each look's sentence stands between the counts, so keep it as short as they are.
+
+### Calls that open tasks
+
+A tool of yours that hands work to another agent would take two lines: the call, and the row of the task under it. Return the ids of the tasks a call opened from `openedTasks`, and the call draws no line and counts as no step. The ids are the ones you gave `taskRowId`.
+
+```tsx
+const CREW_SERVER: ToolLook = {
+    server: 'crew',
+    Mark: ({ size }) => <UsersIcon size={size} />,
+    describe: (tool) => ({ label: tool }),
+    openedTasks: ({ tool, output }) => {
+        const lines = (output ?? '').split('\n');
+
+        if (tool !== 'start' || lines.some((line) => line.startsWith('warning '))) {
+            return null;
+        }
+
+        return lines.filter((line) => line.startsWith('task ')).map((line) => line.slice(5));
+    }
+};
+```
+
+- Return `null` for a call that opened nothing, such as one that lists tasks or was refused, and for an answer with something a person has to see. Those calls keep their line.
+- A call also keeps its line while it runs, when it failed (also when only the envelope of the MCP answer says so), when its answer is cut off (`outputRef`), and until every task it opened has a row below it in the same turn. Without `openedTasks` every call keeps its line.
+- `jumpToTimelineItem` with the id of such a call lands on the row of its first task. `taskCallsOf(items, toolLooks)` from `@adecore/agents-react/chat` gives these calls as a map from the id of the call to the id of that row, so a find of your own can leave the call out or point it at the row.
 
 ### A run as one card
 

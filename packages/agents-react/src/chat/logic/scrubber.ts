@@ -2,6 +2,7 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
+import { parentOf } from './parent-call';
 import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
 import { todosOf } from './todos';
 
@@ -138,7 +139,7 @@ function drawsWithin(row: TimelineRow, id: string): boolean {
 
 /* The row of the to-do list that `item` updated, or -1. The timeline draws one list per chunk of the thread. */
 function rowOfTodos(rows: readonly TimelineRow[], item: ChatThreadItem, items: Readonly<Record<string, ChatThreadItem>>, order: readonly string[]): number {
-    if (item.kind !== 'tool' || item.parentToolUseId || todosOf(item) === null) {
+    if (item.kind !== 'tool' || parentOf(item) !== null || todosOf(item) === null) {
         return -1;
     }
 
