@@ -108,6 +108,23 @@ test('a sent message keeps its chip in the sentence after a rename, and says whi
     ] as never);
 });
 
+test('a sent message with one view name twice, the second numbered, shows both views', () => {
+    const item = {
+        id: 'ask',
+        kind: 'user',
+        turnId: 'turn',
+        createdAt: 0,
+        text: 'Compare #General with #General 2',
+        chats: ['chat-a', 'chat-b'],
+        referenceNames: { 'chat-a': 'General', 'chat-b': 'General 2' }
+    } as unknown as ChatThreadItem;
+
+    expect(drawn([item], (row) => <UserRow chatId="chat" item={row} />)).toEqual([
+        ['reference', 'chat-a', 'General'],
+        ['reference', 'chat-b', 'General']
+    ]);
+});
+
 test('a reply spells a view or node as #Name, and that chip opens it like a chip a person picked', async () => {
     const opened: string[] = [];
 

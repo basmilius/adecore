@@ -48,7 +48,7 @@ Pass `footer` to draw it as the composer's card, with that row under the text. [
 
 `onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. `quotes` says which parts of the text quote a reply and which answer it. Paths and skill names stay in the text too; the lists are what the thread draws as chips. `referenceNames` says how the text spells each of `chats` and `references`, by id, so send it along: without it the thread goes by the current names, so the chip of a numbered `#Plan 2` can point to the wrong view, the one that is called `Plan`, or be missing. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
 
-A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text, where a reply's `[Name](#id)` reads `#Name`. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
+A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text, where a reply's `[Name](#id)` reads `#Name`. Pasting it back restores the chips while the plain text is unchanged, and numbers a name as a [pick](#pickers-and-pasting) does. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 
 When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of what became of the message, a `ChatSendAnswer`: a `ChatSendOutcome`, or the older `true` and `false`.
 
@@ -135,6 +135,8 @@ import { GoalPill } from '@adecore/agents-react/chat/ui';
 ## Pickers and pasting
 
 `@` searches files through the host's `searchFiles` and lists the chats of `useReferableChats` above them. `$` lists the CLI's skills. A sigil opens a picker only at the start of a word, and `$` also after the `*` of bold or italic text (`**$review**`).
+
+A view, node or chat picked with `#` gets a number when the draft points at another one of that name: `#Plan`, then `#Plan 2`. A pasted reference gets one by the same rule, and [`joinDrafts`](/agents-react/guide/persistence) uses it too. The number stands in the text and in `referenceNames`. What the draft already points at keeps its name, also when it is pasted once more. So does a reference whose chip was deleted, until the draft is sent or replaced, since an undo can bring that chip back. Where the words behind a pasted name would make it the name of another view, it gets a new name, or stays as words when its old one is still in use. A copied reference pasted right against a word, a chip or a sign gets a space there, so it is a chip at once; plain text is pasted as it is.
 
 A host's `useSkills(scopeId, chatId)` adds skills of its own above the CLI's, each a `HostSkill`: the `name` the text holds as `$name`, the `title` a person reads, a `description` for the hint and an `AgentMark` as its `icon`. Typing after `$` finds one by its title or its name. Its chip shows the title under that mark, while the text, the send, a copy and a paste keep `$name`. The send lists it in `skills` like any other; leave its name out of what the CLI runs with the agents host's `hostSkillsFor`. While the list is empty, loading or failed, `$` shows the CLI's skills alone.
 

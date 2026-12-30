@@ -12,8 +12,9 @@ import { useReportedModelsByProvider } from '../../../state/chats';
 import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
 import { referenceSuggestions, referenceTokens } from '../../chat-references';
-import type { ChatDraft } from '../../drafts';
+import { namesInPlace, type ChatDraft } from '../../drafts';
 import { usableSlashCommands } from '../../guards';
+import { rewritten } from '../../image-refs';
 import {
     chipRanges,
     findMentionQuery,
@@ -424,20 +425,37 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        const { start } = referenceQuery;
+        const { at } = rewritten(text, [{ from: start, to: start + 1 + referenceQuery.query.length }], () => `#${item.name} `);
+
+        const { tokens } = namesInPlace(
+            {
+                text: result.text,
+                mentions: draft.mentions,
+                skills: pickedSkills,
+                quotes: quotes.map(({ from, to }) => ({ from: at(from), to: at(to) }))
+            },
+            { from: start, to: start + 1 + item.name.length },
+            [{ id: item.id, name: item.name }],
+            referenceChips
+        );
+
+        const name = tokens[0]?.name ?? item.name;
+        const named = insertReference(text, referenceQuery, name);
         const chat = item.kind === 'chat';
 
         const add = (ids: string[]): string[] => (ids.includes(item.id) ? ids : [...ids, item.id]);
 
         setDraft((current) => ({
             ...current,
-            text: result.text,
+            text: named.text,
             chats: chat ? add(current.chats) : current.chats,
             references: chat ? current.references : add(current.references),
-            referenceNames: { ...current.referenceNames, [item.id]: item.name }
+            referenceNames: { ...current.referenceNames, [item.id]: name }
         }));
 
         setReferenceQuery(null);
-        moveCaret(result.caret);
+        moveCaret(named.caret);
     };
 
     const chooseReferenceAt = (index: number): void => {

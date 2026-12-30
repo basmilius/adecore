@@ -1,18 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, type Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { uploadBytes } from '../../attachments';
-import { EMPTY_DRAFT } from '../../drafts';
+import { EMPTY_DRAFT, outgoingMessage } from '../../drafts';
 import { uploadKey } from '../../image-refs';
-import { CHIPS_CLIPBOARD_TYPE } from '../../mentions';
+import { CHIPS_CLIPBOARD_TYPE, type ReferenceToken } from '../../mentions';
 import {
     copiedFromEditor,
     copyWithChipsFromEditor,
+    dispatchPaste,
     IMAGE_PILLS_CLIPBOARD_TYPE,
     mayHoldChips,
     pastedChipsIn,
     pastePills,
+    pasteWithChips,
     readClipboardPills,
     withPastedChips,
     writeClipboardPills,
@@ -21,6 +23,7 @@ import {
 import { Draft, upload } from './image-draft.fixture.test';
 import { addImages, roomTaken } from './image-field';
 import { insertAtPlaceHeld, reservePlace } from './insert';
+import { quotesOf, setQuotes } from './quote-field';
 
 const choices: PasteChoices = {
     skills: ['review'],
@@ -29,6 +32,7 @@ const choices: PasteChoices = {
         { id: 'chat-plan', name: 'Plan', kind: 'chat', group: 'views' }
     ],
     referenced: [],
+    held: { mentions: [], skills: [], references: [] },
     mentions: true
 };
 
@@ -89,6 +93,152 @@ describe('withPastedChips', () => {
     test('a CLI that does not read @path keeps the paths as text', () => {
         const next = withPastedChips(EMPTY_DRAFT, { text: '', mentions: ['a.ts'], skills: [], references: [] }, { ...choices, mentions: false });
         expect(next.mentions).toEqual([]);
+    });
+});
+
+/* A view over a draft, for a paste that dispatches one transaction. */
+const viewOf = (draft: Draft) =>
+    ({
+        get state() {
+            return draft.state;
+        },
+        dispatch: (tr: Transaction) => void (draft.state = tr.state)
+    }) as unknown as EditorView;
+
+describe('the names a paste gets beside the ones the draft holds', () => {
+    const referables: PasteChoices['referables'] = [
+        { id: 'view-a', name: 'Plan', kind: 'canvas', group: 'views' },
+        { id: 'view-b', name: 'Plan B', kind: 'canvas', group: 'views' }
+    ];
+
+    const pasteInto = (text: string, held: ReferenceToken[], clip: string, copied: ReferenceToken[] | null, behind = '') => {
+        const draft = new Draft(text + behind, {});
+        draft.apply({ selection: { anchor: text.length } });
+        const chips = copied === null ? null : { text: clip, mentions: [], skills: [], references: copied };
+        const pasted = pasteWithChips(viewOf(draft), clip, chips, { ...choices, referables, held: { mentions: [], skills: [], references: held } });
+
+        return { text: draft.state.doc.toString(), references: pasted?.references, caret: draft.state.selection.main.head };
+    };
+
+    const copy = [{ id: 'view-c', name: 'Plan' }];
+    const plan = [{ id: 'view-a', name: 'Plan' }];
+
+    test.each([
+        ['', 'needs work', '#Plan needs work'],
+        ['and', '', 'and #Plan'],
+        ['a', 'b', 'a #Plan b'],
+        ['[image]', '[image]', '[image] #Plan [image]'],
+        ['#Other', '#Other', '#Other #Plan #Other'],
+        ['(', '(', '( #Plan ('],
+        ['-', '-', '- #Plan -'],
+        ['/', '/', '/ #Plan /'],
+        ['', '', '#Plan'],
+        ['see ', ' now', 'see #Plan now'],
+        ['see\n', '\nnow', 'see\n#Plan\nnow'],
+        ['see ', ')', 'see #Plan)'],
+        ['see ', '. Now', 'see #Plan. Now'],
+        ['`a', 'b`', '`a#Planb`']
+    ])('a copy between %j and %j leaves %j', (before, behind, text) => {
+        const pasted = pasteInto(before, [], '#Plan', copy, behind);
+        expect(pasted).toEqual({ text, references: copy, caret: text.indexOf('#Plan') + '#Plan'.length });
+
+        const numbered = pasteInto(before, plan, '#Plan', copy, behind);
+        expect(numbered.text).toBe(before.startsWith('`') ? text : text.replace('#Plan', '#Plan 2'));
+    });
+
+    test('only a reference at the edge of a copy gets a space', () => {
+        expect(pasteInto('a', [], 'x #Plan y', copy, 'b').text).toBe('ax #Plan yb');
+    });
+
+    test('a copy in code brings no name that words of the draft would read as', () => {
+        const pasted = pasteInto('#Plan now `', [{ id: 'view-a', name: 'Plan 2' }], '#Plan', copy, '`');
+        expect(pasted).toMatchObject({ text: '#Plan now `#Plan`', references: [] });
+    });
+
+    test('a space, a paste and a number are one step', () => {
+        const draft = new Draft('andthen', {});
+        draft.apply({ selection: { anchor: 3 } });
+        const chips = { text: '#Plan', mentions: [], skills: [], references: copy };
+        pasteWithChips(viewOf(draft), '#Plan', chips, { ...choices, held: { mentions: [], skills: [], references: plan } });
+        expect(draft.state.doc.toString()).toBe('and #Plan 2 then');
+        expect(draft.undo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('andthen');
+        expect(draft.redo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('and #Plan 2 then');
+    });
+
+    test('plain text gets no space, and a name that goes on in the words behind it stays as typed', () => {
+        const roadmap = [{ id: 'view-a', name: 'Roadmap' }];
+        expect(pasteInto('', roadmap, '#Plan and #Plan', null, 'ning').text).toBe('#Roadmap and #Planning');
+        expect(pasteInto('', plan, '#Plan B and #Plan', null, 'ning').text).toBe('#Plan B and #Planning');
+    });
+
+    test.each([
+        ['a longer name first', '#Plan B and #Plan', [{ id: 'view-b', name: 'Plan B' }], '#Plan B and #Plan', { id: 'view-a', name: 'Plan' }],
+        ['a longer name last', '#Plan and #Plan B', [{ id: 'view-b', name: 'Plan B' }], '#Plan and #Plan B', { id: 'view-a', name: 'Plan' }],
+        ['one view under both its names', '#Plan 2 and #Plan', [{ id: 'view-a', name: 'Plan 2' }], '#Plan 2 and #Plan 2', { id: 'view-a', name: 'Plan 2' }]
+    ])('plain text keeps what it spells: %s', (_name, clip, held, text, reference) => {
+        expect(pasteInto('', held, clip, null)).toMatchObject({ text, references: [reference] });
+    });
+
+    test('a name the draft holds stays as typed in plain text, whatever the words behind it make of it', () => {
+        const held = [
+            { id: 'view-c', name: 'Old' },
+            { id: 'view-d', name: 'Old 2' }
+        ];
+
+        expect(pasteInto('', held, '#Plan #Old', null, ' 2 weeks')).toMatchObject({
+            text: '#Plan #Old 2 weeks',
+            references: [{ id: 'view-a', name: 'Plan' }]
+        });
+    });
+
+    test('a paste that joins on to the chip before it does not take its place', () => {
+        const pasted = pasteInto('#Plan', [{ id: 'view-a', name: 'Plan' }], 'ning and #Planning', [{ id: 'view-c', name: 'Planning' }]);
+        expect(pasted).toMatchObject({ text: '#Planning and #Planning 2', references: [{ id: 'view-c', name: 'Planning 2' }] });
+    });
+});
+
+describe('a paste of quotes whose names change', () => {
+    test.each([
+        ['longer, before the quote', 'see #Plan\n', '', 'Plan', { 'view-a': 'Plan' }, 'Plan 2'],
+        ['longer, in the answer', '', 'use #Plan', 'Plan', { 'view-a': 'Plan' }, 'Plan 2'],
+        ['shorter, before the quote', 'see #Roadmap for the year\n', '', 'Roadmap for the year', { 'view-b': 'Plan' }, 'Plan'],
+        ['shorter, in the answer', '', 'use #Roadmap for the year', 'Roadmap for the year', { 'view-b': 'Plan' }, 'Plan']
+    ])('%s', (_name, lead, reply, name, held, given) => {
+        const question = 'Which port?';
+        const answer = reply === '' ? 'yes' : reply;
+        const text = `${lead}${question}\n${answer}`;
+        const from = lead.length;
+        const to = from + question.length;
+        const source = new Draft(text, {}).apply({ effects: setQuotes.of([{ from, to, answer: { from: to + 1, to: text.length } }]) });
+        source.apply({ selection: EditorSelection.single(0, text.length) });
+        const copied = copiedFromEditor(source.state, { mentions: [], skills: [] }, [{ id: 'view-b', name }])!;
+
+        const draft = new Draft('on', {});
+        draft.apply({ selection: { anchor: 2 } });
+        const references = Object.entries(held).map(([id, spelled]) => ({ id, name: spelled }));
+
+        const chips = dispatchPaste(viewOf(draft), pastePills(draft.state, copied.pills)!, copied.chips, {
+            ...choices,
+            held: { mentions: [], skills: [], references }
+        });
+
+        const parts = () => quotesOf(draft.state).map((quote) => [quote, quote.answer].map((part) => draft.state.sliceDoc(part.from, part.to)));
+        const expected = [[question, answer.replace(name, given)]];
+        expect(chips.references).toEqual([{ id: 'view-b', name: given }]);
+        expect(parts()).toEqual(expected);
+
+        const sent = outgoingMessage({ ...EMPTY_DRAFT, text: draft.state.doc.toString(), quotes: [...quotesOf(draft.state)] });
+        expect(sent.text).toBe(`on\n${lead === '' ? '' : `see #${given}\n`}\n> ${question}\n\n${expected[0]![1]}`);
+
+        const pasted = draft.state.doc.toString();
+        expect(draft.undo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('on');
+        expect(parts()).toEqual([]);
+        expect(draft.redo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe(pasted);
+        expect(parts()).toEqual(expected);
     });
 });
 

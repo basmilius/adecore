@@ -150,14 +150,14 @@ function isBoundary(char: string | undefined): boolean {
 }
 
 /* Where a token may open: after a boundary, and for a skill also after the `*` of bold or italic text. A path may hold a `*` itself. */
-function opensToken(char: string | undefined, sigil: string): boolean {
+export function opensToken(char: string | undefined, sigil: string): boolean {
     return isBoundary(char) || (sigil === '$' && char === '*');
 }
 
 const TOKEN_END = /[.,;:!?)\]}"'”’]/;
 
 // A path at the end of a sentence still counts, so "open @a.ts." is a mention of a.ts.
-function isTokenEnd(char: string | undefined): boolean {
+export function isTokenEnd(char: string | undefined): boolean {
     return isBoundary(char) || TOKEN_END.test(char!);
 }
 

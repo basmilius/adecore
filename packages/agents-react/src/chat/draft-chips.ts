@@ -34,10 +34,13 @@ export interface ChipDraft {
     quotes?: readonly TextRange[];
 }
 
-/* The chips the editor draws in a draft, found without one: a send and a join ask here what a person sees. */
-export function shownChips(draft: ChipDraft, references: readonly ReferenceToken[]): ChipRange[] {
+/*
+ * The chips the editor draws in a draft, found without one: a send and a join ask here what a person sees.
+ * With an `end` no name reads on past it, while code is still what the whole text makes it.
+ */
+export function shownChips(draft: ChipDraft, references: readonly ReferenceToken[], end = draft.text.length): ChipRange[] {
     const { text, mentions, skills, attachments = [], imageRefs = [], quotes = [] } = draft;
     const code = codeRangesIn(composerMarkdown.parse(text));
 
-    return draftChipRanges(text, { mentions, skills, references }, { code, images: validImageRefs(text, imageRefs, attachments), quotes });
+    return draftChipRanges(text.slice(0, end), { mentions, skills, references }, { code, images: validImageRefs(text, imageRefs, attachments), quotes });
 }

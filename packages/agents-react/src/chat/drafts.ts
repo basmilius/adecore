@@ -4,7 +4,7 @@ import { persistedJson } from '../persisted-json';
 import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { createComposerRegistry } from './composer-registry';
-import { shownChips } from './draft-chips';
+import { shownChips, type ChipDraft } from './draft-chips';
 import {
     carriageReturns,
     fromWire,
@@ -17,7 +17,7 @@ import {
     type ImageRef,
     type StoredImageRef
 } from './image-refs';
-import type { ChipRange, ReferenceToken, TextRange } from './mentions';
+import { isTokenEnd, type ChipRange, type ReferenceToken, type TextRange } from './mentions';
 import {
     joinBodies,
     movedQuotes,
@@ -478,13 +478,14 @@ function drawnReferences(draft: ChatDraft, other: ChatDraft): ChipRange[] {
     return shownChips(draft, tokens).filter(({ kind }) => kind === 'reference');
 }
 
-/* The draft with its references under these names, and where each then stands. One in `asText` keeps its words without the `#` in front. */
-function respelled(draft: ChatDraft, references: readonly ChipRange[], names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } {
-    const { text, at } = rewritten(draft.text, references, (index) => {
-        const reference = references[index]!;
+/* What stands for a reference under these names. One in `asText` keeps its words without the `#` in front. */
+function spelling(text: string, reference: ChipRange, names: Names, asText: ReadonlySet<ChipRange>): string {
+    return asText.has(reference) ? text.slice(reference.from + 1, reference.to) : `#${names.get(reference.value)!}`;
+}
 
-        return asText.has(reference) ? draft.text.slice(reference.from + 1, reference.to) : `#${names.get(reference.value)!}`;
-    });
+/* The draft with its references under these names, and where each then stands. */
+function respelled(draft: ChatDraft, references: readonly ChipRange[], names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } {
+    const { text, at } = rewritten(draft.text, references, (index) => spelling(draft.text, references[index]!, names, asText));
 
     const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
 
@@ -509,43 +510,39 @@ function numbersBehind(name: string, texts: readonly string[]): Set<number> {
     return numbers;
 }
 
-// How often a join reads its text, far more than a draft a person wrote takes. What has no name by then becomes text.
-const JOIN_READINGS = 12;
+// How often a text is read for its names, far more than a draft a person wrote takes. What has no name by then becomes text.
+const NAME_READINGS = 12;
+
+interface Naming {
+    /* The references whose places have to find their own id, in text order. */
+    references: readonly ChipRange[];
+    /* The name each id is to get when no other has it, in the order they choose. */
+    wanted: Names;
+    /*
+     * The names that stay, in a text that something came into. Words that already stood there may read as what
+     * came in, as they do when they are typed later. Without it every name may change and no word becomes a reference.
+     */
+    fixed?: Names;
+    picks: Pick<ChipDraft, 'mentions' | 'skills' | 'attachments'>;
+    /* The texts the names go into, whose numbers they pass over. */
+    texts: readonly string[];
+    written(names: Names, asText: ReadonlySet<ChipRange>): { body: Pick<ChipDraft, 'text' | 'imageRefs' | 'quotes'>; places: readonly TextRange[] };
+}
 
 /*
- * Two drafts as one. Where both texts hold another name for the same thing, the one below takes over
- * that of the one above. Where they hold one name for two things, the one below gets a number, since
- * a name finds what it stands for. The joined text is read the way the editor will, and a name that
+ * One name for each thing a text points at. Where two want the same name the later one gets a number,
+ * since a name finds what it stands for. The text is read the way the editor will, and a name that
  * is found anywhere but at its own places gets another number. All numbers that stand in the texts
  * are passed over at once, so a long list of them costs no reading each. A reference no name can
  * save, such as one that now stands in a fence, becomes text for good: a later join would find
  * another view in it.
  */
-function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names } {
-    const inAbove = drawnReferences(above, below);
-    const inBelow = drawnReferences(below, above);
-    const references = [...inAbove, ...inBelow];
-    const wanted = new Map<string, string>();
-
-    const want = (id: string, name: string): void => {
-        if (!wanted.has(id)) {
-            wanted.set(id, name);
-        }
-    };
-
-    inAbove.forEach(({ value, from, to }) => want(value, above.text.slice(from + 1, to)));
-    inBelow.forEach(({ value, from, to }) => want(value, below.text.slice(from + 1, to)));
-
-    const picks = {
-        mentions: union(above.mentions, below.mentions),
-        skills: union(above.skills, below.skills),
-        attachments: [...above.attachments, ...below.attachments]
-    };
-
-    const names = new Map<string, string>();
-    const taken = new Set<string>();
+function ownNames({ references, wanted, fixed, picks, texts, written }: Naming): { names: Names; asText: ReadonlySet<ChipRange> } {
+    const names = new Map(fixed);
+    const taken = new Set(names.values());
     const numbers = new Map<string, number>();
     const asText = new Set<ChipRange>();
+    const free = references.filter(({ value }) => fixed?.has(value) !== true);
 
     const nameAll = (ids: Iterable<string>, texts: readonly string[]): void => {
         const standing = new Map<string, Set<number>>();
@@ -577,31 +574,37 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         }
     };
 
-    const written = (): { body: DraftBody; places: TextRange[] } => {
-        const top = respelled(above, inAbove, names, asText);
-        const bottom = respelled(below, inBelow, names, asText);
-        const body = joinBodies(top.body, bottom.body);
-        const offset = body.text.length - bottom.body.text.length;
+    nameAll(wanted.keys(), texts);
 
-        return { body, places: [...top.places, ...bottom.places.map(({ from, to }) => ({ from: from + offset, to: to + offset }))] };
-    };
-
-    nameAll(wanted.keys(), [above.text, below.text]);
-
-    for (let left = JOIN_READINGS; references.length > asText.size; left--) {
+    for (let left = NAME_READINGS; free.length > asText.size; left--) {
         // The words of the ones that became text may hold a name again, and there is no reading left to find out.
         if (left === 0) {
-            references.forEach((reference) => asText.add(reference));
+            free.forEach((reference) => asText.add(reference));
 
             break;
         }
 
-        const { body, places } = written();
+        const { body, places } = written(names, asText);
         const shown = shownChips({ ...picks, ...body }, tokensOf(names));
         const own = new Map(references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value]])));
-        const again = new Set(shown.filter((chip) => chip.kind === 'reference' && own.get(chip.from) !== chip.value).map((chip) => chip.value));
+        const again = new Set<string>();
         const lost: ChipRange[] = [];
         let next = 0;
+
+        for (const chip of shown) {
+            const id = own.get(chip.from);
+
+            if (chip.kind !== 'reference' || id === chip.value || (fixed !== undefined && id === undefined)) {
+                continue;
+            }
+
+            // A name that stays makes the one it covers move on.
+            const other = fixed?.has(chip.value) === true ? id : chip.value;
+
+            if (other !== undefined && fixed?.has(other) !== true) {
+                again.add(other);
+            }
+        }
 
         for (const [index, reference] of references.entries()) {
             const { from, to } = places[index]!;
@@ -612,7 +615,7 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
 
             const cover = shown[next];
 
-            if (asText.has(reference) || (cover?.kind === 'reference' && cover.from < to)) {
+            if (asText.has(reference) || fixed?.has(reference.value) === true || (cover?.kind === 'reference' && cover.from < to)) {
                 continue;
             }
 
@@ -629,14 +632,14 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         }
 
         if (left === 2) {
-            lost.push(...references.filter(({ value }) => again.has(value)));
+            lost.push(...free.filter(({ value }) => again.has(value)));
             again.clear();
         }
 
         lost.forEach((reference) => asText.add(reference));
 
-        const standing = new Set(references.filter((reference) => !asText.has(reference)).map(({ value }) => value));
-        [...names.keys()].filter((id) => !standing.has(id)).forEach((id) => names.delete(id));
+        const standing = new Set(free.filter((reference) => !asText.has(reference)).map(({ value }) => value));
+        [...names.keys()].filter((id) => !standing.has(id) && fixed?.has(id) !== true).forEach((id) => names.delete(id));
 
         nameAll(
             [...again].filter((id) => standing.has(id)),
@@ -644,7 +647,124 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         );
     }
 
-    return { body: written().body, names: references.length > asText.size ? names : new Map() };
+    return { names, asText };
+}
+
+/*
+ * Two drafts as one. Where both texts hold another name for the same thing, the one below takes over
+ * that of the one above. Where they hold one name for two things, the one below gets a number.
+ */
+function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names } {
+    const inAbove = drawnReferences(above, below);
+    const inBelow = drawnReferences(below, above);
+    const references = [...inAbove, ...inBelow];
+    const wanted = new Map<string, string>();
+
+    const want = (id: string, name: string): void => {
+        if (!wanted.has(id)) {
+            wanted.set(id, name);
+        }
+    };
+
+    inAbove.forEach(({ value, from, to }) => want(value, above.text.slice(from + 1, to)));
+    inBelow.forEach(({ value, from, to }) => want(value, below.text.slice(from + 1, to)));
+
+    const picks = {
+        mentions: union(above.mentions, below.mentions),
+        skills: union(above.skills, below.skills),
+        attachments: [...above.attachments, ...below.attachments]
+    };
+
+    const written = (names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } => {
+        const top = respelled(above, inAbove, names, asText);
+        const bottom = respelled(below, inBelow, names, asText);
+        const body = joinBodies(top.body, bottom.body);
+        const offset = body.text.length - bottom.body.text.length;
+
+        return { body, places: [...top.places, ...bottom.places.map(({ from, to }) => ({ from: from + offset, to: to + offset }))] };
+    };
+
+    const { names, asText } = ownNames({ references, wanted, picks, texts: [above.text, below.text], written });
+
+    return { body: written(names, asText).body, names: references.length > asText.size ? names : new Map() };
+}
+
+/*
+ * The names for references that came into a draft at `place`, by a pick or a paste, by the same rule as a
+ * join. Only what came in is written anew: an undo brings the text around it back as it was, and that has to
+ * find its names. For that reason a pick whose chip was deleted keeps its name as well. `held` is what the
+ * draft pointed at already, and `spelled` every reference that what came in spells.
+ */
+export function namesInPlace(
+    draft: ChipDraft,
+    place: TextRange,
+    came: readonly ReferenceToken[],
+    held: readonly ReferenceToken[],
+    spelled: readonly ReferenceToken[] = came
+): { changes: Array<TextRange & { insert: string }>; tokens: ReferenceToken[] } {
+    if (came.length === 0) {
+        return { changes: [], tokens: [] };
+    }
+
+    const referencesIn = (tokens: readonly ReferenceToken[], end?: number): ChipRange[] =>
+        shownChips(draft, tokens, end).filter(({ kind }) => kind === 'reference');
+
+    // Read up to the place alone, since what came in may have joined on to the last one.
+    const around = [...referencesIn(held, place.from), ...referencesIn(held).filter(({ from }) => from >= place.to)];
+    // A name in plain text that goes on in the words behind it is not one.
+    const inside = referencesIn(spelled, place.to).filter(({ from, to }) => from >= place.from && (to < place.to || isTokenEnd(draft.text[place.to])));
+    const isNew = (reference: ChipRange): boolean => inside.includes(reference) && came.some(({ id }) => id === reference.value);
+    const references = [...around, ...inside].sort((a, b) => a.from - b.from);
+
+    const written: Naming['written'] = (given, words) => {
+        const { text, at } = rewritten(draft.text, references, (index) => spelling(draft.text, references[index]!, given, words));
+        const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
+
+        return {
+            body: { text, imageRefs: draft.imageRefs?.map(moved), quotes: draft.quotes?.map(moved) },
+            places: references.map(moved)
+        };
+    };
+
+    /* The names while these stay, and which of what came in then reads as another view because of the words behind it. */
+    const namedWith = (fixed: Names): { names: Names; asText: ReadonlySet<ChipRange>; misread: ChipRange[] } => {
+        const wanted = new Map(inside.filter(({ value }) => !fixed.has(value)).map(({ value, from, to }) => [value, draft.text.slice(from + 1, to)]));
+        const { names, asText } = ownNames({ references, wanted, fixed, picks: draft, texts: [draft.text], written });
+        const { body, places } = written(names, asText);
+        const read = new Map(shownChips({ ...draft, ...body }, tokensOf(names)).map((chip) => [chip.from, chip.value]));
+        const misread = references.filter(
+            (reference, index) => isNew(reference) && fixed.has(reference.value) && read.get(places[index]!.from) !== reference.value
+        );
+
+        return { names, asText, misread };
+    };
+
+    const fixed = new Map(held.map(({ id, name }) => [id, name]));
+    const first = namedWith(fixed);
+    // One that has no chip elsewhere can take a new name instead.
+    const renamed = first.misread.filter(({ value }) => !around.some((reference) => reference.value === value));
+    renamed.forEach(({ value }) => fixed.delete(value));
+    const { names, asText: words, misread } = renamed.length === 0 ? first : namedWith(fixed);
+    const asText = new Set([...words, ...misread]);
+
+    const changes = inside
+        .map((reference) => ({ from: reference.from, to: reference.to, insert: spelling(draft.text, reference, names, asText) }))
+        .filter(({ from, to, insert }) => insert !== draft.text.slice(from, to));
+
+    const given = [...names.values()];
+
+    const tokens = came.flatMap(({ id, name }) => {
+        const own = names.get(id);
+
+        if (own !== undefined) {
+            return [{ id, name: own }];
+        }
+
+        // One without a chip, such as in code, comes along only while no name could be read as the other.
+        return given.some((other) => name.startsWith(other) || other.startsWith(name)) ? [] : [{ id, name }];
+    });
+
+    return { changes, tokens };
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */

@@ -21,8 +21,16 @@ const NONE: readonly DraftQuote[] = [];
 /* The quotes of a draft as it is set from outside the editor, over the text the transaction leaves. */
 export const setQuotes = StateEffect.define<readonly DraftQuote[]>();
 
-/* Points a person adds, over the text the transaction leaves. */
-const addQuotes = StateEffect.define<readonly DraftQuote[]>();
+/* Points a person adds, over the text the transaction leaves. A name in a paste may still get a number, which moves them. */
+const addQuotes = StateEffect.define<readonly DraftQuote[]>({
+    map: (quotes, changes) =>
+        quotes.map((quote) => ({
+            ...quote,
+            from: changes.mapPos(quote.from, 1),
+            to: changes.mapPos(quote.to, -1),
+            answer: { from: changes.mapPos(quote.answer.from, -1), to: changes.mapPos(quote.answer.to, 1) }
+        }))
+});
 
 /* Ends the answer around a place there, so what follows is text of its own. */
 const endAnswer = StateEffect.define<number>();
