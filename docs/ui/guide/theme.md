@@ -1,6 +1,6 @@
 # Theme
 
-`@adecore/ui/theme.css` holds the tokens every component draws with. Each color token has a light and a dark value, switched by `data-theme="light"` or `data-theme="dark"` on `<html>`.
+`@adecore/ui/theme.css` holds the tokens every component draws with. Each color token has a light and a dark value, switched by `data-theme="light"` or `data-theme="dark"` on `<html>`. The [theme preference](/ui/utilities/theme-preference) sets it from what a person picked and what the system asks for.
 
 `data-theme` also works on any element inside the page, as a scope: a light subtree in a dark window, such as a message drawn on white as its sender made it, or a dark one in a light window. The tokens, the `dark:` variant and the text color follow the nearest scope, up to three scopes deep from `<html>` for the variant.
 

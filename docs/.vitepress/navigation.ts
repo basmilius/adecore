@@ -173,6 +173,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['List selection', '/ui/utilities/list-selection'],
         ['Pointer drag', '/ui/utilities/pointer-drag'],
         ['Shortcuts', '/ui/utilities/shortcuts'],
+        ['Theme preference', '/ui/utilities/theme-preference'],
         ['UIProvider', '/ui/utilities/ui-provider']
     ]),
     group('Formatting', [
