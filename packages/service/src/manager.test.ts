@@ -96,6 +96,35 @@ describe('launchdManager', () => {
         await expect(create(runner).start()).rejects.toThrow('launchctl bootstrap failed (5)');
     });
 
+    test.each(['start', 'restart'] as const)('%s waits long enough for a job that takes seven seconds to go', async (action) => {
+        const disk = memoryFiles();
+        const calls: string[] = [];
+        let waited = 0;
+
+        const manager = launchdManager({
+            service: { label: 'com.example.worker', logFile: '/Users/bas/Library/Logs/Example/worker.log' },
+            uid: 501,
+            home: '/Users/bas',
+            run: (_command, args) => {
+                calls.push(args[0]!);
+
+                if (args[0] === 'print') {
+                    return waited < 7000 ? STOPPING : NOT_LOADED;
+                }
+
+                return args[0] === 'bootstrap' && waited < 7000 ? { code: 5, stdout: '', stderr: 'Input/output error' } : ok();
+            },
+            files: disk.api,
+            sleep: async (ms) => {
+                waited += ms;
+            }
+        });
+
+        await manager[action]();
+        expect(calls.at(-1)).toBe('bootstrap');
+        expect(waited).toBe(7000);
+    });
+
     test('restarts with a bootout, waits until launchd let go of the label, then bootstraps', async () => {
         const runner = fakeRunner({ [PRINT]: [ok(), ok(), NOT_LOADED] });
         await create(runner).restart();

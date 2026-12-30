@@ -68,8 +68,9 @@ function restoreDefinition(files: ServiceFiles, path: string, previous: string |
     }
 }
 
+/* Up to ten seconds, twice what launchd gives a job to exit before it kills it. */
 async function waitWhile(condition: () => boolean, sleep: (ms: number) => Promise<void>): Promise<void> {
-    for (let attempt = 0; attempt < 25 && condition(); attempt++) {
+    for (let attempt = 0; attempt < 50 && condition(); attempt++) {
         await sleep(200);
     }
 }

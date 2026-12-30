@@ -38,7 +38,7 @@ Every member but `start` and `restart` is synchronous. A manager has no queue or
 | `files` | A `ServiceFiles`. |
 | `sleep(ms)` | Resolves after `ms` milliseconds; `start` and `restart` wait with it. |
 
-`install` writes the property list but loads nothing. `start` runs `kickstart` when the label is loaded, else `bootstrap`. launchd keeps the label until the process of a stopped job has exited, and a `kickstart` then succeeds without starting anything. So when `launchctl print` shows the job is stopping, `start` returns a promise, waits up to five seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `restart` runs `bootout` when the label is loaded, waits up to five seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `stop` runs `bootout` when the label is loaded and ignores its result. `uninstall` only removes the file.
+`install` writes the property list but loads nothing. `start` runs `kickstart` when the label is loaded, else `bootstrap`. launchd keeps the label until the process of a stopped job has exited, and a `kickstart` then succeeds without starting anything. So when `launchctl print` shows the job is stopping, `start` returns a promise, waits up to ten seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `restart` runs `bootout` when the label is loaded, waits up to ten seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `stop` runs `bootout` when the label is loaded and ignores its result. `uninstall` only removes the file.
 
 ## systemd
 
@@ -82,7 +82,7 @@ const manager = taskSchedulerManager({
 
 `isInstalled` is true when the copy is on disk and `schtasks /Query` finds the task. `install` writes the copy and the [script](/service/definitions#escaping) the task runs, then runs `schtasks /Create /XML /F` when the copy changed or the task is gone. When `/Create` fails, the copy goes back to what it was, so the next `install` tries again. It starts nothing.
 
-`stop` kills the process tree with `taskkill /T /F`, ends and disables the task, so it stays stopped across logons, and kills the tree once more in case the task started again in between. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to five seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
+`stop` kills the process tree with `taskkill /T /F`, ends and disables the task, so it stays stopped across logons, and kills the tree once more in case the task started again in between. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to ten seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
 
 ## Picking the platform
 
