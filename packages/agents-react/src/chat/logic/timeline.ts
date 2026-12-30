@@ -12,7 +12,7 @@ import { handbackReportOf } from './handback';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
-import { taskCallsOf } from './task-calls';
+import { taskCallsIn } from './task-calls';
 import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { cardStepsOf, runCardOf } from './tool-looks';
@@ -909,9 +909,17 @@ function joinStart(rows: TimelineRow[]): TimelineRow[] {
 /* What a turn draws rows of. */
 function conversationOf(chunkItems: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ChatThreadItem[] {
     const asked = questionCallsOf(chunkItems);
-    const delegated = taskCallsOf(chunkItems, toolLooks);
+    const delegated = taskCallsIn(chunkItems, toolLooks);
 
     return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id) && !delegated.has(item.id));
+}
+
+/*
+ * The calls of a thread that draw no line because the rows of the tasks they opened say it all, by item id, each
+ * with the id of the row that stands for it.
+ */
+export function taskCallsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ReadonlyMap<string, string> {
+    return new Map(chunksByTurn(items).flatMap((chunk) => [...taskCallsIn(chunk.items, toolLooks)]));
 }
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set();

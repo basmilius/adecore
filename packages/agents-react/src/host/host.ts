@@ -422,7 +422,7 @@ export interface ToolLookMatch {
     group?: { key: string; sentence(count: number): string };
 }
 
-/* A call of a look's MCP server that may be a message, as `ToolLook.sent` gets it. */
+/* A call of a look's MCP server with its answer, as `ToolLook.sent` and `ToolLook.openedTasks` get it. */
 export interface ToolLookCall {
     /* The tool's name on its server, without the server. */
     readonly tool: string;
@@ -487,6 +487,12 @@ export interface ToolLook {
     useNames?(scopeId: string, chatId: string): (word: string, option: string | null) => CommandName | null;
     /* The message a call sent; null leaves it a tool line. Asked again as the call goes on. */
     sent?(call: ToolLookCall): CommandLookSent | null;
+    /*
+     * The ids of the tasks a finished call opened, as `taskRowId` got them. The call draws no line once each of them
+     * has its row below it. Null keeps the line: for a call that opened none, such as one that lists tasks or was
+     * refused, and for an answer with something a person has to see. Asked once per answer, and never for one that is cut off.
+     */
+    openedTasks?(call: ToolLookCall): readonly string[] | null;
     /* Draws a run of some of its calls as a card, which folds away with its turn; left out, every call is a line. */
     runCard?: ToolRunCard;
 }

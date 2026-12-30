@@ -3,30 +3,36 @@ import type { ChatThreadItem } from '../../chat-sink';
 import type { ToolLook } from '../../host/host';
 import { matchToolLook } from './tool-looks';
 
-const NOT_IN_AN_ID = /[^\w-]+/;
-
 /*
- * The calls of the host's tools that opened a task, by item id, where the row of that task stands in the thread
- * itself. The row says who works on what, so the thread draws no line for the call and counts no step. Only the call
- * that opened a task can name it in its answer from above the row; one that names it later, such as a list, keeps its line.
+ * The calls of one turn that opened tasks, by item id, each with the id of the first task's row, where every task
+ * the host says it opened has a row below it. The rows say who works on what, so the thread draws no line for the
+ * call and counts no step.
  */
-export function taskCallsOf(items: readonly ChatThreadItem[], looks: readonly ToolLook[] | undefined): ReadonlySet<string> {
-    const calls = new Set<string>();
-    const below = new Set<string>();
+export function taskCallsIn(turnItems: readonly ChatThreadItem[], looks: readonly ToolLook[] | undefined): ReadonlyMap<string, string> {
+    const calls = new Map<string, string>();
+    const below = new Map<string, string>();
 
-    for (const item of items.toReversed()) {
+    for (const item of turnItems.toReversed()) {
+        // What a subagent did is drawn under its own row.
+        if ((item.kind !== 'subagent' && item.kind !== 'tool') || item.parentToolUseId) {
+            continue;
+        }
+
         if (item.kind === 'subagent') {
             const taskId = taskIdOfRow(item);
 
             if (taskId !== null) {
-                below.add(taskId);
+                below.set(taskId, item.id);
             }
-        } else if (item.kind === 'tool' && item.state === 'done' && below.size > 0) {
-            const answer = matchToolLook(item, looks)?.call.output ?? '';
 
-            if (answer.split(NOT_IN_AN_ID).some((word) => below.has(word))) {
-                calls.add(item.id);
-            }
+            continue;
+        }
+
+        const opened = below.size === 0 ? [] : (matchToolLook(item, looks)?.openedTasks ?? []);
+        const row = opened.every((taskId) => below.has(taskId)) ? below.get(opened[0] ?? '') : undefined;
+
+        if (row !== undefined) {
+            calls.set(item.id, row);
         }
     }
 

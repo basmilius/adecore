@@ -153,6 +153,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "summarizeGroup",
   "summaryRefusal",
   "summaryWordOf",
+  "taskCallsOf",
   "taskStatusWord",
   "todoListOf",
   "todosOf",

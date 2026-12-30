@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, setSystemTime, test } from 'bun:test';
 import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { HOST_TASK_ORIGIN, notResumedNote } from '@adecore/agent-contracts';
 import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
-import type { CommandLook, ToolLook } from '../../host/host';
+import type { CommandLook, ToolLook, ToolLookCall } from '../../host/host';
 import { AGENTS_LOCALES } from '../../locales';
 import { questionCallsOf } from './question-calls';
 import {
@@ -16,6 +16,7 @@ import {
     keepUnchangedRows,
     latestCardOf,
     summarizeGroup,
+    taskCallsOf,
     turnCounts,
     turnLabel
 } from './timeline';
@@ -1119,47 +1120,115 @@ describe('runs of a tool look', () => {
             counts: { steps: 1, messages: 1 }
         });
     });
+});
 
-    test('a call that opened tasks gives way to their rows, in the thread and in the count of steps', () => {
-        const row = (taskId: string): ChatSubagentItem => ({
-            id: `task-${taskId}`,
-            kind: 'subagent',
-            createdAt: 2,
-            turnId: 't1',
-            toolUseId: `task-${taskId}`,
-            description: taskId,
-            subagentType: null,
-            prompt: null,
-            background: true,
-            status: 'running',
-            startedAt: 2,
-            finishedAt: null,
-            summary: null,
-            result: null,
-            usage: null,
-            lastTool: null,
-            itemsTruncated: false,
-            origin: HOST_TASK_ORIGIN
-        });
-        const call = (id: string, name: string, output: string, state: ChatToolItem['state'] = 'done'): ChatToolItem => ({
-            ...tool(id, name, {}, state),
-            output
-        });
-        const start = call('start', 'mcp__orbit__agent_start', 'chat-a\tchat\ttask-1\nnext\tEnd your turn');
-        const team = call('team', 'orbit/agent_team', 'chat-b\ttask-2\nchat-c\ttask-3');
-        const list = call('list', 'mcp__orbit__task_list', 'task-1\topen');
-        const idsOf = (items: ChatThreadItem[]): string[] =>
-            deriveTimelineRows(items, { ...options, activeTurnId: 't1', toolLooks: LOOKS }).map(({ id }) => id);
+describe('a call that opened tasks', () => {
+    const row = (taskId: string, turnId: string | null = 't1'): ChatSubagentItem => ({
+        id: `task-${taskId}`,
+        kind: 'subagent',
+        createdAt: 2,
+        turnId,
+        toolUseId: `task-${taskId}`,
+        description: taskId,
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 2,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        origin: HOST_TASK_ORIGIN
+    });
+    const call = (id: string, name: string, output: string, over: Partial<ChatToolItem> = {}): ChatToolItem => ({ ...tool(id, name, {}), output, ...over });
 
-        const items = [start, row('task-1'), team, row('task-2'), row('task-3'), list];
-        expect(idsOf(items)).toEqual(['working-t1', 'task-task-1', 'task-task-2', 'task-task-3', 'list']);
-        expect(deriveTimelineRows(items, { ...options, activeTurnId: 't1', toolLooks: LOOKS })[0]).toMatchObject({ counts: { steps: 1, tasks: 3 } });
+    /* An invented server whose `crew_` tools answer `task` lines, and a `warning` line a person has to see. */
+    const openedTasks = ({ tool: name, output }: ToolLookCall): string[] | null => {
+        const lines = (output ?? '').split('\n').map((line) => line.split('\t'));
 
-        // Without its row, still running, failed, or naming another task, the call is the only trace of what it did.
-        expect(idsOf([start])).toEqual(['working-t1', 'start']);
-        expect(idsOf([{ ...start, state: 'running', output: null }, row('task-1')])).toContain('start');
-        expect(idsOf([{ ...start, state: 'error' }, row('task-1')])).toContain('start');
+        return !name.startsWith('crew_') || lines.some(([word]) => word === 'warning')
+            ? null
+            : lines.flatMap(([word, id]) => (word === 'task' && id !== undefined ? [id] : []));
+    };
+    const CREW: ToolLook = { server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), openedTasks };
+    const LOOKS = [CREW];
+
+    const rowsOf = (items: ChatThreadItem[], toolLooks: readonly ToolLook[] = LOOKS) =>
+        deriveTimelineRows(items, { ...options, activeTurnId: 't1', expandedGroups: new Set(['group-list', 'group-start', 'group-refused']), toolLooks });
+    const idsOf = (items: ChatThreadItem[], toolLooks?: readonly ToolLook[]): string[] => rowsOf(items, toolLooks).map(({ id }) => id);
+
+    const start = call('start', 'mcp__orbit__crew_start', 'task\ttask-1\nnext\tEnd your turn');
+    const team = call('team', 'orbit/crew_team', 'task\ttask-2\ntask\ttask-3');
+
+    test('gives way to their rows, in the thread and in the count of steps', () => {
+        const items = [start, row('task-1'), team, row('task-2'), row('task-3')];
+
+        expect(idsOf(items)).toEqual(['working-t1', 'task-task-1', 'task-task-2', 'task-task-3']);
+        expect(rowsOf(items)[0]).toMatchObject({ counts: { steps: 0, tasks: 3 } });
+    });
+
+    test('is one the host says opened them, so a call that only names a task keeps its line', () => {
+        const list = call('list', 'mcp__orbit__task_list', 'task\ttask-1\topen');
+        const refused = call('refused', 'mcp__orbit__crew_start', 'refused\tagent-busy\ttask-1 is still open');
+
+        expect(rowsOf([list, start, row('task-1')])[0]).toMatchObject({ counts: { steps: 1, tasks: 1 } });
+        expect(taskCallsOf([list, refused, start, row('task-1')], LOOKS)).toEqual(new Map([['start', 'task-task-1']]));
+        // A host that names no such tools sees every call.
+        expect(idsOf([start, row('task-1')], [{ ...CREW, openedTasks: undefined }])).toEqual(['working-t1', 'start', 'task-task-1']);
+    });
+
+    test('keeps its line until every task it opened has a row below it', () => {
+        expect(idsOf([team, row('task-2')])).toContain('team');
+        expect(idsOf([start])).toContain('start');
+        expect(idsOf([row('task-1'), start])).toContain('start');
         expect(idsOf([start, row('task-12')])).toContain('start');
+    });
+
+    test('keeps its line while it runs, when it failed, and when its answer is cut off or says more than the rows', () => {
+        const kept: Array<Partial<ChatToolItem>> = [
+            { state: 'running', output: null },
+            { state: 'running' },
+            { state: 'error' },
+            { outputRef: { id: 'whole', bytes: 90_000 } },
+            { output: `${start.output}\nwarning\t.env was not copied` }
+        ];
+
+        for (const over of kept) {
+            expect(idsOf([{ ...start, ...over }, row('task-1')])).toContain('start');
+        }
+    });
+
+    test('is named with the row that stands for it, per turn as the thread draws them', () => {
+        const later = { ...start, id: 'later', output: 'task\ttask-9' };
+
+        expect(taskCallsOf([start, row('task-1'), team, row('task-2'), row('task-3'), later, row('task-9', 't2')], LOOKS)).toEqual(
+            new Map([
+                ['start', 'task-task-1'],
+                ['team', 'task-task-2']
+            ])
+        );
+        expect(taskCallsOf([start, row('task-1')], undefined).size).toBe(0);
+    });
+
+    test('of a subagent stays among the work of that subagent', () => {
+        expect(taskCallsOf([{ ...start, parentToolUseId: 'toolu_1' }, row('task-1')], LOOKS).size).toBe(0);
+    });
+
+    test('has its answer read once, however often the thread changes', () => {
+        const read = mock(openedTasks);
+        const looks = [{ ...CREW, openedTasks: read }];
+        const derive = createTimelineDeriver();
+        const items: ChatThreadItem[] = [start, row('task-1')];
+
+        for (let i = 0; i < 3; i++) {
+            items.push(row(`task-more-${i}`));
+            derive([...items], { ...options, activeTurnId: 't1', toolLooks: looks });
+        }
+
+        expect(read).toHaveBeenCalledTimes(1);
     });
 });
 
