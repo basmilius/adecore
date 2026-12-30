@@ -312,6 +312,7 @@ export default {
         }
     },
     work: {
+        command: 'Commando',
         moreCharacters_one: '[nog {{count}} teken]',
         moreCharacters_other: '[nog {{count}} tekens]',
         diffLabel: 'Wijzigingen in {{path}}',

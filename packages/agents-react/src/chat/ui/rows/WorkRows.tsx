@@ -165,20 +165,23 @@ interface CallWordsProps {
 }
 
 /*
- * The words of any other call. The icon already says what kind a known tool is, so its line opens with the file, the
- * command or the pattern itself; an MCP tool is named after its server and shows its arguments on hover, and a tool without
- * an icon of its own keeps its name.
+ * The words of any other call. The icon already says what kind a known tool is, so its line opens with the file or the
+ * pattern itself. A shell call says it is a command, whatever its CLI calls the tool; an MCP tool is named after its server
+ * and shows its arguments on hover, and a tool without an icon of its own keeps its name.
  */
 function CallWords({ tool, detail, label, live }: CallWordsProps) {
+    const { t } = useTranslation('agent-chat');
+    const command = shellCommand(tool.name, tool.input);
+    const name = label ?? (command === null ? null : t('work.command'));
     const line = detail ?? (toolLine(tool.name, tool.input) || (tool.progress?.description ?? ''));
-    const mcp = label === undefined ? mcpToolOf(tool.name) : null;
-    const known = label === undefined && mcp === null && toolEntry(tool.name) !== undefined && line !== '';
-    const said = label !== undefined || (runsInBackground(tool) && line !== shellCommand(tool.name, tool.input));
+    const mcp = name === null ? mcpToolOf(tool.name) : null;
+    const known = name === null && mcp === null && toolEntry(tool.name) !== undefined && line !== '';
+    const said = label !== undefined || (runsInBackground(tool) && line !== command);
     const isPath = detail === undefined && toolSummaryIsPath(tool.name, tool.input);
 
     return (
         <>
-            <span className={clsx(known ? 'sr-only select-none' : 'shrink-0', live && 'text-text')}>{label ?? mcp?.server ?? tool.name}</span>
+            <span className={clsx(known ? 'sr-only select-none' : 'shrink-0', live && 'text-text')}>{name ?? mcp?.server ?? tool.name}</span>
             {mcp !== null && <span className={clsx('shrink-0', live && 'text-text')}>{mcp.tool}</span>}
             {line !== '' && mcp !== null && <CallArguments live={live}>{line}</CallArguments>}
             {line !== '' && mcp === null && (

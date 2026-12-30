@@ -312,6 +312,7 @@ export default {
         }
     },
     work: {
+        command: 'Command',
         moreCharacters_one: '[{{count}} more character]',
         moreCharacters_other: '[{{count}} more characters]',
         diffLabel: 'Changes in {{path}}',
