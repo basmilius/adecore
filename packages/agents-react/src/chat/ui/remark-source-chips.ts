@@ -29,23 +29,37 @@ interface CoveredText {
 
     /** What each stand-in character covers. */
     chips: ReadonlyMap<string, CoveredChip>;
+
+    /** Finds any stand-in whole. Its first character says which one. Null without chips. */
+    pattern: RegExp | null;
 }
 
 // The private use area. Markdown reads one of these as a letter, so nothing in a covered chip is markup.
 const FIRST_COVER = 0xe000;
 const LAST_COVER = 0xf8ff;
-const COVERED = /([\uE000-\uF8FF])\1*/g;
+
+// White space and parentheses stay in a stand-in: they decide whether an address ends there, and so
+// whether Markdown reads a link or a definition, which it must read as it does in the source.
+const COVERABLE = /[^\s()]/g;
+
+/* Matches a whole stand-in. Markdown collapses white space in the name of a link and drops it at the end of a line. */
+function standInPattern(spelled: string, cover: string): string {
+    return spelled.replace(COVERABLE, cover).replace(/[()]/g, '\\$&').replace(/\s+$/, '\\s*').replace(/\s+/g, '\\s+');
+}
 
 /*
- * The text with every chip the composer drew in it covered by one repeated character, at the same
- * length, so the source offsets Markdown gives still point into the text as it was written. The same
- * chip gets the same character, so a link by reference still finds the name that defines it.
+ * The text with every file, skill and reference the composer drew in it covered by one repeated character,
+ * at the same length, so the source offsets Markdown gives still point into the text as it was written. The same
+ * chip gets the same character, so a link by reference still finds the name that defines it. A model or
+ * an account is left to `rehypeChips`, since the composer takes the Markdown right behind one into its id.
  */
 function coverChips(text: string, { mentions = [], skills = [], references = [], imageCount, fileCount }: SourceChipOptions): CoveredText {
     const images = attachmentTokenRanges(text, { images: imageCount, files: fileCount });
-    const ranges = draftChipRanges(text, { mentions, skills, references }, { code: codeRangesIn(composerMarkdown.parse(text)), images, quotes: [] });
+    const taken = { code: codeRangesIn(composerMarkdown.parse(text)), images, quotes: [] };
+    const ranges = draftChipRanges(text, { mentions, skills, references }, taken).filter((range) => range.kind !== 'model' && range.kind !== 'account');
     const covers = new Map<string, string>();
     const chips = new Map<string, CoveredChip>();
+    const patterns: string[] = [];
     let next = FIRST_COVER;
     let covered = '';
     let cursor = 0;
@@ -69,27 +83,28 @@ function coverChips(text: string, { mentions = [], skills = [], references = [],
             next += 1;
             covers.set(key, cover);
             chips.set(cover, { kind: range.kind, value: range.value, text: spelled });
+            patterns.push(standInPattern(spelled, cover));
         }
 
-        covered += text.slice(cursor, range.from) + cover.repeat(spelled.length);
+        covered += text.slice(cursor, range.from) + spelled.replace(COVERABLE, cover);
         cursor = range.to;
     }
 
-    return { text: covered + text.slice(cursor), chips };
+    return { text: covered + text.slice(cursor), chips, pattern: patterns.length === 0 ? null : new RegExp(patterns.join('|'), 'g') };
 }
 
-function uncoverText(value: string, chips: CoveredText['chips']): string {
-    return value.replace(COVERED, (run, cover: string) => chips.get(cover)?.text ?? run);
+function uncoverText(value: string, chips: CoveredText['chips'], pattern: RegExp): string {
+    return value.replace(pattern, (standIn) => chips.get(standIn[0]!)?.text ?? standIn);
 }
 
 /* The text of a node cut into its chips and the text around them. */
-function chipNodes(node: MarkdownNode, chips: CoveredText['chips']): MarkdownNode[] {
+function chipNodes(node: MarkdownNode, chips: CoveredText['chips'], pattern: RegExp): MarkdownNode[] {
     const text = node.value ?? '';
     const parts: MarkdownNode[] = [];
     let cursor = 0;
 
-    for (const match of text.matchAll(COVERED)) {
-        const chip = chips.get(match[1]!);
+    for (const match of text.matchAll(pattern)) {
+        const chip = chips.get(match[0][0]!);
 
         if (chip === undefined) {
             continue;
@@ -114,20 +129,20 @@ function chipNodes(node: MarkdownNode, chips: CoveredText['chips']): MarkdownNod
     return parts;
 }
 
-function uncover(parent: MarkdownNode, chips: CoveredText['chips']): void {
+function uncover(parent: MarkdownNode, chips: CoveredText['chips'], pattern: RegExp): void {
     parent.children = parent.children?.flatMap((node) => {
         if (node.type === 'text') {
-            return chipNodes(node, chips);
+            return chipNodes(node, chips, pattern);
         }
 
         // An address, a title or code holds characters and no chip.
         for (const [key, value] of Object.entries(node)) {
             if (typeof value === 'string') {
-                Object.assign(node, { [key]: uncoverText(value, chips) });
+                Object.assign(node, { [key]: uncoverText(value, chips, pattern) });
             }
         }
 
-        uncover(node, chips);
+        uncover(node, chips, pattern);
 
         return [node];
     });
@@ -141,7 +156,7 @@ function uncover(parent: MarkdownNode, chips: CoveredText['chips']): void {
 export function remarkSourceChips(this: Processor, options: SourceChipOptions) {
     const parse = this.parser!;
     const markLabels = remarkImageChips(options);
-    let covered: CoveredText = { text: '', chips: new Map() };
+    let covered: CoveredText = { text: '', chips: new Map(), pattern: null };
 
     this.parser = (document, file) => {
         covered = coverChips(document, options);
@@ -152,8 +167,8 @@ export function remarkSourceChips(this: Processor, options: SourceChipOptions) {
     return (tree: MarkdownNode) => {
         markLabels(tree, { value: covered.text });
 
-        if (covered.chips.size > 0) {
-            uncover(tree, covered.chips);
+        if (covered.pattern !== null) {
+            uncover(tree, covered.chips, covered.pattern);
         }
     };
 }

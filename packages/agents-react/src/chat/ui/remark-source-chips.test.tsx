@@ -74,10 +74,39 @@ describe('the chips of a sent message', () => {
 
     test('hold a file and a skill Markdown would have changed', () => {
         const picks = { mentions: ['src/__init__.py', 'src/*.ts'], skills: ['my_own_skill'] };
-        const text = 'Read @src/__init__.py and @src/*.ts with $my_own_skill or @model:claude/opus_4_*';
+        const text = 'Read @src/__init__.py and @src/*.ts with $my_own_skill';
 
-        expect(composerChips(text, picks)).toEqual(['src/__init__.py', 'src/*.ts', 'my_own_skill', 'claude/opus_4_*']);
-        expect(chipsIn(html(text, picks))).toEqual(['src/__init__.py', 'src/*.ts', 'my_own_skill', 'claude/opus_4_*']);
+        expect(composerChips(text, picks)).toEqual(['src/__init__.py', 'src/*.ts', 'my_own_skill']);
+        expect(chipsIn(html(text, picks))).toEqual(['src/__init__.py', 'src/*.ts', 'my_own_skill']);
+    });
+
+    test('leave the Markdown around a model to Markdown', () => {
+        const bold = html('#Plan **use @model:codex/gpt-5** now', { references: [plan] });
+        const link = html('#Plan [@model:codex/gpt-5](https://example.com)', { references: [plan] });
+
+        expect(chipsIn(bold)).toEqual(['plan', 'codex/gpt-5']);
+        expect(bold).toContain('<strong>use ');
+        expect(chipsIn(link)).toEqual(['plan', 'codex/gpt-5']);
+        expect(link).toContain('href="https://example.com"');
+    });
+
+    const spaced = [second, { id: 'open', name: 'Plan(' }];
+
+    test.each([
+        ['a definition', '[todo]: #Plan 2', '[todo]: ', '#Plan 2'],
+        ['a link', '[a]( #Plan 2)', '[a]( ', '#Plan 2'],
+        ['a picture', '![]( #Plan 2)', '![]( ', '#Plan 2'],
+        ['a definition with a file', '[todo]: @docs/my plan.md', '[todo]: ', '@docs/my plan.md'],
+        ['a definition with an open parenthesis', '[todo]: #Plan(', '[todo]: ', '#Plan(']
+    ])('make no address of a name that is none: %s', (_name, text, before, chip) => {
+        const picks = { references: spaced, mentions: ['docs/my plan.md'] };
+        const markup = html(text, picks);
+
+        expect(composerChips(text, picks)).toHaveLength(1);
+        expect(chipsIn(markup)).toEqual(composerChips(text, picks));
+        expect(markup).toContain(`<p>${before}<`);
+        expect(markup).toContain(chip.slice(1));
+        expect(markup).not.toMatch(/<a |<img /);
     });
 
     test('hold a file and a skill right against bold and italic text', () => {
@@ -99,6 +128,14 @@ describe('the chips of a sent message', () => {
 
         expect(markup).toContain('href="https://example.com"');
         expect(chipsIn(markup)).toEqual(['plan']);
+    });
+
+    test('keep a link by reference whose name holds more than one space', () => {
+        const wide = { id: 'wide', name: 'Plan  2' };
+        const markup = html('[see #Plan  2][]\n\n[see #Plan  2]: https://example.com', { references: [wide] });
+
+        expect(markup).toContain('href="https://example.com"');
+        expect(chipsIn(markup)).toEqual(['wide']);
     });
 
     test('leave an icon of the private use area in the text alone', () => {
