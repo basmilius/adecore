@@ -7,7 +7,16 @@ import type { ProviderPlatform } from '@adecore/agent-contracts';
 import { useThemeScope } from '@adecore/ui';
 import type { ReactNode } from 'react';
 import type { AccountRule, CommitLink } from './host';
-import { useChatHost, type ChatHost, type CommandLook, type ComposerStatusItem, type HostSkill, type HostTaskRow, type UnknownItemWords } from './host';
+import {
+    useChatHost,
+    type ChatHost,
+    type CommandLook,
+    type ComposerStatusItem,
+    type HostSkill,
+    type HostTaskRow,
+    type UiProject,
+    type UnknownItemWords
+} from './host';
 import { referablesOfChats, type Referables } from './references';
 
 /* The nearest `ThemeScope` wins over the host, so code in a subtree drawn in the other side draws in that side too. */
@@ -86,6 +95,20 @@ export function useHostReferables(scopeId: string, chatId: string): Referables {
 
 export function useHostLoginBlocked(...args: Parameters<ChatHost['useLoginBlocked']>): ReturnType<ChatHost['useLoginBlocked']> {
     return useChatHost().useLoginBlocked(...args);
+}
+
+function noProject(): null {
+    return null;
+}
+
+function noProjects(): typeof noProject {
+    return noProject;
+}
+
+export function useHostProjects(scopeId: string): (id: string) => UiProject | null {
+    const useProjects = useChatHost().intelligentUi?.useProjects ?? noProjects;
+
+    return useProjects(scopeId);
 }
 
 const NO_EXPANDING: ReturnType<NonNullable<ChatHost['useExpandingCommands']>> = [];

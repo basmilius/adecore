@@ -24,6 +24,7 @@ import {
 import { KeysRenderer } from './renderers/keys';
 import { CommitRenderer, FileRenderer, NodeRenderer, RefRenderer } from './renderers/links';
 import { MeterRenderer, PartsRenderer } from './renderers/meter';
+import { ProjectRenderer, ProjectsRenderer } from './renderers/projects';
 import { QuoteRenderer } from './renderers/quote';
 import { RadioRenderer } from './renderers/radio';
 import { ShiftRenderer, ShiftsRenderer } from './renderers/shifts';
@@ -101,6 +102,8 @@ export const UI_RENDERERS: UiRenderers = {
     Change: ChangeRenderer,
     Commit: CommitRenderer,
     Node: NodeRenderer,
+    Projects: ProjectsRenderer,
+    Project: ProjectRenderer,
     Checklist: ChecklistRenderer,
     Item: ItemRenderer,
     Switch: SwitchRenderer,

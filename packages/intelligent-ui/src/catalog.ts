@@ -209,8 +209,13 @@ export const UI_CATALOG = {
     },
     Run: {
         group: 'status',
-        description: 'One planned run; at is a time or date as an Event takes it, or words such as "Every Monday".',
-        schema: z.strictObject({ at: text, state: z.enum(['planned', 'running', 'done', 'failed', 'paused']).default('planned'), detail: text.optional() }),
+        description: 'One planned run; at is a time or date as an Event takes it, or words such as "Every Monday". project is the id of the project it is in.',
+        schema: z.strictObject({
+            at: text,
+            state: z.enum(['planned', 'running', 'done', 'failed', 'paused']).default('planned'),
+            detail: text.optional(),
+            project: name.optional()
+        }),
         unannounced: true,
         parent: 'Schedule',
         text: 'title',
@@ -633,6 +638,26 @@ export const UI_CATALOG = {
         description: 'A host node.',
         schema: z.strictObject({ id: name }),
         example: '<Node id="node_1">The chat that did the research</Node>'
+    },
+    Projects: {
+        group: 'links',
+        description: 'What happens in a few projects, a Project each.',
+        // A line for each behind a dot, or the name over what is said of it.
+        schema: z.strictObject({ layout: z.enum(['rows', 'labels']).optional() }),
+        unannounced: true,
+        children: ['Project'],
+        count: { min: 1, max: 50 },
+        example: '<Projects><Project id="weather">Version 2 is live</Project><Project id="tides">Waits for a review</Project></Projects>'
+    },
+    Project: {
+        group: 'links',
+        description:
+            'A project of the host by its id, in a sentence or in Projects; children say what happens there. name shows where the host does not know it.',
+        schema: z.strictObject({ id: name, name: text.optional() }),
+        unannounced: true,
+        text: 'what happens there',
+        aliases: { project: 'id', projectId: 'id', title: 'name', label: 'name' },
+        example: '<Project id="weather"/>'
     },
     Checklist: {
         group: 'inputs',

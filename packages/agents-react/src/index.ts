@@ -41,6 +41,7 @@ export {
     ChatHostProvider,
     type AgentMark,
     type HostSkill,
+    type UiProject,
     type ChatHostLayer,
     useChatHost
 } from './host/host';

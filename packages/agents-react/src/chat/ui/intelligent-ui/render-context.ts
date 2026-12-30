@@ -1,8 +1,9 @@
 import type { UiComponentName, UiProps, UiViewNode } from '@adecore/intelligent-ui';
 import type { UiLinkTarget } from '@adecore/intelligent-ui/links';
 import { createContext, type ReactNode } from 'react';
+import type { UiProject } from '../../../host/host';
 
-export type { UiLinkTarget };
+export type { UiLinkTarget, UiProject };
 
 /* How the host lets a link be drawn: a chip it can open, or plain text it cannot. */
 export interface UiLink {
@@ -85,6 +86,8 @@ export interface UiRenderContext {
     openLink?(target: UiLinkTarget): void;
     /* The change the host read for the open Diff `nodeId`. Undefined, like the callback itself, for a Diff that stays a chip. */
     diff?(nodeId: string): UiDiff | undefined;
+    /* Null for a project the host does not know, which stays plain words. */
+    project?(id: string): UiProject | null;
     openUrl?(url: string): void;
     onChoose?(nodeId: string): void;
     /* Why the choices are closed while `onChoose` is absent, such as live data still being read; without it they say they are not available. */

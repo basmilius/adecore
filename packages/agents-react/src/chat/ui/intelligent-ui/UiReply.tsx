@@ -26,6 +26,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { useChatHost } from '../../../host/host';
+import { useHostProjects } from '../../../host/host-hooks';
 import { DiffFallbackBoundary } from '../diff/DiffFallbackBoundary';
 import { linkText } from '../link-text';
 import { ReplyMarkdown } from '../Markdown';
@@ -481,11 +482,13 @@ function UiBlockBody({
 
     const diff = useUiDiffs(block, state, context, queries.reads, evaluation.nodes);
     const { liveValue, liveNode } = useUiLiveValues(block, evaluation.nodes, queries.currentReadings);
+    const project = useHostProjects(context.scopeId);
     const sendChoice = host.intelligentUi?.sendChoice;
 
     const rendering: UiRenderContext = {
         ...context,
         ...links,
+        project,
         diff,
         answer,
         failedChoiceId,

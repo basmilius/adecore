@@ -31,6 +31,7 @@ import { uiCountdown, type UiCountdown } from '../countdown';
 import { uiEventTime, uiNodeLabel } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { UI_TONE_ICONS, UI_TONE_TEXT } from '../tones';
+import { ProjectChip } from './projects';
 import { UI_ROW, UI_ROWS } from './rows';
 
 const MINUTE_MS = 60_000;
@@ -187,7 +188,8 @@ const RUN_TONES: Readonly<Record<UiProps<'Run'>['state'], string>> = {
 /* A planned run says only its detail, since the whole list is of what is planned. */
 export function RunRenderer({ node, children, context }: UiRendererProps<UiProps<'Run'>>) {
     const { t } = useTranslation('agent-chat');
-    const { at, state, detail } = node.props;
+    const { at, state, detail, project: projectId } = node.props;
+    const project = projectId === undefined ? null : (context.project?.(projectId) ?? null);
     const time = uiEventTime(at);
     const described = detail !== undefined && detail !== '';
     const live = context.live !== undefined && context.live !== null && context.live.state !== 'refused';
@@ -203,6 +205,7 @@ export function RunRenderer({ node, children, context }: UiRendererProps<UiProps
             )}
             <span className="min-w-0 grow wrap-break-word text-text">{children}</span>
             <span className="flex max-w-1/2 shrink-0 flex-wrap items-center justify-end gap-x-1.5 text-text-muted">
+                {project !== null && <ProjectChip name={project.name} project={project} />}
                 {described && <span className="min-w-0 wrap-anywhere">{detail}</span>}
                 {state === 'planned' ? (
                     <span className="sr-only">{t('blocks.run.planned')}</span>

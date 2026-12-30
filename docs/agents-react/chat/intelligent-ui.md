@@ -22,6 +22,7 @@ A renderer never sends a message, reads a path or opens an address itself. Every
 | `openLink(scopeId, reading)` | A link chip draws but does nothing. |
 | `diff(scopeId, payload)` | An [open Diff](/intelligent-ui/host/links#open-diffs) stays a chip. |
 | `openUrl(scopeId, url)` | A source cannot be opened. |
+| `useProjects(scopeId)` | A Project is its name in plain words. It answers a function from an id to a `UiProject`, or null. |
 | `subscribe(scopeId, chatId, changed)` | Visible blocks only refresh on their own interval. |
 
 ## Models

@@ -41,7 +41,7 @@ export { uiChartData, type UiChartValues, type UiChartData } from './intelligent
 export { uiNodeLabel } from './intelligent-ui/node-text';
 export { UI_RENDERERS } from './intelligent-ui/registry';
 
-export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
+export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiProject, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
 
 export { uiTableColumns, type UiTableColumn } from './intelligent-ui/table-data';
 export { ForksRow } from './rows/ForksRow';

@@ -352,3 +352,36 @@ test('Schedule writes a time as the reader does, keeps words as they are and say
     expect(markup).toContain('Failed');
     expect(markup).toContain('sr-only">Planned');
 });
+
+describe('Project', () => {
+    const host: Partial<ChatHost> = {
+        intelligentUi: {
+            sendChoice: async () => 'sent',
+            useProjects: () => (id) => (id === 'weather' ? { name: 'Weather', color: 'rgb(1, 2, 3)', mark: 'W!', open: () => undefined } : null)
+        }
+    };
+
+    test('takes its name, color and icon from the host, and the name the agent gave where the host knows none', () => {
+        const markup = drawn(
+            '<Projects><Project id="weather" name="Old name">Live</Project><Project id="gone" name="Tides">Closed</Project></Projects>',
+            {},
+            host
+        );
+        expect(markup).toContain('background-color:rgb(1, 2, 3)');
+        expect(markup).toMatch(/<button[^>]*>Weather<\/button>/);
+        expect(markup).not.toContain('Old name');
+        expect(markup).toMatch(/<span[^>]*>Tides<\/span>/);
+    });
+
+    test('puts a longer text under the name', () => {
+        const long = 'The second version is live on every site since half past ten this morning';
+        expect(drawn(`<Projects><Project id="weather">${long}</Project></Projects>`, {}, host)).toContain('W!');
+        expect(drawn('<Projects><Project id="weather">Live</Project></Projects>', {}, host)).not.toContain('W!');
+    });
+
+    test('stands as a chip in a sentence and at the end of a Run', () => {
+        expect(drawn('Version 2 of <Project id="weather"/> is live', {}, host)).toMatch(/<button[^>]*>W!<span[^>]*>Weather/);
+        expect(drawn('<Schedule><Run at="03:00" project="weather">Backups</Run></Schedule>', {}, host)).toContain('Weather');
+        expect(drawn('<Schedule><Run at="03:00" project="gone">Backups</Run></Schedule>', {}, host)).not.toContain('gone');
+    });
+});

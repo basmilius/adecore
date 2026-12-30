@@ -11,7 +11,7 @@ export interface UiPart {
     flush: boolean;
 }
 
-const LINKS = new Set(['File', 'Diff', 'Commit', 'Node', 'Ref']);
+const LINKS = new Set(['File', 'Diff', 'Commit', 'Node', 'Project', 'Ref']);
 
 /* Controls of one line, which read as one form without a hairline between them. */
 const CONTROLS = new Set(['Switch', 'Slider', 'Segmented', 'Select', 'NumberField']);
@@ -24,6 +24,7 @@ const FLUSH = new Set([
     'Timeline',
     'Schedule',
     'Lines',
+    'Projects',
     'Sections',
     'Alternatives',
     'Tabs',
@@ -38,10 +39,10 @@ const FLUSH = new Set([
 ]);
 
 /* What stands in the text of a reply without a border: words, links, a remark and a picture. */
-const LOOSE = new Set(['$text', 'Tag', 'Keys', 'File', 'Diff', 'Commit', 'Node', 'Ref', 'Callout', 'Image', 'Quote', 'Button']);
+const LOOSE = new Set(['$text', 'Tag', 'Keys', 'File', 'Diff', 'Commit', 'Node', 'Project', 'Ref', 'Callout', 'Image', 'Quote', 'Button']);
 
 /* Parts that only go with the one a block is about. */
-const BESIDE = new Set(['$text', 'Tag', 'Keys', 'File', 'Commit', 'Node', 'Ref', 'Callout', 'Quote', 'Sources', 'Button', 'Choices', ...CONTROLS]);
+const BESIDE = new Set(['$text', 'Tag', 'Keys', 'File', 'Commit', 'Node', 'Project', 'Ref', 'Callout', 'Quote', 'Sources', 'Button', 'Choices', ...CONTROLS]);
 
 /* Kinds that name themselves over their part when no Summary does. */
 const SELF_NAMED = new Set<string>(['Alternatives', 'Steps', 'Gallery', 'Compare', 'Changes', 'Diff', 'Checks', 'Findings']);

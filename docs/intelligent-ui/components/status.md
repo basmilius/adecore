@@ -152,6 +152,7 @@ What is planned or runs by itself, a line per run. `Schedule` has no props and h
 | `at`     | string                                                     | Yes      | A time or date as an [Event](#timeline-and-event) takes, or words |
 | `state`  | `planned`, `running`, `done`, `failed` or `paused` | No       | `planned` without it, which only a screen reader hears         |
 | `detail` | string                                                     | No       | At the end of the line                                         |
+| `project` | string                                                    | No       | The id of its [Project](/intelligent-ui/components/links#projects-and-project), as a chip |
 
 ```ui
 <Schedule>

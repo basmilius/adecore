@@ -180,7 +180,9 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
         case 'Countdown':
             return `${children.trim()}: ${given(props.from) ? `from ${uiPlainText(props.from)} ` : ''}until ${uiPlainText(props.until)}\n`;
         case 'Run':
-            return `${uiPlainText(props.at)} ${children.trim()}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
+            return `${uiPlainText(props.at)} ${children.trim()}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}${given(props.project) ? ` in ${uiPlainText(props.project)}` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
+        case 'Project':
+            return `${given(props.name) ? `${uiPlainText(props.name)} (${uiPlainText(props.id)})` : uiPlainText(props.id)}${children.trim() ? `: ${children.trim()}\n` : ' '}`;
         case 'Line':
             return `${children.trim()}${given(props.tone) ? ` (${uiPlainText(props.tone)})` : ''}\n`;
         case 'Weather': {

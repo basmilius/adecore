@@ -526,6 +526,14 @@ export interface AgentMark {
     fillRule?: 'nonzero' | 'evenodd';
 }
 
+/* A project as the host shows it: its name, its color and its icon, and how to open it. */
+export interface UiProject {
+    name: string;
+    color?: string;
+    mark?: ReactNode;
+    open?(): void;
+}
+
 /*
  * A skill of the host's own, picked after `$` like a CLI's. The text holds `$<name>`, which is what is
  * sent, copied and pasted; the menu and the chip show `title` under the host's mark.
@@ -602,6 +610,8 @@ export interface ChatHost {
         /* The change of the file an open Diff names, read from git; left out, an open Diff stays the chip a closed one is. */
         diff?(scopeId: string, payload: ChatUiDiffPayload): Promise<ChatUiDiffReading>;
         openUrl?(scopeId: string, url: string): void;
+        /* The projects a Project and a Run may name, by id; null for one the host does not know. Left out, a project is its name in plain words. */
+        useProjects?(scopeId: string): (id: string) => UiProject | null;
         query?(scopeId: string, payload: ChatUiQueryPayload): Promise<ChatUiQueryReading>;
         sendChoice(scopeId: string, payload: ChatUiChoicePayload): Promise<'sent' | 'queued'>;
     };
