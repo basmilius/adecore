@@ -60,6 +60,7 @@ Every view draws on the theme of `@adecore/ui`. The editor goes from a document 
 | [Service](/service/) (`@adecore/service`) | Definitions and managers for a launchd job on macOS, a systemd user service on Linux or a scheduled task on Windows |
 | [Database](/database/) (`@adecore/database`) | Views to browse, query and edit SQLite and MySQL databases, a host for the backend and a native helper |
 | [Utils](/utils/) (`@adecore/utils`) | Waits, deadlines, atomic file writes and path checks, with no dependencies |
+| [Development scripts](/dev/) (`@adecore/dev`) | Scripts a repository runs while you develop and in CI, to link a checkout, start Electron or check for import cycles |
 
 ## Canvas
 

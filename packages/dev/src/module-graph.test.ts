@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { describeCycles, moduleCycles, moduleEdges, workspaceFrom, type Workspace } from './check-module-cycles.ts';
+import { describeCycles, moduleCycles, moduleEdges, workspaceFrom, type Workspace } from './module-graph.ts';
 
 const WORKSPACES: Workspace[] = [
     { directory: '', name: 'root' },
@@ -49,6 +49,16 @@ describe('moduleCycles', () => {
         expect(describeCycles(cycles)).toContain("apps/client/src/chat/view.tsx:2 imports '../state/store'");
     });
 
+    test('follows an `@/` import into the src of the workspace that writes it', () => {
+        const cycles = cyclesIn({
+            'apps/client/src/chat/view.tsx': "import { store } from '@/state/store';",
+            'apps/client/src/state/store.ts': "import type { View } from '@/chat/view';\nexport const store = {};",
+            'packages/contracts/src/state/store.ts': 'export const store = {};'
+        });
+
+        expect(cycles.map((cycle) => cycle.modules)).toEqual([['apps/client/src/chat', 'apps/client/src/state']]);
+    });
+
     test('follows a workspace package and a dynamic import across workspaces', () => {
         const cycles = cyclesIn({
             'apps/client/src/chat/view.tsx': "const contracts = await import('@example/contracts');",
@@ -86,7 +96,9 @@ describe('moduleCycles', () => {
             'apps/client/src/chat/view.tsx': "import { store } from '../state/store';",
             'apps/client/src/state/store.ts': 'export const store = {};',
             'apps/client/src/state/store.test.ts': "import { view } from '../chat/view';",
-            'apps/client/src/state/testing/fake.ts': "import { view } from '../../chat/view';"
+            'apps/client/src/state/testing/fake.ts': "import { view } from '../../chat/view';",
+            'apps/client/src/state/store-test-helpers.ts': "import { view } from '../chat/view';",
+            'apps/client/src/state/store.stories.tsx': "import { view } from '../chat/view';"
         });
 
         expect(cycles).toEqual([]);

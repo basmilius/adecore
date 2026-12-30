@@ -25,6 +25,7 @@ import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type Ch
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
+import { remarkSourceChips } from './remark-source-chips';
 import { repoLink } from './repo-link';
 import { RepoChip } from './RepoChip';
 
@@ -689,10 +690,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     const chips: ChipOptions = { mentions, skills, references };
     const rehypePlugins: [typeof rehypeChips, ChipOptions][] = [[rehypeChips, chips]];
     const named = pictures !== undefined || files !== undefined;
+    const picked = [mentions, skills, references].some((list) => list !== undefined && list.length > 0);
+    const counts = { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 };
 
-    const remarkPlugins: Options['remarkPlugins'] = named
-        ? [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 }], remarkBreaks]
-        : MESSAGE_PLUGINS;
+    let remarkPlugins: Options['remarkPlugins'] = MESSAGE_PLUGINS;
+
+    if (picked) {
+        remarkPlugins = [remarkChatGfm, remarkHtmlAsText, [remarkSourceChips, { ...chips, ...counts }], remarkBreaks];
+    } else if (named) {
+        remarkPlugins = [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, counts], remarkBreaks];
+    }
+
     const variant = messageVariant(
         chips,
         pictures?.map((picture) => picture.id),

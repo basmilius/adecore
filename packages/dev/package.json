@@ -1,0 +1,58 @@
+{
+    "name": "@adecore/dev",
+    "version": "0.0.0",
+    "private": true,
+    "description": "Development scripts for repositories that build on ADE CORE, from linking a checkout of ADE CORE to starting Electron.",
+    "license": "FSL-1.1-MIT",
+    "author": "Bas Milius",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/basmilius/adecore.git",
+        "directory": "packages/dev"
+    },
+    "bugs": {
+        "url": "https://github.com/basmilius/adecore/issues"
+    },
+    "homepage": "https://adecore.dev/dev/",
+    "type": "module",
+    "sideEffects": false,
+    "files": [
+        "dist",
+        "src",
+        "!src/**/*.test.ts",
+        "!src/**/__snapshots__",
+        "!src/testing"
+    ],
+    "exports": {
+        "./electron": {
+            "source": "./src/electron.ts",
+            "types": "./dist/electron.d.ts",
+            "default": "./dist/electron.js"
+        },
+        "./link": {
+            "source": "./src/link.ts",
+            "types": "./dist/link.d.ts",
+            "default": "./dist/link.js"
+        },
+        "./module-cycles": {
+            "source": "./src/module-cycles.ts",
+            "types": "./dist/module-cycles.d.ts",
+            "default": "./dist/module-cycles.js"
+        },
+        "./react-compiler": {
+            "source": "./src/react-compiler.ts",
+            "types": "./dist/react-compiler.d.ts",
+            "default": "./dist/react-compiler.js"
+        }
+    },
+    "scripts": {
+        "build": "bun scripts/build.ts",
+        "typecheck": "bun check --no-script",
+        "test": "bun test --conditions=source"
+    },
+    "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "@types/node": "^26.6.12",
+        "typescript": "^7.1.2"
+    }
+}
