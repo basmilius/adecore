@@ -19,7 +19,7 @@ Add the scripts to the root `package.json`. The messages of the command use thes
 {
     "scripts": {
         "adecore:link": "bun scripts/adecore.ts link",
-        "adecore:npm": "bun install --frozen-lockfile && bun scripts/adecore.ts npm",
+        "adecore:npm": "bun scripts/adecore.ts npm",
         "adecore:status": "bun scripts/adecore.ts status",
         "adecore:check": "bun scripts/adecore.ts check",
         "adecore:bump": "bun scripts/adecore.ts bump"
@@ -56,10 +56,12 @@ Run `bun install` in the checkout before the first link. Restart what is running
 
 ## When a link or an install breaks
 
-`link` never links `@adecore/dev` itself. Unfinished work in the checkout can then not break the command that takes you back.
+`link` never links `@adecore/dev` itself. Unfinished work in the checkout can then not break the command that takes you back. It stays on npm, and `status --npm`, `npm` and `bump` fail when its version is not the one in the catalog.
 
 A link that fails puts the previous links back. One that is killed halfway leaves a mix. `adecore:status` says so, `adecore:link` finishes it and `adecore:npm` undoes it.
 
-`adecore:npm` starts with a plain install, so it works when `node_modules` or `@adecore/dev` is missing. An install does not look inside a package that is there, so when a file in one is missing, run `bun install --force`.
+When a command stops because it cannot find `@adecore/dev`, run `bun install --frozen-lockfile` once, which also takes every package back to npm.
+
+An install does not look inside a package that is there, so when a file in one is missing, run `bun install --force`.
 
 To try a change to the command itself, import `runLinkCommand` from the checkout in a throwaway repository.

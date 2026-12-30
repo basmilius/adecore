@@ -80,6 +80,21 @@ describe('linkLocalPackages', () => {
     });
 });
 
+test('counts the tool itself by its version on npm, and leaves it out of a link', () => {
+    const tool = join(realpathSync(fixture.linkOf('.', 'dev')), 'package.json');
+    write(tool, { name: '@adecore/dev', version: '0.9.0' });
+    expect(modeOf()).toBe('mixed');
+
+    linkLocalPackages(fixture.app, fixture.adecore);
+    expect(modeOf()).toBe('local');
+});
+
+test('sees a tool that was linked by hand', () => {
+    replacePackageLink(fixture.linkOf('.', 'dev'), join(fixture.adecore, 'packages/dev'));
+
+    expect(modeOf()).toBe('mixed');
+});
+
 describe('restoreNpmPackages', () => {
     test('fails when a package still comes from the checkout after the install', async () => {
         linkLocalPackages(fixture.app, fixture.adecore);
@@ -91,6 +106,13 @@ describe('restoreNpmPackages', () => {
 
         await expect(restoreNpmPackages(fixture.app, fixture.adecore, install)).rejects.toThrow('still resolve outside the npm install');
         expect(commands).toEqual([['install', '--frozen-lockfile']]);
+    });
+
+    test('fails when the tool itself is on another version after the install', async () => {
+        const install = async (): Promise<void> =>
+            write(join(realpathSync(fixture.linkOf('.', 'dev')), 'package.json'), { name: '@adecore/dev', version: '0.9.0' });
+
+        await expect(restoreNpmPackages(fixture.app, fixture.adecore, install)).rejects.toThrow('still resolve outside the npm install');
     });
 
     test('fails when the install changed the lockfile', async () => {
@@ -133,6 +155,24 @@ test('peerVersionDrift names peers and shared dependencies on another version, a
     ]);
 });
 
+test('peerVersionDrift says it once when several linked packages declare the same peer', () => {
+    const packages = ['editor', 'editor-core'].map((name) => join(fixture.adecore, 'packages', name));
+    write(join(packages[0], 'package.json'), {
+        name: '@adecore/editor',
+        dependencies: { '@adecore/editor-core': 'workspace:*' },
+        peerDependencies: { react: '^19.0.0' }
+    });
+    write(join(packages[1], 'package.json'), { name: '@adecore/editor-core', peerDependencies: { react: '^19.0.0' } });
+    packages.forEach((folder) => write(join(folder, 'node_modules/react/package.json'), { name: 'react', version: '19.3.0' }));
+    write(join(fixture.app, 'node_modules/react/package.json'), { name: 'react', version: '19.2.0' });
+    linkLocalPackages(fixture.app, fixture.adecore);
+
+    expect(peerVersionDrift(fixture.app, fixture.adecore).map((warning) => warning.split(' in this')[0])).toEqual([
+        'apps/client: react is 19.2.0',
+        'apps/server: react is 19.2.0'
+    ]);
+});
+
 test('packageStatus tells a missing package and one linked elsewhere from an npm install', () => {
     const client = fixture.linkOf('apps/client', 'editor');
     const server = fixture.linkOf('apps/server', 'editor-core');
@@ -141,6 +181,7 @@ test('packageStatus tells a missing package and one linked elsewhere from an npm
     symlinkSync(fixture.folder, server);
 
     expect(packageStatus(fixture.app, fixture.adecore).map(({ workspace, mode }) => ({ workspace, mode }))).toEqual([
+        { workspace: '.', mode: 'npm' },
         { workspace: 'apps/client', mode: 'missing' },
         { workspace: 'apps/server', mode: 'other' }
     ]);

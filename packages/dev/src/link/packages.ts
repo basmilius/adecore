@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
 export const CATALOG_REFERENCE = 'catalog:';
 
-/* A link to unfinished or unbuilt work would break the command that takes the app back to npm. */
-const LINK_TOOL = '@adecore/dev';
+/* Never linked: unfinished or unbuilt work would break the command that takes the app back to npm. */
+export const LINK_TOOL = '@adecore/dev';
 
 export interface Manifest {
     readonly name: string;
@@ -72,14 +72,13 @@ export function adecoreEntries(entries: Record<string, string> | undefined): [st
     return Object.entries(entries ?? {}).filter(([name]) => name.startsWith('@adecore/'));
 }
 
-/* Every ADE CORE dependency a link switches, per workspace. */
+/* Every ADE CORE dependency, per workspace. */
 export function consumersIn(root: string): Dependency[] {
     const packages = packagesIn(root);
     const catalog = catalogOf(packages[0].manifest);
 
     return packages.flatMap((consumer) =>
         adecoreEntries(dependenciesOf(consumer.manifest))
-            .filter(([name]) => name !== LINK_TOOL)
             .sort(([left], [right]) => left.localeCompare(right))
             .map(([name, version]) => ({
                 consumer,
@@ -128,7 +127,9 @@ export function statusMode(status: readonly PackageStatus[]): StatusMode {
         return 'npm';
     }
 
-    if (status.every((pkg) => pkg.mode === 'local')) {
+    const linkable = status.filter((pkg) => pkg.name !== LINK_TOOL);
+
+    if (linkable.length > 0 && linkable.every((pkg) => pkg.mode === 'local')) {
         return 'local';
     }
 

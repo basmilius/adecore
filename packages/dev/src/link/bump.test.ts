@@ -137,6 +137,19 @@ describe('bumpPackages', () => {
         expect(files()).toEqual(before);
     });
 
+    test('fails when the tool itself stays on the previous version', async () => {
+        const tool = '"@adecore/dev": "0.23.1"';
+        write(join(root, 'package.json'), rootManifest.replace('"catalog": {', `"catalog": {\n            ${tool},`));
+        write(join(root, 'apps/server/image/package.json'), imageManifest.replace('"catalog": {', `"catalog": {\n            ${tool},`));
+        write(
+            join(root, 'apps/client/package.json'),
+            clientManifest.replace('"devDependencies": {', '"devDependencies": {\n        "@adecore/dev": "catalog:",')
+        );
+        installed('apps/client', '@adecore/dev', '0.23.1');
+
+        await expect(bump('0.24.0', install('0.24.0'))).rejects.toThrow('do not resolve to the npm install of 0.24.0');
+    });
+
     test('refuses a version that is not exact', async () => {
         await expect(bump('^0.24.0', install('0.24.0'))).rejects.toThrow('^0.24.0 is not an exact version');
     });

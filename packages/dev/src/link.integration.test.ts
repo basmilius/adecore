@@ -95,7 +95,7 @@ beforeEach(async () => {
         workspaces: ['apps/*'],
         scripts: {
             'adecore:link': `${command} link`,
-            'adecore:npm': `bun install --frozen-lockfile && ${command} npm`,
+            'adecore:npm': `${command} npm`,
             'adecore:status': `${command} status`
         },
         devDependencies: { '@adecore/dev': await pack(TOOL, 'dev') }
@@ -144,7 +144,7 @@ test('names a mix with a failing exit code, and both link and npm take it furthe
     mix();
     const mixed = await run('status', '--brief');
     expect(mixed.code).toBe(1);
-    expect(mixed.output).toContain('ADE CORE: mixed (2 consumers');
+    expect(mixed.output).toContain('ADE CORE: mixed (3 consumers');
     expect(await done(run('link'))).toContain('ADE CORE: local\n');
 
     await done(run('npm'));
@@ -152,15 +152,24 @@ test('names a mix with a failing exit code, and both link and npm take it furthe
     expect(await done(run('npm'))).toContain('ADE CORE: npm\n');
 });
 
-test.each(['a package link that points nowhere', 'a package link that is gone', 'a tool link that points nowhere', 'a tool that is gone', 'no node_modules'])(
-    'adecore:npm repairs %s',
+test.each(['a package link that points nowhere', 'a package link that is gone'])('adecore:npm repairs %s', async (state) => {
+    const client = join(app, 'apps/client/node_modules/@adecore/editor');
+    unlinkSync(client);
+
+    if (state.endsWith('nowhere')) {
+        link(client, join(folder, 'nowhere'));
+    }
+
+    expect(await done(run('npm'))).toContain('ADE CORE: npm\n');
+    expect(await imported()).toBe('from npm');
+});
+
+test.each(['a tool link that points nowhere', 'a tool that is gone', 'no node_modules'])(
+    'one frozen install brings the command back after %s',
     async (state) => {
-        const client = join(app, 'apps/client/node_modules/@adecore/editor');
         const tool = join(app, 'node_modules/@adecore/dev');
 
-        if (state.startsWith('a package')) {
-            unlinkSync(client);
-        } else if (state.startsWith('a tool')) {
+        if (state.startsWith('a tool')) {
             const installed = realpathSync(tool);
             unlinkSync(tool);
 
@@ -173,9 +182,10 @@ test.each(['a package link that points nowhere', 'a package link that is gone', 
         }
 
         if (state.endsWith('nowhere')) {
-            link(state.startsWith('a tool') ? tool : client, join(folder, 'nowhere'));
+            link(tool, join(folder, 'nowhere'));
         }
 
+        await done(bun(app, 'install', '--frozen-lockfile'));
         expect(await done(run('npm'))).toContain('ADE CORE: npm\n');
         expect(existsSync(join(tool, 'package.json'))).toBe(true);
         expect(await imported()).toBe('from npm');

@@ -23,7 +23,7 @@ function installedVersion(start: string, name: string): string | null {
 
 /* Where a linked package brings another version of a peer or shared dependency than the app installed. */
 export function peerVersionDrift(root: string, adecore: string): string[] {
-    const warnings = new Set<string>();
+    const warnings = new Map<string, string>();
     const adecoreFolder = resolvedFolder(adecore) ?? resolve(adecore);
 
     for (const consumer of packageStatus(root, adecore)) {
@@ -49,7 +49,9 @@ export function peerVersionDrift(root: string, adecore: string): string[] {
                 if (local && installed && local !== installed) {
                     const scope = name === 'electron' ? ' (types; runtime is external)' : '';
 
-                    warnings.add(
+                    // Several packages may declare one peer, which is one thing to align.
+                    warnings.set(
+                        `${consumer.workspace}:${name}:${installed}:${local}`,
                         `${consumer.workspace}: ${name} is ${installed} in this repository and ${local} in ADE CORE via ${manifest.name}${scope}. Align versions if this affects the consumer.`
                     );
                 }
@@ -65,5 +67,5 @@ export function peerVersionDrift(root: string, adecore: string): string[] {
         }
     }
 
-    return [...warnings];
+    return [...warnings.values()];
 }

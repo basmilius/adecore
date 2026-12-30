@@ -5,6 +5,7 @@ import {
     adecoreEntries,
     consumersIn,
     dependenciesOf,
+    LINK_TOOL,
     packagesIn,
     packageStatus,
     resolvedFolder,
@@ -57,7 +58,7 @@ function snapshotManifests(root: string): () => void {
 }
 
 function linkPlan(root: string, adecore: string): { consumers: Dependency[]; folders: Map<string, string> } {
-    const consumers = consumersIn(root);
+    const consumers = consumersIn(root).filter((dependency) => dependency.name !== LINK_TOOL);
     const available = new Map<string, Package>(packagesIn(adecore).map((pkg) => [pkg.manifest.name, pkg]));
     const folders = new Map<string, string>();
     const pending = consumers.map((dependency) => dependency.name);
