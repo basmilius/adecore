@@ -555,7 +555,7 @@ test('tool groups keep the host program branding, and opening a single call reve
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', 'Commandls -la']);
+            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', '*Command*ls -la']);
             expect(page.host.querySelectorAll('[data-mark="orbit"]')).toHaveLength(2);
             const group = page.host.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]')[1]!;
             await act(async () => group.click());
@@ -652,7 +652,7 @@ test('without looks every shell run reads as a command group', async () => {
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['Commandsleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', 'Commandls -la']);
+            expect(linesOf(page.host)).toEqual(['*Command*sleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', '*Command*ls -la']);
             expect(page.host.querySelector('[data-mark]')).toBeNull();
         },
         { items: shellThread() }

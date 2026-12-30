@@ -312,7 +312,19 @@ export default {
         }
     },
     work: {
-        command: 'Command',
+        tools: {
+            agent: 'Agent',
+            command: 'Command',
+            edit: 'Edit',
+            fetch: 'Fetch',
+            plan: 'Plan',
+            read: 'Read',
+            search: 'Search',
+            skill: 'Skill',
+            webSearch: 'Web search',
+            workflow: 'Workflow',
+            write: 'Write'
+        },
         moreCharacters_one: '[{{count}} more character]',
         moreCharacters_other: '[{{count}} more characters]',
         diffLabel: 'Changes in {{path}}',

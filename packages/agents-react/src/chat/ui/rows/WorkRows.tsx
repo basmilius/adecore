@@ -53,6 +53,9 @@ import { WholeBar } from './WholeBar';
 
 const OUTPUT_LIMIT = 4000;
 
+// The word a call opens with: the brand or the server of its tool, or what kind of call it is.
+const LINE_LEAD = 'shrink-0 font-medium text-text';
+
 // A path, a command or an input on a line: the words of the tool, not of the person.
 const LINE_CODE = 'min-w-0 truncate font-mono text-code-sm group-hover/line:text-text';
 const CODE_SETTLED = 'text-text-muted dark:text-text-muted/80';
@@ -139,7 +142,7 @@ function LookWords({ run, chatId, live }: { run: LookRun; chatId: string; live: 
     return (
         <>
             <span className={clsx('shrink-0', live && 'text-text')}>
-                {brand !== undefined && <span className="font-medium text-text">{brand}</span>}
+                {brand !== undefined && <span className={LINE_LEAD}>{brand}</span>}
                 {brand !== undefined && name !== '' && ' '}
                 {name}
             </span>
@@ -165,23 +168,21 @@ interface CallWordsProps {
 }
 
 /*
- * The words of any other call. The icon already says what kind a known tool is, so its line opens with the file or the
- * pattern itself. A shell call says it is a command, whatever its CLI calls the tool; an MCP tool is named after its server
- * and shows its arguments on hover, and a tool without an icon of its own keeps its name.
+ * The words of any other call. A known tool opens with the word of its kind, whatever its CLI calls it; an MCP tool is named
+ * after its server and shows its arguments on hover, and any other tool keeps its name.
  */
 function CallWords({ tool, detail, label, live }: CallWordsProps) {
     const { t } = useTranslation('agent-chat');
-    const command = shellCommand(tool.name, tool.input);
-    const name = label ?? (command === null ? null : t('work.command'));
     const line = detail ?? (toolLine(tool.name, tool.input) || (tool.progress?.description ?? ''));
-    const mcp = name === null ? mcpToolOf(tool.name) : null;
-    const known = name === null && mcp === null && toolEntry(tool.name) !== undefined && line !== '';
-    const said = label !== undefined || (runsInBackground(tool) && line !== command);
+    const mcp = label === undefined ? mcpToolOf(tool.name) : null;
+    const word = toolEntry(tool.name)?.word;
+    const name = mcp?.server ?? (word === undefined ? tool.name : t(`work.tools.${word}`));
+    const said = label !== undefined || (runsInBackground(tool) && line !== shellCommand(tool.name, tool.input));
     const isPath = detail === undefined && toolSummaryIsPath(tool.name, tool.input);
 
     return (
         <>
-            <span className={clsx(known ? 'sr-only select-none' : 'shrink-0', live && 'text-text')}>{name ?? mcp?.server ?? tool.name}</span>
+            {label === undefined ? <span className={LINE_LEAD}>{name}</span> : <span className={clsx('shrink-0', live && 'text-text')}>{label}</span>}
             {mcp !== null && <span className={clsx('shrink-0', live && 'text-text')}>{mcp.tool}</span>}
             {line !== '' && mcp !== null && <CallArguments live={live}>{line}</CallArguments>}
             {line !== '' && mcp === null && (
