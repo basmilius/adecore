@@ -1,3 +1,4 @@
+import { escapeRegExp } from '@adecore/utils/text';
 import { editRegions } from './edit-regions.ts';
 import type { CaretEdit, EditSource } from './edit-source.ts';
 import { commentSyntax } from './languages.ts';
@@ -5,7 +6,6 @@ import { hasHashComments, isBraced, isPhp, openers } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
 import { hasJsx, isJsxAttributeValue } from './markup-regions.ts';
 import type { DocumentLine } from './rope.ts';
-import { escapeRegExp } from './search.ts';
 import { indentationColumn } from './structure.ts';
 import type { TypingContext } from './typing-state.ts';
 

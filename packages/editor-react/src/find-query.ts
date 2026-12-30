@@ -1,3 +1,5 @@
+import { escapeRegExp } from '@adecore/utils/text';
+
 export interface FindOptions {
     caseSensitive: boolean;
     wholeWord: boolean;
@@ -24,10 +26,6 @@ export const MATCH_LIMIT = 10000;
 
 // A letter or digit in any script, so a whole word in Dutch ends at the same place as one in English.
 const WORD_CHAR = '[\\p{L}\\p{N}_]';
-
-function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-}
 
 /* `u` in both modes, since a whole word needs Unicode classes; a pattern that only parses without it counts as invalid. */
 export function compileFind(query: FindQuery): CompiledFind {

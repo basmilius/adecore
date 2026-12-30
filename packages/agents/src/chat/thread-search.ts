@@ -1,4 +1,5 @@
 import type { ChatItem } from '@adecore/agent-contracts';
+import { escapeRegExp } from '@adecore/utils/text';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
@@ -138,7 +139,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
         return [];
     }
 
-    const pattern = new RegExp(oneSpaced(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const pattern = new RegExp(escapeRegExp(oneSpaced(query)), 'i');
     const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const typed = words.length > 0 && (ADDRESS.test(query.trim()) || MARKS.test(query));
     const hits: ThreadHit[] = [];
