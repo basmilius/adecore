@@ -613,9 +613,14 @@ function cardRowOf(
     }
 
     const id = `card-${steps[0]!.id}`;
-    // A call a person opened stays in sight when the card goes on over it, as it does in a group.
-    const opens = between.some(({ rows }) => rows.some((row) => toolsOf(row).some((tool) => options.openCalls?.has(tool.id) === true)));
-    const toggleId = opens ? openByItself(id) : id;
+    // A call a person opened stays in sight when the card goes on over it, as it does in a group. The key names the last
+    // of them, so closing the card counts for the calls that were open then and not for one opened later.
+    const opened = between
+        .flatMap(({ rows }) => rows.flatMap(toolsOf))
+        .filter((tool) => options.openCalls?.has(tool.id) === true)
+        .at(-1);
+    const opens = opened !== undefined;
+    const toggleId = opens ? openByItself(`${id}:${opened.id}`) : id;
     const toggled = options.expandedGroups.has(toggleId);
     trace?.groupStates.push({ id: toggleId, expanded: toggled });
 

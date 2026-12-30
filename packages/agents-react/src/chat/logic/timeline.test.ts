@@ -1449,8 +1449,13 @@ describe('a card that gathers', () => {
         const opened = { ...running, openCalls: new Set(['2']) };
         const cardIn = (how: typeof opened) => deriveTimelineRows(items, how).find((row) => row.kind === 'work-card')!;
 
-        expect(cardIn(opened)).toMatchObject({ expanded: true, toggleId: 'card-1:open', between: [{ rows: [{ id: '2', open: true }] }] });
-        expect(cardIn({ ...opened, expandedGroups: new Set(['card-1:open']) }).expanded).toBe(false);
+        expect(cardIn(opened)).toMatchObject({ expanded: true, toggleId: 'card-1:2:open', between: [{ rows: [{ id: '2', open: true }] }] });
+        const closed = { ...opened, expandedGroups: new Set(['card-1:2:open']) };
+        expect(cardIn(closed).expanded).toBe(false);
+
+        items.push(tool('4', 'Bash', { command: 'pwd' }), act('5'));
+        expect(cardIn(closed).expanded).toBe(false);
+        expect(cardIn({ ...closed, openCalls: new Set(['2', '4']) }).expanded).toBe(true);
     });
 
     test('keeps the reply a turn ended on in sight, also when a call came after it', () => {
