@@ -215,14 +215,17 @@ function split(parent: HastParent, tokenize: (text: string) => ChipSegment[], sk
     });
 }
 
-/* The `@path`, `$name` and `#name` tokens a person picked in the composer, and every model and account it spells, cut out of the text as chips. */
-export function rehypeChips({ mentions = [], skills = [], references = [] }: ChipOptions = {}) {
+/*
+ * The `@path` and `$name` tokens a person picked in the composer, and every model and account it spells, cut out of the text as chips.
+ * No `#name`: `remarkSourceChips` finds those in the text as it was typed, since a name may read differently once Markdown had it.
+ */
+export function rehypeChips({ mentions = [], skills = [] }: Pick<ChipOptions, 'mentions' | 'skills'> = {}) {
     return (tree: HastParent) => {
-        if (mentions.length === 0 && skills.length === 0 && references.length === 0 && !NAMED_CHIP_HINT.test(textOf(tree))) {
+        if (mentions.length === 0 && skills.length === 0 && !NAMED_CHIP_HINT.test(textOf(tree))) {
             return;
         }
 
-        split(tree, (text) => tokenizeChips(text, mentions, skills, references), SKIPPED);
+        split(tree, (text) => tokenizeChips(text, mentions, skills), SKIPPED);
     };
 }
 
