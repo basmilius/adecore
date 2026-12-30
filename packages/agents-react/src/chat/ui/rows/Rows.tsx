@@ -5,7 +5,7 @@ import type { ThreadCard } from '../../../host/host';
 import type { TimelineRow } from '../../../host/timeline-row';
 import { useChatRow, waitingRequestsOf } from '../../../state/chats';
 import { isImageGeneration } from '../../logic/generated-image';
-import { wokeOnItsOwn } from '../../logic/timeline';
+import { opensByItself, wokeOnItsOwn } from '../../logic/timeline';
 import type { SubagentStep } from '../../subagent-view';
 import { ChangedFilesRow } from './ChangedFilesRow';
 import { ForksRow } from './ForksRow';
@@ -41,8 +41,8 @@ export interface RowProps {
     /* The row of the last run a card draws, for a card that shows more while it is the latest. */
     latestCard: string | null;
     toggleGroup(id: string): void;
-    /* `holds` is the group to leave open when this folds the one call that kept it so. */
-    toggleCall(id: string, holds?: string): void;
+    /* `holds` are the group and the card to leave open when this folds the one call that kept them so. */
+    toggleCall(id: string, ...holds: string[]): void;
     toggleTurn(id: string): void;
     toggleSubagent(id: string): void;
     openSubagent(toolUseId: string): void;
@@ -101,7 +101,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, ...(row.holds === undefined ? [] : [row.holds])) }}
                 />
             );
         case 'work-live':
@@ -112,7 +112,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, ...(row.holds === undefined ? [] : [row.holds])) }}
                 />
             );
         case 'workflow':
@@ -123,9 +123,23 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     card={row.card}
                     items={row.items}
+                    between={row.between}
                     latest={row.id === latestCard}
                     expanded={row.expanded}
-                    onToggle={() => toggleGroup(row.id)}
+                    onToggle={() => toggleGroup(row.toggleId)}
+                    draw={(inner) => (
+                        <Row
+                            row={inner}
+                            chatId={chatId}
+                            latestCard={latestCard}
+                            toggleGroup={toggleGroup}
+                            toggleCall={(id, ...holds) => toggleCall(id, ...holds, ...(opensByItself(row.toggleId) ? [row.id] : []))}
+                            toggleTurn={toggleTurn}
+                            toggleSubagent={toggleSubagent}
+                            openSubagent={openSubagent}
+                            openConversation={openConversation}
+                        />
+                    )}
                 />
             );
         case 'work-group':

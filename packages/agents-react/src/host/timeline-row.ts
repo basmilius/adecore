@@ -111,8 +111,16 @@ export type TimelineRow =
       }
     // `thought` is what led to an image generation, read on the line of that call.
     | { kind: 'work-live'; id: string; tool: ChatToolItem; nested?: true; open?: true; holds?: string; thought?: ChatThinkingItem }
-    // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`).
-    | { kind: 'work-card'; id: string; card: ToolRunCard; items: Array<ChatToolItem | ChatThinkingItem>; expanded: boolean }
+    // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`). `between` holds what else a card that gathers went on over, and `toggleId` opens or closes it.
+    | {
+          kind: 'work-card';
+          id: string;
+          card: ToolRunCard;
+          items: Array<ChatToolItem | ChatThinkingItem>;
+          expanded: boolean;
+          toggleId: string;
+          between?: ReadonlyArray<{ /* The id of the item in `items` they follow. */ readonly after: string; readonly rows: readonly TimelineRow[] }>;
+      }
     // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.
     | { kind: 'todos'; id: string; tool: ChatToolItem; todos: TodoItem[]; running: boolean; expanded: boolean; toggleId: string }
     // A Workflow call the machine reports phases and agents for, drawn with them under it.

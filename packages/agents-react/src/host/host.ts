@@ -432,7 +432,7 @@ export interface ToolLookCall {
     readonly output: string | null;
 }
 
-/* One step of a run a card draws: a call, or what the agent thought between two of them. */
+/* One step of a run a card draws: a call, what the agent thought between two of them, or the other work a card that gathers went on over. */
 export type ToolRunStep =
     | {
           readonly kind: 'call';
@@ -445,7 +445,19 @@ export type ToolRunStep =
           readonly output: string | null;
           readonly createdAt: number;
       }
-    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number };
+    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number }
+    | {
+          readonly kind: 'aside';
+          readonly id: string;
+          /* How many calls it holds, and how many of them failed. */
+          readonly calls: number;
+          readonly failed: number;
+          /* The last thing the agent said in it, without markup; null when it said nothing. */
+          readonly said: string | null;
+          /* Everything in it, drawn as the thread draws it elsewhere. */
+          readonly content: ReactNode;
+          readonly createdAt: number;
+      };
 
 /* What the card of a run gets. The thread keeps whether it is open, so it stays that way while its row is out of view. */
 export interface ToolRunCardProps {
@@ -463,6 +475,11 @@ export interface ToolRunCardProps {
 export interface ToolRunCard {
     /* Whether the card draws calls of this tool; a run ends at a call it does not, at a reply and at the end of a turn, and not at a thought. */
     takes(tool: string): boolean;
+    /*
+     * Goes on over other calls and short replies between two of its own, which the card then gets as `aside` steps and has
+     * to draw. An error, a refusal, a longer reply and the reply a turn ends on still end the run.
+     */
+    readonly gathers?: boolean;
     /* Drawn in the thread's column, and only while it is on screen. */
     Card: ComponentType<ToolRunCardProps>;
 }

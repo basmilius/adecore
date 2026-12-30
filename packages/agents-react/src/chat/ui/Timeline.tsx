@@ -27,6 +27,7 @@ import { useChatRow, useChats } from '../../state/chats';
 import { providersOf } from '../../state/providers';
 import { useForkedTurns } from '../forks';
 import { bookmarkRows } from '../logic/bookmarks';
+import { rowBetween } from '../logic/card-rows';
 import { forkRefusal } from '../logic/fork';
 import { limitRowsOf } from '../logic/limit-run';
 import {
@@ -49,6 +50,7 @@ import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardO
 import {
     EMPTY_TARGET,
     readTimelineTarget,
+    revealRow,
     revealUiReplyBlock,
     uiReplyJump,
     withCurrentText,
@@ -436,7 +438,7 @@ export function Timeline({
     const ticks = useMemo(() => ticksOf(heldRows, marks, outlineBefore, bookmarks), [heldRows, marks, outlineBefore, bookmarks]);
     // A message a jump is on its way to; it may first have to open the turn its reply folded into.
     const [seeking, setSeeking] = useState<{ itemId: string; block?: UiReplyTarget; key: string; options?: ItemJumpOptions } | null>(null);
-    const [landing, setLanding] = useState<{ target: UiReplyTarget; key: string } | null>(null);
+    const [landing, setLanding] = useState<{ target: UiReplyTarget | { rowId: string }; key: string } | null>(null);
     // A turn a jump is on its way to, which waits for the page its messages are on to come in.
     const [revealing, setRevealing] = useState<{ turnId: string; target: TurnTarget } | null>(null);
     const flash = useTimelineFlash((s) => s.target);
@@ -831,11 +833,22 @@ export function Timeline({
         const index = rowOfTick(rows, taskRow ?? seeking.itemId, items, order);
 
         if (index !== -1) {
+            const row = rows[index]!;
+            const inside = rowBetween(row, seeking.itemId);
+
+            // A closed card does not show what it went on over; its rows come in again once it is open.
+            if (inside !== null && row.kind === 'work-card' && !row.expanded) {
+                (opensByItself(row.toggleId) ? removeGroup : addGroup)(row.toggleId);
+
+                return;
+            }
+
             setSeeking(null);
             showRowAtTop(virtualizer, followRef, index);
+            setLanding(inside === null ? null : { target: { rowId: inside.id }, key: seeking.key });
 
             if (seeking.options?.flash) {
-                useTimelineFlash.getState().flash(seeking.key, rows[index]!.id, false);
+                useTimelineFlash.getState().flash(seeking.key, inside?.id ?? row.id, false);
             }
 
             return;
@@ -864,7 +877,7 @@ export function Timeline({
 
         setSeeking(null);
         seeking.options?.onMissing?.();
-    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory, host.toolLooks]);
+    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory, host.toolLooks, addGroup, removeGroup]);
 
     /*
      * A jump ends with the page it waited for, or the next change of the thread would run it long after
@@ -921,9 +934,14 @@ export function Timeline({
 
         const reveal = () => {
             const scroller = scrollRef.current;
+            const { target } = landing;
+            const revealed = scroller !== null && ('rowId' in target ? revealRow(scroller, target.rowId) : revealUiReplyBlock(scroller, target));
 
-            if (scroller && revealUiReplyBlock(scroller, landing.target)) {
-                useTimelineFlash.getState().flash(keyOf(chatId), landing.target.itemId, false, landing.target);
+            if (revealed) {
+                if (!('rowId' in target)) {
+                    useTimelineFlash.getState().flash(keyOf(chatId), target.itemId, false, target);
+                }
+
                 setLanding(null);
             } else if (attempts + 1 < 30) {
                 attempts += 1;

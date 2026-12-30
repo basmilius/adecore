@@ -5,6 +5,7 @@ import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { CommandLook, ToolLook, ToolLookCall } from '../../host/host';
 import { AGENTS_LOCALES } from '../../locales';
+import { summarizeAside } from './card-rows';
 import { questionCallsOf } from './question-calls';
 import {
     agentTurnLabel,
@@ -1382,6 +1383,149 @@ describe('a run of calls the host draws as a card', () => {
             'work-card',
             'assistant'
         ]);
+    });
+});
+
+describe('a card that gathers', () => {
+    const card = { takes: (name: string) => name !== 'apps', gathers: true, Card: () => null };
+    const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: card }];
+    const open = { ...options, toolLooks: looks, expandedTurns: new Set(['t1']) };
+    const running = { ...open, activeTurnId: 't1' };
+
+    const turn = (state: string): ChatThreadItem =>
+        ({ id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state, endedAt: state === 'running' ? null : 13_000, costUsd: 0 }) as ChatThreadItem;
+    const act = (id: string): ChatThreadItem => tool(id, 'mcp__orbit__act', {});
+    const says = (id: string, text = 'Now the next window.'): ChatThreadItem => ({
+        id,
+        kind: 'assistant',
+        createdAt: 5000,
+        turnId: 't1',
+        text,
+        streaming: false
+    });
+    const thinks = (id: string, text: string): ChatThreadItem => ({
+        id,
+        kind: 'thinking',
+        createdAt: 2000,
+        turnId: 't1',
+        text,
+        streaming: false,
+        endedAt: 2500
+    });
+
+    /* The rows as their ids, a card with what is in it in order. */
+    const shape = (items: ChatThreadItem[], how: Parameters<typeof deriveTimelineRows>[1] = open): string[] =>
+        deriveTimelineRows(items, how).flatMap((row) =>
+            row.kind !== 'work-card'
+                ? row.kind === 'turn-fold' || row.kind === 'working'
+                    ? []
+                    : [row.id]
+                : [
+                      `card(${row.items
+                          .flatMap((item) => [
+                              item.id,
+                              ...(row.between ?? []).flatMap(({ after, rows }) => (after === item.id ? rows.map(({ id }) => id) : []))
+                          ])
+                          .join(' ')})`
+                  ]
+        );
+
+    test('goes on over commands and short replies, and keeps what happened in order', () => {
+        const items = [turn('done'), act('1'), tool('2', 'Bash', { command: 'ls' }), act('3'), says('a1'), act('4'), says('a2', 'Done.')];
+
+        expect(shape(items)).toEqual(['card(1 2 3 a1 4)', 'a2']);
+        expect(shape(items, { ...open, expandedTurns: new Set() })).toEqual(['a2']);
+    });
+
+    test('leaves what follows its last call below it until another call comes', () => {
+        const items = [turn('running'), act('1'), says('a1'), tool('2', 'Bash', { command: 'ls' })];
+
+        expect(shape(items, running)).toEqual(['card(1)', 'a1', '2']);
+        expect(shape([...items, act('3')], running)).toEqual(['card(1 a1 2 3)']);
+    });
+
+    test('keeps a command a person opened in sight when it goes on over it, until they close the card', () => {
+        const items = [turn('running'), act('1'), tool('2', 'Bash', { command: 'ls' }), act('3')];
+        const opened = { ...running, openCalls: new Set(['2']) };
+        const cardIn = (how: typeof opened) => deriveTimelineRows(items, how).find((row) => row.kind === 'work-card')!;
+
+        expect(cardIn(opened)).toMatchObject({ expanded: true, toggleId: 'card-1:2:open', between: [{ rows: [{ id: '2', open: true }] }] });
+        const closed = { ...opened, expandedGroups: new Set(['card-1:2:open']) };
+        expect(cardIn(closed).expanded).toBe(false);
+
+        items.push(tool('4', 'Bash', { command: 'pwd' }), act('5'));
+        expect(cardIn(closed).expanded).toBe(false);
+        expect(cardIn({ ...closed, openCalls: new Set(['2', '4']) }).expanded).toBe(true);
+    });
+
+    test('keeps the reply a turn ended on in sight, also when a call came after it', () => {
+        const items = [act('1'), says('a1', 'All set.'), act('2')];
+
+        expect(shape([turn('running'), ...items], running)).toEqual(['card(1 a1 2)']);
+        expect(shape([turn('done'), ...items])).toEqual(['card(1)', 'a1', 'card(2)']);
+    });
+
+    test('ends at what a person has to see', () => {
+        const breaks = [
+            says('x', 'A longer finding. '.repeat(20)),
+            says('x', 'See ```ui\n{}\n```'),
+            { id: 'x', kind: 'note', createdAt: 3000, turnId: 't1', level: 'error', text: 'The request failed' },
+            { id: 'x', kind: 'compaction', createdAt: 3000, turnId: 't1', preTokens: 100 },
+            { id: 'x', kind: 'user', createdAt: 3000, turnId: 't1', text: 'Stop there' }
+        ] as ChatThreadItem[];
+
+        for (const item of breaks) {
+            expect(shape([turn('running'), act('1'), item, act('2')], { ...running, expandedTurns: new Set() })).toEqual(['card(1)', 'x', 'card(2)']);
+        }
+    });
+
+    test('goes on over a request a person allowed, and ends at one they turned down', () => {
+        const asked = (decision: string): ChatThreadItem =>
+            ({
+                id: 'p1',
+                kind: 'approval',
+                createdAt: 3000,
+                turnId: 't1',
+                requestId: 'r1',
+                toolName: 'Bash',
+                toolUseId: 'other',
+                input: {},
+                decision
+            }) as ChatThreadItem;
+
+        expect(shape([turn('running'), act('1'), asked('allow'), act('2')], running)).toEqual(['card(1 p1 2)']);
+        expect(shape([turn('running'), act('1'), asked('pending'), act('2')], running)).toEqual(['card(1 2)']);
+        expect(shape([turn('running'), act('1'), asked('deny'), act('2')], running)).toEqual(['card(1)', 'p1', 'card(2)']);
+    });
+
+    test('never goes on into another turn', () => {
+        const next = [{ ...turn('done'), id: 't2' }, act('2'), says('a2', 'Done.')].map((item) => ({ ...item, turnId: 't2' }) as ChatThreadItem);
+        const items = [turn('done'), act('1'), says('a1', 'Done.'), ...next];
+
+        expect(shape(items, { ...open, expandedTurns: new Set(['t1', 't2']) })).toEqual(['card(1)', 'a1', 'card(2)', 'a2']);
+    });
+
+    test('leaves out a thought without words beside a command, and titles the command with one that has them', () => {
+        expect(shape([turn('running'), act('1'), thinks('h1', ''), tool('2', 'Bash', { command: 'ls' }), act('3')], running)).toEqual(['card(1 2 3)']);
+        expect(shape([turn('running'), act('1'), thinks('h1', 'Look first'), tool('2', 'Bash', { command: 'ls' }), act('3')], running)).toEqual([
+            'card(1 group-2 3)'
+        ]);
+    });
+
+    test('gives a find the same runs', () => {
+        const items = [act('1'), says('a1', 'All set.'), act('2')];
+        const runs = (state: string): string[][] => cardRunsOf([turn(state), ...items], looks).map((run) => run.map((step) => step.id));
+
+        expect(runs('running')).toEqual([['1', '2']]);
+        expect(runs('done')).toEqual([['1'], ['2']]);
+    });
+
+    test('counts the calls it went on over and keeps the last words between them', () => {
+        const failed = { ...tool('3', 'Bash', { command: 'false' }), state: 'error' } as ChatThreadItem;
+        const items = [turn('running'), act('1'), says('a1', 'Now the **next** window.'), tool('2', 'Bash', { command: 'ls' }), failed, act('4')];
+        const row = deriveTimelineRows(items, { ...running, expandedGroups: new Set(['group-2']) }).find((candidate) => candidate.kind === 'work-card');
+
+        expect(row?.kind === 'work-card' && summarizeAside(row.between![0]!.rows)).toEqual({ calls: 2, failed: 1, said: 'Now the next window.' });
     });
 });
 

@@ -18,7 +18,7 @@ export function bookmarksInThreadOrder(bookmarks: readonly ChatBookmark[], order
 }
 
 /*
- * Which row each bookmark is drawn at, by row id: the message's own row, the row that gathered it,
+ * Which row each bookmark is drawn at, by row id: the message's own row, the row or the card that gathered it,
  * or the fold of a settled turn that hides a reply before its last one. A bookmark on a message this client does not hold
  * has no row.
  */
@@ -29,11 +29,14 @@ export function bookmarkRows(
 ): Map<string, ChatBookmark> {
     const rowIds = new Set(rows.map((row) => row.id));
     const gathered = limitRowsOf(rows);
+    const cards = new Map<string, string>();
     const folds = new Map<string, string>();
 
     for (const row of rows) {
         if (row.kind === 'turn-fold') {
             folds.set(row.turn.id, row.id);
+        } else if (row.kind === 'work-card') {
+            row.between?.forEach((entry) => entry.rows.forEach((inner) => cards.set(inner.id, row.id)));
         }
     }
 
@@ -41,7 +44,7 @@ export function bookmarkRows(
 
     for (const bookmark of bookmarks) {
         const turnId = items[bookmark.itemId]?.turnId ?? null;
-        const own = rowIds.has(bookmark.itemId) ? bookmark.itemId : gathered.get(bookmark.itemId);
+        const own = rowIds.has(bookmark.itemId) ? bookmark.itemId : (gathered.get(bookmark.itemId) ?? cards.get(bookmark.itemId));
         const rowId = own ?? (turnId === null ? undefined : folds.get(turnId));
 
         if (rowId !== undefined && !marked.has(rowId)) {

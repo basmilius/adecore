@@ -68,6 +68,29 @@ describe('messageTextOf', () => {
         expect(messageTextOf({ kind: 'work-live', id: 'r4', tool: running })).toBe('half');
     });
 
+    test('a card hands over its outputs and what it went on over, in order', () => {
+        const row: TimelineRow = {
+            kind: 'work-card',
+            id: 'r9',
+            card: { takes: () => true, Card: () => null },
+            items: [tool({ output: 'first' }), tool({ id: 't2', output: 'last' })],
+            expanded: false,
+            toggleId: 'r9',
+            between: [
+                {
+                    after: tool({}).id,
+                    rows: [
+                        { kind: 'assistant', id: 'r2', item: assistant },
+                        { kind: 'work-group', id: 'r3', tools: [tool({ output: 'listed' })], summary: '1 call', expanded: true, toggleId: 'r3' },
+                        { kind: 'work', id: 'r4', tool: tool({ output: 'listed' }), nested: true }
+                    ]
+                }
+            ]
+        };
+
+        expect(messageTextOf(row)).toBe('first\n\nDone\n\nI fixed the build.\n\nlisted\n\nlast');
+    });
+
     test('a group of calls hands over every output it has', () => {
         const row: TimelineRow = {
             kind: 'work-group',

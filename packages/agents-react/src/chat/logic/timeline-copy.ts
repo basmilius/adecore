@@ -94,7 +94,15 @@ export function messageTextOf(row: TimelineRow): string | null {
         case 'workflow':
             return outputOf(row.tool);
         case 'work-card': {
-            const outputs = row.items.flatMap((item) => (item.kind === 'tool' ? [outputOf(item)] : [])).filter((output) => output !== null);
+            const between = new Map(row.between?.map(({ after, rows }) => [after, rows]));
+
+            const outputs = row.items
+                .flatMap((item) => [
+                    item.kind === 'tool' ? outputOf(item) : null,
+                    // The calls of an open group stand below it as rows too, and the group hands over what they printed.
+                    ...(between.get(item.id) ?? []).filter((inner) => !('nested' in inner)).map(messageTextOf)
+                ])
+                .filter((output) => output !== null);
 
             return outputs.length > 0 ? outputs.join('\n\n') : null;
         }

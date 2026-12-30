@@ -148,6 +148,10 @@ describe('ticksOf', () => {
         expect(landing('group-b')).toBe('group-group-a');
         expect(landing('todo-2')).toBe('todo-1');
         expect(landing('gone')).toBeUndefined();
+
+        const gathering = [{ ...looks[0]!, runCard: { ...looks[0]!.runCard, gathers: true } }];
+        const gathered = [call('card-a', 'mcp__orbit__state'), call('group-a', 'Bash'), call('group-b', 'Bash'), call('card-b', 'mcp__orbit__act')];
+        expect(rowOfTick(deriveTimelineRows(gathered, { ...options, activeTurnId: 't1', toolLooks: gathering }), 'group-b')).toBe(1);
     });
 
     test('a jump to an update of a to-do list outside a turn lands on the list of its own run', () => {
