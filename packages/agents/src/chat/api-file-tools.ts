@@ -7,6 +7,9 @@ import type { ApiToolCall, ApiToolResult } from './api-tools.ts';
 /* The most one tool answers the model with. */
 export const MAX_OUTPUT_BYTES = 6000;
 export const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_PATH_LENGTH = 1024;
+/* The last line `read_file` can start at. */
+export const MAX_READ_OFFSET = 100_000;
 const VISIBLE_DOTFILES = new Set(['.gitignore', '.gitattributes', '.editorconfig']);
 const PROTECTED_NAMES = /^(?:credentials?(?:\..*)?|secrets?(?:\..*)?|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore))$/i;
 
@@ -38,15 +41,21 @@ interface CheckedPath {
     path: string;
 }
 
-async function checkedPath(cwd: string, path: string, signal?: AbortSignal, create = false): Promise<CheckedPath> {
-    signal?.throwIfAborted();
-    if (!path || isAbsolute(path) || path.includes('\\') || path.includes('\0') || Buffer.byteLength(path) > 1024) {
-        throw new Error('Use a relative project path of at most 1024 bytes.');
+/* The names a path goes through; throws for a path the tools refuse whatever is on disk. */
+function permittedParts(path: string): string[] {
+    if (!path || isAbsolute(path) || path.includes('\\') || path.includes('\0') || Buffer.byteLength(path) > MAX_PATH_LENGTH) {
+        throw new Error(`Use a relative project path of at most ${MAX_PATH_LENGTH} bytes.`);
     }
     const parts = path.split('/').filter((part) => part !== '' && part !== '.');
     if (parts.some((part) => part === '..' || !permittedName(part))) {
         throw new Error('Parent traversal, hidden state, and credential files are unavailable.');
     }
+    return parts;
+}
+
+async function checkedPath(cwd: string, path: string, signal?: AbortSignal, create = false): Promise<CheckedPath> {
+    signal?.throwIfAborted();
+    const parts = permittedParts(path);
     const root = await realpath(cwd);
     let target = root;
     for (const [index, part] of parts.entries()) {
@@ -189,14 +198,20 @@ function pageOf(path: string, lines: readonly string[], offset: number, end: num
     });
 }
 
-/* Whether `read_file` can page through a whole file of these bytes; it refuses a large file, a binary one and a line that fits no answer. */
+/*
+ * Whether `read_file` takes this path and can page through a whole file of these bytes. It refuses a large file, a
+ * binary one and a line that fits no answer. Any line may start a page, so each of them has to be a valid offset.
+ */
 export function readsWhole(path: string, bytes: Uint8Array): boolean {
     if (bytes.length > MAX_FILE_BYTES) {
         return false;
     }
     try {
+        permittedParts(path);
         const lines = linesOf(textFromBytes(bytes));
-        return lines.every((_line, index) => Buffer.byteLength(pageOf(path, lines, index, index + 1)) <= MAX_OUTPUT_BYTES);
+        return (
+            lines.length - 1 <= MAX_READ_OFFSET && lines.every((_line, index) => Buffer.byteLength(pageOf(path, lines, index, index + 1)) <= MAX_OUTPUT_BYTES)
+        );
     } catch {
         return false;
     }

@@ -669,6 +669,24 @@ describe('the instructions of the project', () => {
         }
     });
 
+    test('name no read_file for a file with lines past its last offset', async () => {
+        const reachable = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_001) });
+        const tooMany = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_101) });
+
+        expect(reachable).toContain('Read the rest of AGENTS.md with read_file.');
+        expect(tooMany).toContain('This is the first 32 KiB.');
+        expect(tooMany).not.toContain('read_file');
+    });
+
+    // Windows has no file name with a backslash.
+    test.skipIf(process.platform === 'win32')('name no read_file for a link to a path it refuses', async () => {
+        const file = 'agents\\rules.md';
+        const prompt = await promptIn({ [file]: 'Use tabs.\n'.repeat(4000) }, {}, { 'AGENTS.md': file });
+
+        expect(prompt).toContain('This is the first 32 KiB.');
+        expect(prompt).not.toContain('read_file');
+    });
+
     test('leave out a file with NUL bytes, which is no text', async () => {
         const prompt = await promptIn({ 'AGENTS.md': 'U\0s\0e\0', 'CLAUDE.md': 'Use spaces.' });
 
