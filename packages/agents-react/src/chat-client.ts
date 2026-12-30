@@ -53,6 +53,8 @@ export interface ChatSendExtras {
 
 interface Mounted extends ChatOpenOptions, MountedEntry {
     observerOnly?: boolean;
+    // How the host stands to an observed chat it did not have when asked: `named` once it told of the chat since that request, `missing` once it refused.
+    presence?: 'named' | 'missing';
     // The last place in the chat's stream the store holds, so a reattach asks only for what came after.
     seq?: number;
 }
@@ -100,7 +102,10 @@ export class ChatClient {
                 }
             }),
             // Every chat on the machine, attached or not, so a node waiting on a person says so on a view nobody has open.
-            transport.on('chat.status', ({ chatId, info }) => this.sink.status(chatId, info)),
+            transport.on('chat.status', ({ chatId, info }) => {
+                this.sink.status(chatId, info);
+                this.attachNamed(chatId);
+            }),
             transport.on('chat.bookmarks', ({ chatId, bookmarks }) => this.sink.bookmarks(chatId, bookmarks)),
             transport.on('chat.visuals', ({ chatId, visuals }) => this.sink.visuals(chatId, visuals)),
             transport.on('chat.suggestion', ({ chatId, suggestion }) => this.sink.suggestion?.(chatId, suggestion)),
@@ -140,12 +145,7 @@ export class ChatClient {
 
         if (!this.mounted.has(chatId)) {
             this.mounted.set(chatId, { attached: false, observerOnly: true });
-            this.attach(chatId).catch((e: unknown) => {
-                // After a lost link the reconnect attaches the chat again.
-                if (!isConnectionError(e)) {
-                    console.warn('The chat host refused to attach an observed chat', chatId, e);
-                }
-            });
+            this.attachObserved(chatId);
         }
 
         let released = false;
@@ -170,6 +170,31 @@ export class ChatClient {
                 void this.detach(chatId);
             }
         };
+    }
+
+    private attachObserved(chatId: string): void {
+        this.attach(chatId).catch((e: unknown) => {
+            // After a lost link the reconnect attaches the chat again, and a chat the host has yet to make attaches once it is named.
+            if (!isConnectionError(e) && errorCode(e) !== 'chat-not-found') {
+                console.warn('The chat host refused to attach an observed chat', chatId, e);
+            }
+        });
+    }
+
+    /* A host tells of the agent a chat opened before it made that agent's chat, so the first attach of its observer can come too early. */
+    private attachNamed(chatId: string): void {
+        const entry = this.mounted.get(chatId);
+
+        if (!entry?.observerOnly || entry.attached) {
+            return;
+        }
+
+        const missing = entry.presence === 'missing';
+        entry.presence = 'named';
+
+        if (missing) {
+            this.attachObserved(chatId);
+        }
     }
 
     /* Answers false when the transport is not connected; the chat opens once it is. */
@@ -529,7 +554,9 @@ export class ChatClient {
         const read = { chatId, historyLimit: HISTORY_PAGE, ...(since === undefined ? {} : { since }) };
 
         if (entry.observerOnly) {
-            return this.transport.request('chat.attach', read);
+            entry.presence = undefined;
+
+            return this.readObserved(entry, read);
         }
 
         const create = {
@@ -557,6 +584,24 @@ export class ChatClient {
 
         if (this.mounted.get(chatId) !== entry) {
             return null;
+        }
+
+        return this.transport.request('chat.attach', read);
+    }
+
+    private async readObserved(entry: Mounted, read: ChatRequestMap['chat.attach']['payload']): Promise<ChatRequestMap['chat.attach']['result']> {
+        try {
+            return await this.transport.request('chat.attach', read);
+        } catch (e) {
+            if (errorCode(e) !== 'chat-not-found') {
+                throw e;
+            }
+
+            if (entry.presence !== 'named') {
+                entry.presence = 'missing';
+
+                throw e;
+            }
         }
 
         return this.transport.request('chat.attach', read);

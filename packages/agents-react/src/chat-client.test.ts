@@ -261,10 +261,46 @@ describe('ChatClient', () => {
         client.dispose();
     });
 
+    test('an observed chat the host has yet to make attaches once the host names it', async () => {
+        const { client, transport, sink } = setup();
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        transport.refusals['chat.attach'] = new ChatTransportError('chat-not-found', 'No chat child');
+        const release = client.observe('child');
+        await flush();
+        expect(sink.resets).toEqual([]);
+
+        delete transport.refusals['chat.attach'];
+        transport.emit('chat.status', { chatId: 'child', info: info('child') });
+        transport.emit('chat.status', { chatId: 'child', info: info('child') });
+        await flush();
+        expect(sink.resets.map((reset) => reset.chatId)).toEqual(['child']);
+        expect(transport.of('chat.attach')).toHaveLength(2);
+        expect(transport.of('chat.create')).toHaveLength(0);
+        expect(warn).not.toHaveBeenCalled();
+
+        warn.mockRestore();
+        release();
+        client.dispose();
+    });
+
+    test('an observed chat the host names while it refuses the attach is asked for again', async () => {
+        const { client, transport, sink } = setup();
+        transport.refusals['chat.attach'] = new ChatTransportError('chat-not-found', 'No chat child');
+        const release = client.observe('child');
+        delete transport.refusals['chat.attach'];
+        transport.emit('chat.status', { chatId: 'child', info: info('child') });
+        await flush();
+        expect(sink.resets.map((reset) => reset.chatId)).toEqual(['child']);
+        expect(transport.of('chat.attach')).toHaveLength(2);
+
+        release();
+        client.dispose();
+    });
+
     test('an observed chat the host refuses is reported and stays mounted for the next connection', async () => {
         const { client, transport } = setup();
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
-        const refusal = new ChatTransportError('chat-not-found', 'No such chat');
+        const refusal = new ChatTransportError('chat-refused', 'Not here');
         transport.refusals['chat.attach'] = refusal;
         const release = client.observe('child');
         await flush();
