@@ -198,11 +198,12 @@ function LoadingBody() {
 /*
  * Every account of the host, once a CLI has more than one: picking one narrows the page to what that
  * account spent. The chart keeps its split per CLI, since an account's color is a dot and not a series.
+ * It stays while one is picked, whatever the list came down to, as the way back to every account.
  */
 function AccountPicker({ accounts, value, onChange }: { accounts: readonly UsageAccount[]; value: string | null; onChange(account: string | null): void }) {
     const { t } = useTranslation('agent-usage');
 
-    if (!USAGE_PROVIDERS.some((kind) => accounts.filter((account) => account.kind === kind).length > 1)) {
+    if (value === null && !USAGE_PROVIDERS.some((kind) => accounts.filter((account) => account.kind === kind).length > 1)) {
         return null;
     }
 
@@ -220,6 +221,8 @@ function AccountPicker({ accounts, value, onChange }: { accounts: readonly Usage
             ]}
             onValueChange={(id) => onChange(id === ALL_ACCOUNTS ? null : id)}
             label={t('dialog.accounts.label')}
+            // An account the host no longer lists goes by its id, as a removed one with usage does.
+            placeholder={value ?? undefined}
             align="end"
         />
     );

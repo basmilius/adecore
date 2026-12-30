@@ -86,3 +86,74 @@ test('a summary does not wait for the price table or the rate, and their arrival
     expect(again.rate?.rate).toBe(0.9);
     service.stop();
 });
+
+test('the page filters by every account that was used or added, not by the default account of a CLI nobody used', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'ruimte-usage-service-'));
+    made.push(home);
+
+    const write = async (folder: string, sessionId: string): Promise<void> => {
+        await mkdir(join(home, folder, 'projects', '-work-repo'), { recursive: true });
+        const line = {
+            type: 'assistant',
+            timestamp: '2026-10-13T09:00:00.000Z',
+            sessionId,
+            cwd: '/work/repo',
+            message: { id: `msg_${sessionId}`, model: 'claude-opus-5', usage: { input_tokens: 1000, output_tokens: 500 } }
+        };
+        await writeFile(join(home, folder, 'projects', '-work-repo', `${sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+    };
+
+    await write('default', 's-default');
+    await write('gone', 's-gone');
+
+    const service = new UsageService({
+        home,
+        allowPriceFetch: false,
+        roots: [
+            { ...claudeTranscriptRoot('claude', join(home, 'default')), accounts: ['claude'] },
+            { ...claudeTranscriptRoot('claude', join(home, 'gone')), accounts: ['claude_gone'] }
+        ],
+        knownProjects: async () => [],
+        accounts: () => [
+            { id: 'claude', kind: 'claude', label: 'Claude Code' },
+            { id: 'copilot', kind: 'copilot', label: 'GitHub Copilot' },
+            { id: 'grok', kind: 'grok', label: 'Grok' },
+            { id: 'claude_new', kind: 'claude', label: 'New' }
+        ]
+    });
+
+    // A period without usage lists the same accounts, so the filter does not change with the period.
+    for (const day of ['2026-10-13', '2026-10-20']) {
+        const summary = await service.summary({ from: day, to: day, resolution: 'day', timeZone: 'UTC' });
+        expect(summary.accounts?.map((account) => account.id)).toEqual(['claude', 'claude_new', 'claude_gone']);
+    }
+
+    service.stop();
+});
+
+test('a default account without usage stays in the list while the page is held to it', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'ruimte-usage-service-'));
+    made.push(home);
+
+    const service = new UsageService({
+        home,
+        allowPriceFetch: false,
+        roots: [],
+        knownProjects: async () => [],
+        accounts: () => [
+            { id: 'claude', kind: 'claude', label: 'Claude Code' },
+            { id: 'codex', kind: 'codex', label: 'Codex' },
+            { id: 'codex_work', kind: 'codex', label: 'Work' }
+        ]
+    });
+
+    const listed = async (accounts?: string[]): Promise<string[] | undefined> => {
+        const summary = await service.summary({ from: '2026-10-13', to: '2026-10-13', resolution: 'day', timeZone: 'UTC', accounts });
+
+        return summary.accounts?.map((account) => account.id);
+    };
+
+    expect(await listed()).toEqual(['codex_work']);
+    expect(await listed(['codex'])).toEqual(['codex', 'codex_work']);
+    service.stop();
+});
