@@ -72,6 +72,7 @@ import {
 import { bookmarkSidecar, visualSidecar, type ChatSidecar, type ForkKept } from './chat-sidecar.ts';
 import type { ChatRecord, ChatRecordExtras, ChatStore } from './chat-store.ts';
 import { namedByOneShot, type ChatTitleInput } from './chat-title.ts';
+import { ChildHolds } from './child-holds.ts';
 import { findClaudeSession } from './claude-transcript.ts';
 import { ComposerPreferences } from './composer-preferences.ts';
 import { DeltaCoalescer } from './delta-coalescer.ts';
@@ -325,14 +326,6 @@ export interface ChatCoreOptions {
     releaseProcessAfterMs?: number;
 }
 
-/* The clients that follow the conversation of the agent behind one task row. */
-interface ChildHold {
-    parentId: string;
-    toolUseId: string;
-    childId: string;
-    clients: Set<string>;
-}
-
 /*
  * The chats of one host: a `ChatSession` per chat, its record and its log, and the clients that read
  * them. Everything here holds for any host. What a host adds (notes for the agent, rows of its own,
@@ -360,8 +353,9 @@ export class ChatCore {
     private readonly subagents: SubagentReader;
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
     private readonly recentSends = new Map<string, Promise<{ queued: boolean; turnId: string }>>();
-    // Clients following the conversation of a node a task opened, per row of the chat that gave it.
-    private readonly childHolds = new Map<string, ChildHold>();
+    private readonly childHolds = new ChildHolds((clientId, chatId, toolUseId) =>
+        this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId, toolUseId } })
+    );
     /* Where Claude Code keeps the projects of its default account on this machine; empty when it has none. */
     readonly claudeProjectsDir: string;
     readonly composerPreferences = new ComposerPreferences();
@@ -1119,12 +1113,7 @@ export class ChatCore {
 
         this.subagents.releaseClient(clientId);
 
-        for (const [key, hold] of this.childHolds) {
-            hold.clients.delete(clientId);
-            if (hold.clients.size === 0) {
-                this.childHolds.delete(key);
-            }
-        }
+        this.childHolds.releaseClient(clientId);
     }
 
     /* The node that has the task of a row of this chat, or null for a subagent of the CLI's own. */
@@ -1144,14 +1133,31 @@ export class ChatCore {
         return taskId === null ? undefined : this.hooks.taskOf?.(taskId);
     }
 
-    private async childChat(childId: string): Promise<ChatSession> {
-        const child = await this.loadStored(childId);
+    /*
+     * Hands `read` the chat of the agent that has the task of a row. Loading takes a while, and the task may go to
+     * another agent meanwhile, also when the one before has no chat or fails to load. `read` runs at once after the
+     * last look, so no handover falls in between.
+     */
+    private async readTaskChild<Result>(chatId: string, toolUseId: string, childId: string, read: (child: ChatSession) => Result): Promise<Result> {
+        const loaded = await this.loadStored(childId).then(
+            (child) => ({ child }),
+            (error: unknown) => ({ error })
+        );
+        const current = this.taskChildOf(chatId, toolUseId);
 
-        if (!child) {
+        if (current !== null && current !== childId) {
+            return this.readTaskChild(chatId, toolUseId, current, read);
+        }
+
+        if ('error' in loaded) {
+            throw loaded.error;
+        }
+
+        if (!loaded.child) {
             throw new ChatError('chat-unsupported', 'This task runs in a terminal or has not started; its node shows what it does');
         }
 
-        return child;
+        return read(loaded.child);
     }
 
     /*
@@ -1159,57 +1165,31 @@ export class ChatCore {
      * holding it tells the client whenever an item of that thread lands; a delta alone does not.
      */
     private async childConversation(clientId: string, payload: ChatSubagentPayload, childId: string): Promise<ChatSubagentResult> {
-        const key = `${payload.chatId}\n${payload.toolUseId}`;
-        if (payload.watch === false) {
-            const hold = this.childHolds.get(key);
-            hold?.clients.delete(clientId);
-            if (hold?.clients.size === 0) {
-                this.childHolds.delete(key);
+        const { chatId, toolUseId } = payload;
+        const opening = payload.watch === true ? this.childHolds.open({ clientId, parentId: chatId, toolUseId }) : null;
+
+        try {
+            return await this.readTaskChild(chatId, toolUseId, childId, (child) => {
+                const page = this.history(child.id, payload.cursor, payload.limit ?? 60);
+
+                if (opening !== null) {
+                    this.childHolds.acquire(opening, child.id);
+                }
+
+                return {
+                    items: page.items,
+                    history: page.history,
+                    pending: child.thread.pending(),
+                    // The closed set a result carries; the child's thread is that CLI's conversation.
+                    source: this.providers.get(child.info.provider).subagentSource ?? 'claude-transcript',
+                    context: { provider: child.info.provider, cwd: child.info.cwd, chatId: child.id },
+                    live: child.info.activeTurnId !== null
+                };
+            });
+        } finally {
+            if (opening !== null) {
+                this.childHolds.cancel(opening);
             }
-        }
-        const child = await this.childChat(childId);
-        const current = this.taskChildOf(payload.chatId, payload.toolUseId);
-
-        // The task went to another agent while this one loaded.
-        if (current !== null && current !== childId) {
-            return this.childConversation(clientId, payload, current);
-        }
-
-        const page = this.history(childId, payload.cursor, payload.limit ?? 60);
-        if (payload.watch === true) {
-            const hold = this.childHolds.get(key) ?? { parentId: payload.chatId, toolUseId: payload.toolUseId, childId, clients: new Set<string>() };
-            hold.childId = childId;
-            hold.clients.add(clientId);
-            this.childHolds.set(key, hold);
-        }
-        return {
-            items: page.items,
-            history: page.history,
-            pending: child.thread.pending(),
-            // The closed set a result carries; the child's thread is that CLI's conversation.
-            source: this.providers.get(child.info.provider).subagentSource ?? 'claude-transcript',
-            context: { provider: child.info.provider, cwd: child.info.cwd, chatId: childId },
-            live: child.info.activeTurnId !== null
-        };
-    }
-
-    /* Moves the clients that follow a task to the agent that has it now, from a fork's copy of the row too, and has them read again. */
-    private followTaskChild(task: Task): void {
-        const toolUseId = taskRowId(task.id);
-
-        for (const hold of this.childHolds.values()) {
-            const childId = hold.toolUseId === toolUseId ? this.taskChildOf(hold.parentId, toolUseId) : null;
-
-            if (childId !== null && childId !== hold.childId) {
-                hold.childId = childId;
-                this.announceChildChange(hold);
-            }
-        }
-    }
-
-    private announceChildChange(hold: ChildHold): void {
-        for (const clientId of hold.clients) {
-            this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId: hold.parentId, toolUseId: hold.toolUseId } });
         }
     }
 
@@ -1219,6 +1199,10 @@ export class ChatCore {
      * something that was found.
      */
     async subagent(clientId: string, payload: ChatSubagentPayload): Promise<ChatSubagentResult> {
+        if (payload.watch === false) {
+            this.childHolds.release(clientId, payload.chatId, payload.toolUseId);
+        }
+
         const childId = this.taskChildOf(payload.chatId, payload.toolUseId);
 
         if (childId !== null) {
@@ -1262,7 +1246,11 @@ export class ChatCore {
         if (row.origin === HOST_TASK_ORIGIN) {
             const task = this.taskOfRow(row);
 
-            if (this.hooks.taskOf && task?.parentId !== chatId) {
+            if (this.hooks.taskOf && !task) {
+                throw new ChatError('task-not-found', 'This task no longer exists');
+            }
+
+            if (task && task.parentId !== chatId) {
                 throw new ChatError('task-of-other-chat', 'This chat did not give this task. Stop it in the chat that did');
             }
 
@@ -1307,7 +1295,7 @@ export class ChatCore {
         const childId = this.taskChildOf(chatId, toolUseId);
 
         if (childId !== null) {
-            return (await this.childChat(childId)).thread.list();
+            return this.readTaskChild(chatId, toolUseId, childId, (child) => child.thread.list());
         }
 
         return this.subagents.readAll(chatId, toolUseId);
@@ -1611,7 +1599,8 @@ export class ChatCore {
             this.upsertTaskRow(session, task);
         }
 
-        this.followTaskChild(task);
+        const toolUseId = taskRowId(task.id);
+        this.childHolds.follow(toolUseId, (chatId) => this.taskChildOf(chatId, toolUseId));
     }
 
     private upsertTaskRow(session: ChatSession, task: Task): void {
@@ -1931,11 +1920,7 @@ export class ChatCore {
         this.hooks.forgotten?.(chatId);
         this.clearedTasks.delete(chatId);
 
-        for (const [key, hold] of this.childHolds) {
-            if (hold.parentId === chatId) {
-                this.childHolds.delete(key);
-            }
-        }
+        this.childHolds.releaseParent(chatId);
 
         await writing;
         await ended;
@@ -2432,11 +2417,7 @@ export class ChatCore {
         this.hooks.broadcasted?.(chatId, event);
 
         if (event.type !== 'delta') {
-            for (const hold of this.childHolds.values()) {
-                if (hold.childId === chatId) {
-                    this.announceChildChange(hold);
-                }
-            }
+            this.childHolds.changed(chatId);
         }
 
         for (const clientId of this.attached.get(chatId) ?? []) {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -180,6 +180,118 @@ describe('with the tasks of the host', () => {
         core.get('next')!.addNote('info', 'The agent now');
         expect(changed).toHaveLength(2);
         expect((await core.subagent('reader', { chatId: 'fork', toolUseId: 'task-one' })).context?.chatId).toBe('next');
+    });
+
+    test('a stop of a task the host does not know says so', async () => {
+        tasks = [];
+        await expect(core.stopSubagent('fork', 'task-one', stopNode)).rejects.toMatchObject({ code: 'task-not-found' });
+        expect(stopped).toEqual([]);
+    });
+
+    describe('while the task goes to another agent', () => {
+        let told: string[];
+        let loads: Map<string, Promise<void>>;
+
+        const read = (clientId: string, watch?: boolean) => core.subagent(clientId, { chatId: 'fork', toolUseId: 'task-one', watch });
+
+        const handOver = (): void => {
+            tasks = [task({ childId: 'next' })];
+        };
+
+        /* Holds back every load of `chatId` until the returned function runs. */
+        const holdLoad = (chatId: string, fails = false): (() => void) => {
+            const { promise, resolve, reject } = Promise.withResolvers<void>();
+            loads.set(chatId, promise);
+
+            return () => (fails ? reject(new Error('unreadable')) : resolve());
+        };
+
+        beforeEach(async () => {
+            told = [];
+            await core.create({ chatId: 'child', provider: 'claude', cwd: home });
+            await core.create({ chatId: 'next', provider: 'claude', cwd: home });
+            core.get('next')!.addNote('info', 'The agent now');
+            loads = new Map();
+            const hasStored = core.hasStored.bind(core);
+
+            spyOn(core, 'hasStored').mockImplementation(async (id) => {
+                await loads.get(id);
+
+                return hasStored(id);
+            });
+
+            for (const clientId of ['first', 'second']) {
+                core.subscribe(clientId, (event) => {
+                    if (event.event === 'chat.subagentChanged') {
+                        told.push(clientId);
+                    }
+                });
+            }
+        });
+
+        test('a client that opens the conversation first has the others read again', async () => {
+            await read('first', true);
+            handOver();
+            await read('second', true);
+            expect(told).toEqual(['first']);
+
+            core.syncTaskRow(tasks[0]!);
+            core.get('next')!.addNote('info', 'More');
+            expect(told).toEqual(['first', 'first', 'second']);
+        });
+
+        test('a close that still reads leaves a later opening alone', async () => {
+            await read('first', true);
+            const load = holdLoad('child');
+            const closing = read('first', false);
+            handOver();
+            await read('first', true);
+            load();
+            await closing;
+            told.length = 0;
+
+            core.get('next')!.addNote('info', 'More');
+            expect(told).toEqual(['first']);
+        });
+
+        test('an opening that still loads ends with a close, a disconnect or the chat itself', async () => {
+            for (const end of [() => read('first', false), () => core.detachAll('first'), () => core.kill('fork')]) {
+                const load = holdLoad('child');
+                const opening = read('first', true);
+                const ended = end();
+                load();
+                await Promise.all([opening, ended]);
+
+                core.get('child')!.addNote('info', 'More');
+                expect(told).toEqual([]);
+            }
+        });
+
+        test('a read of the whole conversation gives the one of the new agent', async () => {
+            const load = holdLoad('child');
+            const items = core.subagentItems('fork', 'task-one');
+            handOver();
+            load();
+
+            expect(await items).toMatchObject([{ text: 'The agent now' }]);
+        });
+
+        test('a previous agent without a chat, or with one that fails to load, does not stand in the way', async () => {
+            for (const [childId, fails] of [
+                ['terminal', false],
+                ['child', true]
+            ] as const) {
+                tasks = [task({ childId })];
+                const load = holdLoad(childId, fails);
+                const page = read('first');
+                const items = core.subagentItems('fork', 'task-one');
+                handOver();
+                load();
+
+                expect((await page).context?.chatId).toBe('next');
+                expect(await items).toMatchObject([{ text: 'The agent now' }]);
+            }
+        });
     });
 
     test('a stop reaches the agent that has the task now, and nobody once it settled', async () => {
