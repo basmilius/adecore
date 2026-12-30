@@ -8,6 +8,7 @@ await describePublicApi({
         './context': 'context/index.ts',
         './coordination': 'coordination/index.ts',
         './host': 'host/index.ts',
+        './mcp': 'mcp/index.ts',
         './providers': 'providers/index.ts',
         './testing': 'testing/index.ts',
         './usage': 'usage/index.ts',

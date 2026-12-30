@@ -40,6 +40,13 @@ function reachesOut(path: string, specifier: string): boolean {
     );
 }
 
+function namesMcp(path: string, specifier: string): boolean {
+    return (
+        specifier.startsWith('@modelcontextprotocol/') ||
+        (specifier.startsWith('.') && resolve(dirname(join(HERE, path)), specifier).startsWith(join(HERE, 'mcp/')))
+    );
+}
+
 function usesBun(text: string): boolean {
     return /\bBun\./.test(text) || modulesOf(text).some((specifier) => specifier === 'bun' || specifier.startsWith('bun:'));
 }
@@ -76,6 +83,15 @@ describe('the boundary of @adecore/agents', () => {
             .map(({ path }) => path);
 
         expect(reaching).toEqual([]);
+    });
+
+    // The MCP server is an optional peer, so every other entry has to load without it.
+    test('only the mcp entry needs the MCP server', () => {
+        const serving = sources()
+            .filter(({ path, text }) => !isTest(path) && !path.startsWith('mcp/') && modulesOf(text).some((specifier) => namesMcp(path, specifier)))
+            .map(({ path }) => path);
+
+        expect(serving).toEqual([]);
     });
 
     test('the checks see every way a file names a module', () => {
