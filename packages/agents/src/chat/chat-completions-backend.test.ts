@@ -51,6 +51,7 @@ interface RigOptions {
     key?: string;
     hostTools?: ApiHostTools;
     projectConfig?: boolean;
+    supportsTools?: boolean;
 }
 
 interface Body {
@@ -91,7 +92,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
             resolveModel: (name) => (name === 'tool-model' ? name : null),
             contextWindowFor: () => 1000
         },
-        supportsTools: () => true,
+        supportsTools: () => options.supportsTools ?? true,
         toolRounds: () => state.rounds,
         httpError: options.httpError ?? ((status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`)),
         onUsage: async (counted) => {
@@ -590,6 +591,16 @@ describe('the tools of the host', () => {
     });
 });
 
+test('a closed backend stays closed on a second start', async () => {
+    const chat = await rig([]);
+    await chat.backend.start();
+    await chat.backend.dispose();
+    await chat.backend.start();
+
+    expect(chat.backend.running).toBe(false);
+    expect(chat.events.filter((event) => event.type === 'session')).toHaveLength(1);
+});
+
 describe('the instructions of the project', () => {
     /* The system prompt of the first request, in a folder with these files. */
     async function promptIn(files: Record<string, string>, options: RigOptions = {}, links: Record<string, string> = {}): Promise<string> {
@@ -634,13 +645,58 @@ describe('the instructions of the project', () => {
     });
 
     test('stop at 32 KiB on a whole character, and say where the rest is', async () => {
-        const prompt = await promptIn({ 'AGENTS.md': `x${'é'.repeat(20_000)}THE END` });
+        // Lines of 99 bytes after one byte, so the cut falls inside the 49th character of a line.
+        const line = `${'é'.repeat(49)}\n`;
+        const prompt = await promptIn({ 'AGENTS.md': `x${line.repeat(400)}THE END` });
 
-        expect(prompt).toContain('é'.repeat(16_383));
-        expect(prompt).not.toContain('é'.repeat(16_384));
+        expect(prompt).toContain(`x${line.repeat(330)}${'é'.repeat(48)}\n\nThis is the first 32 KiB.`);
         expect(prompt).not.toContain('\uFFFD');
         expect(prompt).not.toContain('THE END');
         expect(prompt).toContain('Read the rest of AGENTS.md with read_file.');
+    });
+
+    test('name no read_file to a model without tools, nor for a file it refuses', async () => {
+        const line = `${'x'.repeat(63)}\n`;
+        const long = { 'AGENTS.md': line.repeat(600) };
+        const noTools = await promptIn(long, { supportsTools: false });
+        const tooLarge = await promptIn({ 'AGENTS.md': line.repeat(4097) });
+        const longLine = await promptIn({ 'AGENTS.md': `${line.repeat(600)}${'x'.repeat(6000)}\n` });
+        const binary = await promptIn({ 'AGENTS.md': `${line.repeat(600)}\u001b` });
+
+        for (const prompt of [noTools, tooLarge, longLine, binary]) {
+            expect(prompt).toContain('This is the first 32 KiB.');
+            expect(prompt).not.toContain('read_file');
+        }
+    });
+
+    test('name no read_file for a file with lines past its last offset', async () => {
+        const reachable = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_001) });
+        const tooMany = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_101) });
+
+        expect(reachable).toContain('Read the rest of AGENTS.md with read_file.');
+        expect(tooMany).toContain('This is the first 32 KiB.');
+        expect(tooMany).not.toContain('read_file');
+    });
+
+    // Windows has no file name with a backslash.
+    test.skipIf(process.platform === 'win32')('name no read_file for a link to a path it refuses', async () => {
+        const file = 'agents\\rules.md';
+        const prompt = await promptIn({ [file]: 'Use tabs.\n'.repeat(4000) }, {}, { 'AGENTS.md': file });
+
+        expect(prompt).toContain('This is the first 32 KiB.');
+        expect(prompt).not.toContain('read_file');
+    });
+
+    test('leave out a file with NUL bytes, which is no text', async () => {
+        const prompt = await promptIn({ 'AGENTS.md': 'U\0s\0e\0', 'CLAUDE.md': 'Use spaces.' });
+
+        expect(prompt).not.toContain('\0');
+        expect(prompt).toContain('Use spaces.');
+
+        const late = await promptIn({ 'AGENTS.md': `${'Use tabs.\n'.repeat(3277)}\0`, 'CLAUDE.md': 'Use spaces.' });
+
+        expect(late).not.toContain('Use tabs.');
+        expect(late).toContain('Use spaces.');
     });
 
     test('stay out of a folder the host does not trust', async () => {

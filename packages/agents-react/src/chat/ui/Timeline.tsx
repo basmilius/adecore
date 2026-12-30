@@ -827,7 +827,7 @@ export function Timeline({
             showRowAtTop(virtualizer, followRef, index);
 
             if (seeking.options?.flash) {
-                useTimelineFlash.getState().flash(seeking.key, seeking.itemId, false);
+                useTimelineFlash.getState().flash(seeking.key, rows[index]!.id, false);
             }
 
             return;

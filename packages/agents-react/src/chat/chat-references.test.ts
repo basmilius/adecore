@@ -55,6 +55,22 @@ describe('referenceSuggestions over projects', () => {
     });
 });
 
+describe('referenceSuggestions over the output of projects', () => {
+    test('keeps each project together, with its output last', () => {
+        const current = { id: 'project-a', name: 'A', current: true };
+        const other = { id: 'project-b', name: 'B' };
+
+        const items: Referable[] = [
+            { id: 'a-output', name: 'Report', kind: 'artifact', group: 'output', section: current },
+            { id: 'a-view', name: 'Planner', kind: 'chat', group: 'views', section: current },
+            { id: 'b-output', name: 'Audit', kind: 'artifact', group: 'output', section: other },
+            { id: 'b-view', name: 'Runner', kind: 'chat', group: 'views', section: other }
+        ];
+
+        expect(referenceSuggestions({ items, chatsOnly: false }, '', [], 8).map((item) => item.id)).toEqual(['a-view', 'a-output', 'b-view', 'b-output']);
+    });
+});
+
 describe('referenceSuggestions over a canvas', () => {
     const items: Referable[] = [
         { id: 'board', name: 'Board', kind: 'canvas', group: 'views' },
