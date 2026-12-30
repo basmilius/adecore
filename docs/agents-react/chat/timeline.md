@@ -206,7 +206,7 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 
 `WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince?, start?, onOpen? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far. `failedTasks` names the tasks among the errors, and one the host's tasks call canceled is left out of the count.
 
-A `limit` row holds a run of refused requests: the `limit` (`usage` or `overload`) and its `failures`, each a `LimitFailure` with the time, the text and the sub-agent or the turn it stopped. `recovered` says the turn went on after it.
+A `limit` row holds a run of refused requests: the `limit` (`usage` or `overload`) and its `failures`, each a `LimitFailure` with the time, the text and the sub-agent or the turn it stopped. `recovered` says the turn went on after it. `jumpToTimelineItem` with the id of any of the refused requests lands on this row.
 
 A turn the agent opened by itself starts on one line. When nothing stands between the line that says why it went on (`AgentTurnRow`) and the header of its work, the header takes that line in: the `turn-fold` or `working` row carries a `TurnStart` (the turn and its label) as `start`, and draws the reason first, then how long the work took and its counts. `onOpen` opens the sub-agent whose work woke the turn.
 

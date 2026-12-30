@@ -773,7 +773,7 @@ test('a failed call leaves its group and its line in their own tone and says so 
     );
 });
 
-test('a jump to a call that gave way to the row of its task lands on that row, also in a folded turn', async () => {
+test('a jump to a call that gave way to the row of its task, or to a request a limit refused, lands on the row that stands for it', async () => {
     const callOf = (id: string): ChatToolItem => ({
         id,
         kind: 'tool',
@@ -812,6 +812,17 @@ test('a jump to a call that gave way to the row of its task lands on that row, a
         origin: HOST_TASK_ORIGIN
     };
 
+    const refused: ChatThreadItem = {
+        id: 'refused',
+        kind: 'note',
+        createdAt: 10,
+        turnId: null,
+        level: 'error',
+        text: 'The request failed: rate limit',
+        limit: { kind: 'usage' },
+        parentToolUseId: 'task-task-1'
+    };
+
     const CREW: ToolLook = {
         server: 'orbit',
         Mark: () => null,
@@ -822,7 +833,7 @@ test('a jump to a call that gave way to the row of its task lands on that row, a
     let missing = 0;
 
     await mounted(
-        { rowHeights: [40, 40, 56], composerHeight: 0 },
+        { rowHeights: [40, 40, 56, 40], composerHeight: 0 },
         null,
         async () => {
             await act(async () => {
@@ -830,9 +841,15 @@ test('a jump to a call that gave way to the row of its task lands on that row, a
             });
 
             expect(useTimelineFlash.getState().target?.rowId).toBe('task-task-1');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'refused', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
             expect(missing).toBe(0);
         },
-        { items: [turn, other, callOf('start'), task, reply], host: { toolLooks: [CREW] } }
+        { items: [turn, other, callOf('start'), task, reply, refused], host: { toolLooks: [CREW] } }
     );
 });
 

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatNoteItem, ChatSubagentItem, ChatTurnItem } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, type ChatNoteItem, type ChatSubagentItem, type ChatToolItem, type ChatTurnItem } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
+import type { ToolLook } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
 import { agentsRefused, type LimitRow } from './limit-run';
-import { createTimelineDeriver, deriveTimelineRows } from './timeline';
+import { rowOfTick } from './scrubber';
+import { createTimelineDeriver, deriveTimelineRows, taskCallsOf } from './timeline';
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Amsterdam)";
 const options = { expandedGroups: new Set<string>(), expandedTurns: new Set<string>(), expandedSubagents: new Set<string>(), activeTurnId: null };
@@ -91,7 +93,7 @@ describe('a run of requests a limit refused', () => {
 
     test('ends where the chat goes on', () => {
         const rows = deriveTimelineRows(
-            [...items, turn('t3', 9000, { origin: 'agent', label: 'Usage limit reset' }), reply('r3', 't3', 9100, 'Ready.')],
+            [...items, turn('t3', 9000, { origin: 'agent', label: 'the usage limit reset' }), reply('r3', 't3', 9100, 'Ready.')],
             options
         );
 
@@ -125,6 +127,65 @@ describe('a run of requests a limit refused', () => {
 
         expect(rows.at(-1)).toMatchObject({ kind: 'note', id: 'n1', level: 'error', text: 'The request failed: rate limit' });
     });
+});
+
+describe('a jump to a refused request', () => {
+    const items = [...asked, refusedAgent('a1', 5000), ...refusedTurn('t2', 5100), refusedAgent('a2', 6000)];
+    const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+    const order = items.map((item) => item.id);
+
+    test('lands on the line that gathered it, also for what the line says once for a whole turn', () => {
+        const rows = deriveTimelineRows(items, options);
+        const landing = (id: string): string | undefined => rows[rowOfTick(rows, id, byId, order)]?.kind;
+
+        expect(['note-a1', 'note-a2', 't2-error', 't2-request', 't2-reply'].map(landing)).toEqual(Array(5).fill('limit'));
+    });
+
+    test('waits for the turn to open where the thread hides more of it than the limit', () => {
+        const [head, ...rest] = refusedTurn('t3', 100);
+        const worked: ChatThreadItem[] = [head!, reply('early', 't3', 105, 'First.'), reply('later', 't3', 110, 'I start with the parser.'), ...rest];
+        const rows = deriveTimelineRows(worked, options);
+
+        expect(kinds(rows)).toEqual(['turn-fold', 'assistant', 'limit']);
+        expect(
+            rowOfTick(
+                rows,
+                'early',
+                Object.fromEntries(worked.map((item) => [item.id, item])),
+                worked.map((item) => item.id)
+            )
+        ).toBe(-1);
+    });
+});
+
+test('a task whose call gave way to its row, and whose sub-agent a limit refused, is one line for each', () => {
+    const LOOKS: ToolLook[] = [
+        { server: 'orbit', Mark: () => null, describe: (label) => ({ label }), openedTasks: ({ output }) => (output === null ? null : [output]) }
+    ];
+    const start: ChatToolItem = {
+        id: 'start',
+        kind: 'tool',
+        createdAt: 5,
+        turnId: 't1',
+        toolUseId: 'start',
+        name: 'mcp__orbit__crew_start',
+        input: {},
+        output: 'one',
+        state: 'done',
+        parentToolUseId: null
+    };
+    const task: ChatSubagentItem = { ...agent('task-one', 't1', 'Review the parser'), id: 'task-one', origin: HOST_TASK_ORIGIN };
+    const items = [turn('t1', 1), start, task, reply('r1', 't1', 20, 'The review is running.'), refusedAgent('task-one', 5000), ...refusedTurn('t2', 5100)];
+    const rows = deriveTimelineRows(items, { ...options, toolLooks: LOOKS });
+
+    expect(rows.map((row) => row.id)).toEqual(['task-one', 'r1', 'limit-note-task-one']);
+    expect(limitRows(rows)[0]!.failures.map((failure) => failure.agent?.name)).toEqual(['Review the parser', undefined]);
+
+    const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+    const calls = taskCallsOf(items, LOOKS);
+    const landing = (id: string): string | undefined => rows[rowOfTick(rows, calls.get(id) ?? id, byId)]?.id;
+
+    expect(['start', 'task-one', 'note-task-one'].map(landing)).toEqual(['task-one', 'task-one', 'limit-note-task-one']);
 });
 
 describe('a turn a limit stopped', () => {
