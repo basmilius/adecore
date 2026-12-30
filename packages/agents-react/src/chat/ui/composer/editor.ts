@@ -3,7 +3,7 @@ import { Language, defineLanguageFacet, indentUnit, syntaxHighlighting, syntaxTr
 import { Compartment, Transaction, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tagHighlighter, tags } from '@lezer/highlight';
-import { composerMarkdown } from '../../label-pills';
+import { codeRangesIn, composerMarkdown, type CodeRange } from '../../label-pills';
 import { externalChange } from './external-change';
 import { imageDraftExtension } from './image-field';
 import { quoteExtension } from './quote-field';
@@ -26,31 +26,9 @@ const markdownClasses = tagHighlighter([
     { tag: tags.processingInstruction, class: 'cm-md-mark' }
 ]);
 
-interface CodeRange {
-    from: number;
-    to: number;
-    kind: 'inline' | 'fence';
-}
-
 /* The code spans and fenced blocks between `from` and `to`, as far as the parser has got. */
 export function codeRanges(state: EditorState, from = 0, to = state.doc.length): CodeRange[] {
-    const found: CodeRange[] = [];
-
-    syntaxTree(state).iterate({
-        from,
-        to,
-        enter: (node) => {
-            if (node.name === 'InlineCode' || node.name === 'FencedCode') {
-                found.push({ from: node.from, to: node.to, kind: node.name === 'InlineCode' ? 'inline' : 'fence' });
-
-                return false;
-            }
-
-            return undefined;
-        }
-    });
-
-    return found;
+    return codeRangesIn(syntaxTree(state), from, to);
 }
 
 const inlineCodeMark = Decoration.mark({ class: 'cm-md-code' });

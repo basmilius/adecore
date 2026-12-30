@@ -8,8 +8,9 @@ import { MarkGlyph } from '../../../agents/AgentIcon';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import type { HostSkill, ReferenceIconProps } from '../../../host/host';
 import type { ReferableKind, ReferenceStep } from '../../../host/references';
+import { draftChipRanges } from '../../draft-chips';
 import { tokenOf } from '../../image-refs';
-import { chipRanges, namedChipParts, withNamedChips, type ReferenceToken } from '../../mentions';
+import { namedChipParts, type ReferenceToken } from '../../mentions';
 import { useUploadThumbnail } from '../../thumbnails';
 import { CHIP_IN_EDITOR, MENTION_TONE, REFERENCE_TONE, SKILL_TONE, TOKEN_ICON_IN_EDITOR } from '../chips';
 import { FileChip, ImageChip } from '../ImageChip';
@@ -281,10 +282,7 @@ function chipMarks(state: EditorState): ChipMarks {
     const marks: Range<Decoration>[] = [];
     const atoms: Range<Decoration>[] = [];
     const text = state.doc.toString();
-    const code = codeRanges(state);
     const lit = state.facet(choices).images?.lit ?? null;
-    // Nor is a word of a question something the person picked, and no token reaches into a pill: the placeholder under it is the file's, whatever a name happens to spell.
-    const taken = [...code, ...imagesOf(state).refs, ...quotesOf(state)];
 
     for (const pill of pillsOf(state)) {
         const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(tokenOf(pill.kind, pill.n));
@@ -294,8 +292,9 @@ function chipMarks(state: EditorState): ChipMarks {
         atoms.push(atom);
     }
 
-    // `@a.ts` in backticks is code, not a mention.
-    for (const range of withNamedChips(text, chipRanges(text, mentions, skills, taken, references), taken)) {
+    const taken = { code: codeRanges(state), images: imagesOf(state).refs, quotes: quotesOf(state) };
+
+    for (const range of draftChipRanges(text, { mentions, skills, references }, taken)) {
         if (range.kind === 'model' || range.kind === 'account') {
             // A named range always holds a `<cli>/`, since the pattern that found it requires one.
             const { cli, id, account } = namedChipParts(range.value)!;

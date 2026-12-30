@@ -47,6 +47,8 @@ export interface ChatSendExtras {
     attachments?: ChatAttachmentUpload[];
     /* Views and nodes picked with `#`; a machine that does not know the field drops it. */
     references?: string[];
+    /* The name the text spells each of `chats` and `references` by, by id; a machine that does not know the field drops it. */
+    referenceNames?: Record<string, string>;
 }
 
 interface Mounted extends ChatOpenOptions, MountedEntry {
@@ -270,6 +272,7 @@ export class ChatClient {
             quotes: extras.quotes,
             attachments: extras.attachments,
             references: extras.references,
+            referenceNames: extras.referenceNames,
             requestId: crypto.randomUUID()
         };
 

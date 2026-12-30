@@ -264,17 +264,36 @@ interface Rewritten {
 /* The ranges are in reading order and apart. A place that an empty range inserts at stays before what is inserted. */
 export function rewritten(text: string, ranges: readonly { from: number; to: number }[], write: (index: number) => string): Rewritten {
     const words = ranges.map((_, index) => write(index));
+    // How far a place moves once the first n ranges stand before it.
+    const shifts = [0];
     let out = '';
     let cursor = 0;
 
     ranges.forEach(({ from, to }, index) => {
         out += text.slice(cursor, from) + words[index]!;
+        shifts.push(shifts[index]! + words[index]!.length - (to - from));
         cursor = to;
     });
 
     return {
         text: out + text.slice(cursor),
-        at: (place) => ranges.reduce((moved, { from, to }, index) => (from < place && to <= place ? moved + words[index]!.length - (to - from) : moved), place)
+        at: (place) => {
+            let low = 0;
+            let high = ranges.length;
+
+            while (low < high) {
+                const middle = (low + high) >> 1;
+                const { from, to } = ranges[middle]!;
+
+                if (from < place && to <= place) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+
+            return place + shifts[low]!;
+        }
     };
 }
 

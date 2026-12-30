@@ -83,6 +83,18 @@ describe('the handlers of a host', () => {
         expect(AGENT_REQUEST_SCHEMAS['chat.editQueued'].payload.safeParse({ chatId: 'chat-1', messageId: 'm1', text: '  ' }).success).toBe(false);
     });
 
+    test('hand on how a sent and a queued message spell their references', async () => {
+        const { calls, handlers } = chatsRig();
+        const picks = { references: ['view-plan'], referenceNames: { 'view-plan': 'Plan 2' } };
+        await handlers['chat.send']({ chatId: 'chat-1', text: 'see #Plan 2', ...picks }, 'client-1');
+        await handlers['chat.editQueued']({ chatId: 'chat-1', messageId: 'm1', text: 'see #Plan 2', ...picks }, 'client-1');
+
+        expect(calls).toMatchObject([
+            ['send', 'chat-1', 'see #Plan 2', picks, undefined, undefined],
+            ['editQueued', 'chat-1', 'm1', 'see #Plan 2', picks, undefined]
+        ]);
+    });
+
     test('list the providers and wrap what a list answers', async () => {
         const { handlers } = chatsRig();
         expect(await handlers['provider.list']({}, 'client-1')).toEqual({ providers: [{ kind: 'claude' }] } as never);

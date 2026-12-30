@@ -34,6 +34,7 @@ import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
 import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
+import { uploadKey } from '../image-refs';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
 import { renderTracker } from '../render-harness.fixture.test';
@@ -886,8 +887,84 @@ describe('# references', () => {
 
         expect(composer.sent[0]).toEqual({
             text: 'Draw in #Sketch and #Research Q3',
-            extras: { delivery: 'queue', mentions: [], skills: [], chats: ['view-q3'], attachments: [], references: ['view-sketch'] }
+            extras: {
+                delivery: 'queue',
+                mentions: [],
+                skills: [],
+                chats: ['view-q3'],
+                attachments: [],
+                references: ['view-sketch'],
+                referenceNames: { 'view-q3': 'Research Q3', 'view-sketch': 'Sketch' }
+            }
         });
+    });
+
+    test('the send carries only the references the box draws', async () => {
+        const image = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const text = 'see #Plan [image] and @docs #Plan 2.md, not `#Sketch`';
+        const from = text.indexOf('[image]');
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text,
+            mentions: ['docs #Plan 2.md'],
+            attachments: [image],
+            imageRefs: [{ from, to: from + '[image]'.length, key: uploadKey(image) }],
+            chats: ['chat-gone'],
+            references: ['view-plan', 'view-label', 'view-two', 'view-sketch'],
+            referenceNames: {
+                'view-plan': 'Plan',
+                'view-label': 'Plan [Image #1]',
+                'view-two': 'Plan 2',
+                'view-sketch': 'Sketch',
+                'chat-gone': 'Plan 2.md'
+            }
+        });
+
+        const composer = await mount({ host: { useReferables: () => referables } });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text: 'see #Plan [Image #1] and @docs #Plan 2.md, not `#Sketch`' });
+        expect(composer.sent[0]!.extras).toMatchObject({
+            mentions: ['docs #Plan 2.md'],
+            chats: [],
+            references: ['view-plan'],
+            referenceNames: { 'view-plan': 'Plan' }
+        });
+    });
+
+    test.each([
+        ['[image]', 'a.png', 'image/png'],
+        ['[file]', 'a.pdf', 'application/pdf']
+    ])('a deleted file named like %s is not sent for the attachment behind another', async (pill, name, mime) => {
+        const attachment = { name, mime, data: 'aGVsbG8=' };
+        const from = '@notes '.length;
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text: `@notes ${pill}`,
+            mentions: [`notes ${pill}`, 'notes'],
+            attachments: [attachment],
+            imageRefs: [{ from, to: from + pill.length, key: uploadKey(attachment) }]
+        });
+
+        const composer = await mount();
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]?.extras.mentions).toEqual(['notes']);
+    });
+
+    test('the send carries a file and a skill whose chip a longer name or code hides', async () => {
+        const text = 'read @Makefile (old) and `run @src/a.ts $review now`';
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] });
+
+        const composer = await mount({ skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text, extras: { mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] } });
     });
 
     describe('a reference that is read late', () => {
@@ -1243,6 +1320,15 @@ describe('skills and commands', () => {
             await settle();
             await composer.type('$des');
             expect([...composer.page.host.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['designDesign a screen']);
+        });
+
+        test('are the only ones a draft from another provider still sends there, while the text stays', async () => {
+            writeDraft(CHAT, { ...EMPTY_DRAFT, text: '$review with $own-design', skills: ['review', 'own-design'] });
+            const composer = await mount({ skills: cliSkills, capabilities: { skills: false }, host: { useSkills: () => ownSkills } });
+            await settle();
+            expect(composer.page.host.querySelectorAll('.text-skill')).toHaveLength(1);
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '$review with $own-design', extras: { skills: ['own-design'] } });
         });
 
         test('stand above a CLI skill of the same title under their own mark, found by title', async () => {
@@ -1642,7 +1728,12 @@ describe('drafts and history', () => {
 
         expect(composer.sent[0]).toMatchObject({
             text: '$review look at #Design and #Plan',
-            extras: { skills: ['review'], chats: ['chat-plan'], references: ['view-design'] }
+            extras: {
+                skills: ['review'],
+                chats: ['chat-plan'],
+                references: ['view-design'],
+                referenceNames: { 'view-design': 'Design', 'chat-plan': 'Plan' }
+            }
         });
     });
 });

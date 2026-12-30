@@ -83,6 +83,7 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                     chats: payload.chats,
                     quotes: payload.quotes,
                     references: payload.references,
+                    referenceNames: payload.referenceNames,
                     listed: payload.listed
                 },
                 payload.attachments,
@@ -98,7 +99,14 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                 payload.chatId,
                 payload.messageId,
                 payload.text,
-                { mentions: payload.mentions, skills: payload.skills, chats: payload.chats, quotes: payload.quotes, references: payload.references },
+                {
+                    mentions: payload.mentions,
+                    skills: payload.skills,
+                    chats: payload.chats,
+                    quotes: payload.quotes,
+                    references: payload.references,
+                    referenceNames: payload.referenceNames
+                },
                 payload.attachments
             )
         }),

@@ -117,6 +117,9 @@ interface ChatAttached {
 export type ChatReferences = (attached: {
     readonly chats?: readonly string[];
     readonly references?: readonly string[];
+
+    /* The name the text spells each by, by id, where the client said it. */
+    readonly names?: Readonly<Record<string, string>>;
 }) => ChatAttached & { note: string | null };
 
 function keptNames(names: Record<string, string> | undefined): { referenceNames?: Record<string, string> } {
@@ -224,7 +227,7 @@ export interface ChatSendExtras {
     attachments?: ChatAttachment[];
     references?: string[];
 
-    /* What a host called each of `chats` and `references` as the message went out, never on the wire. */
+    /* The name the text spells each of `chats` and `references` by, by id. */
     referenceNames?: Record<string, string>;
     /*
      * The host's instruction for this prompt alone, never on the wire. A prompt hears it in front, through
@@ -289,14 +292,17 @@ function joinedParts(parts: readonly (string | null)[]): string | null {
 }
 
 /* What a person picked with a message, as the queue keeps it: without the fields that hold nothing. */
-function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quotes' | 'attachments' | 'references'> {
+function queuedPicks(
+    extras: ChatSendExtras
+): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quotes' | 'attachments' | 'references' | 'referenceNames'> {
     return {
         ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
         ...(extras.skills?.length ? { skills: extras.skills } : {}),
         ...(extras.chats?.length ? { chats: extras.chats } : {}),
         ...(extras.quotes?.length ? { quotes: extras.quotes } : {}),
         ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
-        ...(extras.references?.length ? { references: extras.references } : {})
+        ...(extras.references?.length ? { references: extras.references } : {}),
+        ...keptNames(extras.referenceNames)
     };
 }
 
@@ -1021,7 +1027,11 @@ export class ChatSession {
             return { chats: [], references: [], note: null };
         }
 
-        return this.options.references({ chats: extras.chats, references: extras.references });
+        const attached = this.options.references({ chats: extras.chats, references: extras.references, names: extras.referenceNames });
+        const known = new Set([...attached.chats, ...attached.references]);
+        const spelled = Object.entries(extras.referenceNames ?? {}).filter(([id]) => known.has(id));
+
+        return { ...attached, names: { ...attached.names, ...Object.fromEntries(spelled) } };
     }
 
     async sendInput(text: string, sent: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
@@ -1108,7 +1118,7 @@ export class ChatSession {
                     turnId,
                     text,
                     mentions: extras.mentions,
-                    skills: extras.skills,
+                    skills: this.runnableSkills(extras.skills),
                     chats: attached.chats,
                     attachments: extras.attachments,
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
@@ -1519,6 +1529,7 @@ export class ChatSession {
             uiChoice: message.uiChoice,
             quotes: message.quotes,
             references: message.references,
+            referenceNames: message.referenceNames,
             requestId: message.requestId,
             brief: this.queuedBriefs.get(message.id)
         };
@@ -3043,7 +3054,7 @@ export class ChatSession {
 
         if (text !== null) {
             const mentions = extras.mentions?.length ? extras.mentions : undefined;
-            const skills = extras.skills?.length ? extras.skills : undefined;
+            const skills = this.runnableSkills(extras.skills);
             const chats = extras.chats?.length ? extras.chats : undefined;
             const attachments = extras.attachments?.length ? extras.attachments : undefined;
 
@@ -3198,7 +3209,16 @@ export class ChatSession {
     private cliSkills(skills: readonly string[] | undefined): string[] {
         const own = this.options.hostSkills?.() ?? [];
 
-        return (skills ?? []).filter((name) => !own.includes(name));
+        return (this.runnableSkills(skills) ?? []).filter((name) => !own.includes(name));
+    }
+
+    /* The picked skills that run in this chat, absent without any; a message may have waited since the chat had another provider. */
+    private runnableSkills(skills: readonly string[] | undefined): string[] | undefined {
+        const own = this.options.hostSkills?.() ?? [];
+        const runs = this.options.provider.capabilities.skills !== false;
+        const runnable = (skills ?? []).filter((name) => runs || own.includes(name));
+
+        return runnable.length === 0 ? undefined : runnable;
     }
 
     private submit(turnId: string, input: TurnInput): void {
