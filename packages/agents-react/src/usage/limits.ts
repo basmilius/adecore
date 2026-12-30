@@ -23,15 +23,23 @@ export function knownLimits(scopeId: string): UsageLimitsSnapshot | null {
 interface LimitsRead {
     keep(snapshot: ChatRequestMap['usage.limits']['result']): void;
 
-    /* Marks the numbers as old in every view. */
+    /* Marks the numbers as old in every view, unless the link dropped, since the reconnect asks again. */
     fail(error: unknown): void;
+
+    /* Failed without a mark, where the numbers are still good for what they show. */
+    miss(): void;
 }
 
 /* Begin one as a request for limits is sent, and hand it the outcome. After the host was forgotten it does nothing. */
 export function beginLimitsRead(scopeId: string): LimitsRead {
     const lifetime = usageLifetime(scopeId);
     const turn = limitsTurn();
-    const before = knownLimits(scopeId);
+
+    const failed = (marked: boolean): void => {
+        if (!lifetime.aborted) {
+            useUsageStore.getState().failLimits(scopeId, turn, marked);
+        }
+    };
 
     return {
         keep: (snapshot) => {
@@ -39,13 +47,8 @@ export function beginLimitsRead(scopeId: string): LimitsRead {
                 useUsageStore.getState().setLimits(scopeId, snapshot, turn);
             }
         },
-        fail: (error) => {
-            // A link that dropped asks again once it is back, so the read still counts as under way.
-            // Numbers that came in since are newer than this read.
-            if (!lifetime.aborted && !isConnectionError(error) && knownLimits(scopeId) === before) {
-                useUsageStore.getState().failLimits(scopeId);
-            }
-        }
+        fail: (error) => failed(!isConnectionError(error)),
+        miss: () => failed(false)
     };
 }
 

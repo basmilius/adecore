@@ -195,7 +195,8 @@ test('a chat that comes back on screen waits for the read that is still under wa
     await draw(UNREAD);
     await act(async () => root.render(null));
     await pass(10 * MINUTE);
-    await draw(UNREAD);
+    // The store still has what the host said before, so nothing newer comes in with the chat.
+    await draw(null);
     expect(refreshes).toHaveLength(1);
 
     await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));

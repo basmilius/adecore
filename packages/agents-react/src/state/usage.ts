@@ -135,7 +135,7 @@ interface UsageRow {
     limits: UsageLimitsSnapshot | null;
     /* The host did not answer the last read of its limits. */
     limitsFailed: boolean;
-    /* When the limits here were asked for, by `limitsTurn`. */
+    /* The `limitsTurn` of the last read of the limits that settled, failed or not. */
     limitsTurn: number;
 }
 
@@ -177,15 +177,6 @@ export function limitsTurn(): number {
     return ++turns;
 }
 
-/* Whether `next` holds a reading the host made after those in `kept`, by the host's own clock. */
-function hasNewerReading(next: UsageLimitsSnapshot, kept: UsageLimitsSnapshot): boolean {
-    const readings = new Map(kept.providers.map((entry) => [entry.account?.id ?? entry.kind, entry.checkedAt]));
-
-    const gains = next.providers.map((entry) => entry.checkedAt - (readings.get(entry.account?.id ?? entry.kind) ?? entry.checkedAt));
-
-    return gains.some((gain) => gain > 0) && gains.every((gain) => gain >= 0);
-}
-
 /* One object for a host nothing was read from yet, so a selector gets a stable snapshot. */
 const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null, limitsFailed: false, limitsTurn: 0 };
 
@@ -204,11 +195,12 @@ interface UsageStore extends Preferences {
     receive(scopeId: string, asked: string, summary: Tolerant<UsageSummaryResult>): void;
     fail(scopeId: string): void;
     /*
-     * `turn` is that of the request the limits answer; without one they are what the host says now. An answer to
-     * a request from before the limits kept here is dropped, unless the host read its plans again for it, as a slow refresh does.
+     * `turn` is that of the request this settles; without one it is what the host says now. Only the order of
+     * asking counts, so the outcome of a request from before the last settled one is dropped.
      */
     setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>, turn?: number): void;
-    failLimits(scopeId: string): void;
+    /* The same for a request that failed. With `marked` off the limits still read as current. */
+    failLimits(scopeId: string, turn?: number, marked?: boolean): void;
     /* A host that is forgotten takes its numbers with it; the three preferences are the viewer's and stay. */
     forget(scopeId: string): void;
 }
@@ -246,6 +238,12 @@ export const useUsageStore = createChatStore<UsageStore>(
             set({ byScope: { ...get().byScope, [scopeId]: { ...(get().byScope[scopeId] ?? EMPTY), ...change } } });
         };
 
+        const settleLimits = (scopeId: string, turn: number, change: Partial<UsageRow>): void => {
+            if (turn >= (get().byScope[scopeId] ?? EMPTY).limitsTurn) {
+                patchRow(scopeId, { ...change, limitsTurn: turn });
+            }
+        };
+
         return {
             ...DEFAULTS,
             byScope: {},
@@ -278,17 +276,10 @@ export const useUsageStore = createChatStore<UsageStore>(
                 patchRow(scopeId, { loading: false, failed: true });
             },
             setLimits(scopeId, read, turn = limitsTurn()) {
-                const limits = knownLimits(read);
-                const row = get().byScope[scopeId] ?? EMPTY;
-
-                if (row.limits !== null && turn < row.limitsTurn && !hasNewerReading(limits, row.limits)) {
-                    return;
-                }
-
-                patchRow(scopeId, { limits, limitsFailed: false, limitsTurn: Math.max(turn, row.limitsTurn) });
+                settleLimits(scopeId, turn, { limits: knownLimits(read), limitsFailed: false });
             },
-            failLimits(scopeId) {
-                patchRow(scopeId, { limitsFailed: true });
+            failLimits(scopeId, turn = limitsTurn(), marked = true) {
+                settleLimits(scopeId, turn, marked ? { limitsFailed: true } : {});
             },
             forget(scopeId) {
                 lifetimes.get(scopeId)?.abort();

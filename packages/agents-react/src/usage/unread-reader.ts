@@ -77,7 +77,8 @@ class UnreadReader {
         try {
             started.keep(await link.request('usage.refreshLimits', {}));
         } catch {
-            // The next read is the answer to a failed one.
+            // One account without numbers does not make those of the others old.
+            started.miss();
         }
 
         // Counted from the end, so the chats see the answer of a slow read before another starts.

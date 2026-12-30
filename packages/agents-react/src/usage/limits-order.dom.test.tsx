@@ -37,8 +37,8 @@ const transport = {
 
 const scope = { id: SCOPE, transport } as unknown as ChatScope;
 
-function numbers(used: number, checkedAt = READ_AT): UsageLimitsSnapshot {
-    const entry: UsageLimitsProvider = {
+function entryOf(used: number, checkedAt = READ_AT): UsageLimitsProvider {
+    return {
         kind: 'claude',
         plan: 'max',
         checkedAt,
@@ -47,8 +47,10 @@ function numbers(used: number, checkedAt = READ_AT): UsageLimitsSnapshot {
         cost: null,
         unavailable: null
     };
+}
 
-    return { providers: [entry] };
+function numbers(used: number, checkedAt?: number): UsageLimitsSnapshot {
+    return { providers: [entryOf(used, checkedAt)] };
 }
 
 function kept(): number | undefined {
@@ -147,11 +149,48 @@ test.each<Way>(['ordinary', 'manual'])('a late answer to a %s read counts while 
     expect(kept()).toBe(0.1);
 });
 
-test('a slow refresh with a newer reading replaces an answer the host gave meanwhile', async () => {
+test.each(PAIRS)('a late answer to an older %s read does not undo that a newer %s read failed', async (older, newer) => {
+    await act(async () => useUsageStore.getState().setLimits(SCOPE, numbers(1)));
+    const first = await ask(older);
+    const second = await ask(newer);
+
+    await act(async () => second.reject(new Error('No answer')));
+    const failed = useUsageStore.getState().byScope[SCOPE]!.limitsFailed;
+    // The unread reader fails without a word, since the numbers of the other accounts are still good.
+    expect(failed).toBe(newer !== 'unread');
+
+    await act(async () => first.resolve(numbers(0.1)));
+    expect(kept()).toBe(1);
+    expect(useUsageStore.getState().byScope[SCOPE]!.limitsFailed).toBe(failed);
+});
+
+test('a late answer does not bring back an account the host could not read since, whatever another account did', async () => {
+    const work = { ...entryOf(0.1), account: { id: 'claude_work', label: 'Work' } };
+    const first = await ask('manual');
+    const second = await ask('ordinary');
+    const newer = { providers: [entryOf(0.5), { ...work, unavailable: { reason: 'failed' as const, message: null } }] };
+
+    await act(async () => second.resolve(newer));
+    await act(async () => first.resolve({ providers: [entryOf(0.5, READ_AT + 1), work] }));
+    expect(useUsageStore.getState().byScope[SCOPE]!.limits).toEqual(newer);
+});
+
+test('a late answer does not win on the clock of the host, which may have been set back', async () => {
+    const first = await ask('ordinary');
+    const second = await ask('ordinary');
+
+    await act(async () => second.resolve(numbers(1)));
+    await act(async () => first.resolve(numbers(0.1, READ_AT + 3_600_000)));
+    expect(kept()).toBe(1);
+});
+
+test('what a slow refresh read comes in as an event when a newer read passed its answer', async () => {
     const refresh = await ask('manual');
     const meanwhile = await ask('ordinary');
 
     await act(async () => meanwhile.resolve(numbers(0.1)));
-    await act(async () => refresh.resolve(numbers(1, READ_AT + 1)));
+    // The host reports what it read before it answers the refresh.
+    await act(async () => events.forEach((report) => report(numbers(1))));
+    await act(async () => refresh.resolve(numbers(1)));
     expect(kept()).toBe(1);
 });
