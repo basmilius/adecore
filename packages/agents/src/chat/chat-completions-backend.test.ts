@@ -645,21 +645,25 @@ describe('the instructions of the project', () => {
     });
 
     test('stop at 32 KiB on a whole character, and say where the rest is', async () => {
-        const prompt = await promptIn({ 'AGENTS.md': `x${'é'.repeat(20_000)}THE END` });
+        // Lines of 99 bytes after one byte, so the cut falls inside the 49th character of a line.
+        const line = `${'é'.repeat(49)}\n`;
+        const prompt = await promptIn({ 'AGENTS.md': `x${line.repeat(400)}THE END` });
 
-        expect(prompt).toContain('é'.repeat(16_383));
-        expect(prompt).not.toContain('é'.repeat(16_384));
+        expect(prompt).toContain(`x${line.repeat(330)}${'é'.repeat(48)}\n\nThis is the first 32 KiB.`);
         expect(prompt).not.toContain('\uFFFD');
         expect(prompt).not.toContain('THE END');
         expect(prompt).toContain('Read the rest of AGENTS.md with read_file.');
     });
 
     test('name no read_file to a model without tools, nor for a file it refuses', async () => {
-        const long = { 'AGENTS.md': 'x'.repeat(40_000) };
+        const line = `${'x'.repeat(63)}\n`;
+        const long = { 'AGENTS.md': line.repeat(600) };
         const noTools = await promptIn(long, { supportsTools: false });
-        const tooLarge = await promptIn({ 'AGENTS.md': 'x'.repeat(256 * 1024 + 1) });
+        const tooLarge = await promptIn({ 'AGENTS.md': line.repeat(4097) });
+        const longLine = await promptIn({ 'AGENTS.md': `${line.repeat(600)}${'x'.repeat(6000)}\n` });
+        const binary = await promptIn({ 'AGENTS.md': `${line.repeat(600)}\u001b` });
 
-        for (const prompt of [noTools, tooLarge]) {
+        for (const prompt of [noTools, tooLarge, longLine, binary]) {
             expect(prompt).toContain('This is the first 32 KiB.');
             expect(prompt).not.toContain('read_file');
         }
@@ -670,6 +674,11 @@ describe('the instructions of the project', () => {
 
         expect(prompt).not.toContain('\0');
         expect(prompt).toContain('Use spaces.');
+
+        const late = await promptIn({ 'AGENTS.md': `${'Use tabs.\n'.repeat(3277)}\0`, 'CLAUDE.md': 'Use spaces.' });
+
+        expect(late).not.toContain('Use tabs.');
+        expect(late).toContain('Use spaces.');
     });
 
     test('stay out of a folder the host does not trust', async () => {

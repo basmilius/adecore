@@ -167,28 +167,50 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
     return JSON.stringify({ path: checked.path, entries, truncated });
 }
 
+function linesOf(text: string): string[] {
+    const plain = withLineFeeds(withoutByteOrderMark(text));
+    const lines = plain === '' ? [] : plain.split('\n');
+    if (plain.endsWith('\n')) {
+        lines.pop();
+    }
+    return lines;
+}
+
+/* What `read_file` answers for the lines from `offset` up to `end`. */
+function pageOf(path: string, lines: readonly string[], offset: number, end: number): string {
+    return JSON.stringify({
+        path,
+        offset,
+        totalLines: lines.length,
+        content: lines.slice(offset, end).join('\n'),
+        nextOffset: end < lines.length ? end : null,
+        truncated: end < lines.length,
+        ...(end < lines.length ? { notice: 'Partial file. Continue Read at nextOffset to read the remaining lines.' } : {})
+    });
+}
+
+/* Whether `read_file` can page through a whole file of these bytes; it refuses a large file, a binary one and a line that fits no answer. */
+export function readsWhole(path: string, bytes: Uint8Array): boolean {
+    if (bytes.length > MAX_FILE_BYTES) {
+        return false;
+    }
+    try {
+        const lines = linesOf(textFromBytes(bytes));
+        return lines.every((_line, index) => Buffer.byteLength(pageOf(path, lines, index, index + 1)) <= MAX_OUTPUT_BYTES);
+    } catch {
+        return false;
+    }
+}
+
 async function readFile(cwd: string, path: string, offset: number, limit = 100, signal?: AbortSignal): Promise<string> {
     const checked = await checkedPath(cwd, path, signal);
     const snapshot = await readSnapshot(checked, signal);
-    const text = withLineFeeds(withoutByteOrderMark(snapshot.text));
-    const lines = text === '' ? [] : text.split('\n');
-    if (text.endsWith('\n')) {
-        lines.pop();
-    }
+    const lines = linesOf(snapshot.text);
     if (offset > lines.length) {
         throw new Error(`The line offset exceeds the file's ${lines.length} lines.`);
     }
     let end = Math.min(offset + limit, lines.length);
-    const result = () =>
-        JSON.stringify({
-            path: checked.path,
-            offset,
-            totalLines: lines.length,
-            content: lines.slice(offset, end).join('\n'),
-            nextOffset: end < lines.length ? end : null,
-            truncated: end < lines.length,
-            ...(end < lines.length ? { notice: 'Partial file. Continue Read at nextOffset to read the remaining lines.' } : {})
-        });
+    const result = () => pageOf(checked.path, lines, offset, end);
     while (Buffer.byteLength(result()) > MAX_OUTPUT_BYTES && end > offset) {
         end--;
     }

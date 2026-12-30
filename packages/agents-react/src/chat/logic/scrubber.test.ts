@@ -141,12 +141,36 @@ describe('ticksOf', () => {
 
         const rows = deriveTimelineRows(held, { ...options, activeTurnId: 't1', toolLooks: looks });
         const items = Object.fromEntries(held.map((item) => [item.id, item]));
-        const landing = (id: string) => rows[rowOfTick(rows, id, items)]?.id;
+        const order = held.map((item) => item.id);
+        const landing = (id: string) => rows[rowOfTick(rows, id, items, order)]?.id;
 
         expect(landing('card-b')).toBe('card-card-a');
         expect(landing('group-b')).toBe('group-group-a');
         expect(landing('todo-2')).toBe('todo-1');
         expect(landing('gone')).toBeUndefined();
+    });
+
+    test('a jump to an update of a to-do list outside a turn lands on the list of its own run', () => {
+        const todos = (id: string): ChatThreadItem => ({
+            id,
+            kind: 'tool',
+            createdAt: 1,
+            turnId: null,
+            toolUseId: id,
+            name: 'TodoWrite',
+            input: { todos: [{ content: 'Build', status: 'pending' }] },
+            state: 'done',
+            output: '',
+            parentToolUseId: null
+        });
+
+        const held = [todos('first-1'), todos('first-2'), ...thread.slice(0, 3), todos('second-1'), todos('second-2')];
+        const rows = deriveTimelineRows(held, options);
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const order = held.map((item) => item.id);
+
+        expect(rows[rowOfTick(rows, 'first-2', items, order)]?.id).toBe('first-1');
+        expect(rows[rowOfTick(rows, 'second-2', items, order)]?.id).toBe('second-1');
     });
 
     test('a bookmark marks the tick of its message, and a marked reply gets a tick of its own, or its fold does', () => {
