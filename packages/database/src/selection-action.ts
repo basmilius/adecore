@@ -17,7 +17,7 @@ export interface GridSelection {
     /* The columns the selection covers, in the order drawn. */
     readonly columns: readonly ResultColumn[];
     readonly rowCount: number;
-    /* The cells in one of the formats of Copy as, with a value that is only a preview loaded whole where the view can. `maxRows` stops after that many rows. */
+    /* The cells in one of the formats of Copy as, with a value that is only a preview loaded whole where the view can. `maxRows` stops after that many rows. Rejects for `sql` and `list` in a grid without an `sqlTarget`. */
     text(format: CopyFormat, options?: { readonly maxRows?: number }): Promise<SelectionText>;
 }
 
@@ -27,6 +27,6 @@ export interface SelectionAction<S> {
     label(selection: S): string;
     readonly icon?: LucideIcon;
     readonly shortcut?: Shortcut;
-    /* `anchor` is the focused cell, or the button that was pressed, for a menu the app opens next to it. */
+    /* `anchor` is the focused cell, or the button that was pressed, for a menu the app opens next to it. When it throws or returns a promise that rejects, the view shows a notice. */
     run(selection: S, anchor: Element): void;
 }

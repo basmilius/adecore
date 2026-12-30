@@ -18,6 +18,11 @@ describe('pageBounds', () => {
     test('an empty page has no range', () => {
         expect(pageBounds(0, 0, false, null)).toMatchObject({ from: 0, to: 0, total: 0, exact: true });
     });
+
+    test('an empty page past the last row has no range either, does not know the total and only goes back', () => {
+        expect(pageBounds(500, 0, false, null)).toEqual({ from: 0, to: 0, total: 0, exact: false, hasPrevious: true, hasNext: false });
+        expect(pageBounds(500, 0, false, 500)).toMatchObject({ to: 0, total: 500, exact: true, hasNext: false });
+    });
 });
 
 describe('lastPageOffset', () => {

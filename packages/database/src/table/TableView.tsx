@@ -29,13 +29,13 @@ import {
     useDatabaseSelectionAction,
     useDatabaseStorage
 } from '../client-context.ts';
-import { DatabaseRequestError, type Connection } from '../client/types.ts';
+import { DatabaseRequestError, type Connection, type SchemaChange } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
-import { isPreview } from '../grid/display.ts';
 import type { GridSort } from '../grid/sort.ts';
-import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext, GridRow } from '../grid/types.ts';
+import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext } from '../grid/types.ts';
 import { ValueDock } from '../grid/ValueDock.tsx';
+import { loadWholeCells } from '../grid/whole-cells.ts';
 import { valueOfCell, type EditValue, type RowChange, type TableStructure, type Value } from '../protocol/index.ts';
 import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
@@ -63,7 +63,7 @@ import { importableColumns } from './import-mapping.ts';
 import { ImportDialog } from './ImportDialog.tsx';
 import { layoutStorageKey } from './layout-store.ts';
 import { addOutsideChange, type OutsideChange } from './outside-change.ts';
-import { ConflictBanner, OutsideBanner } from './OutsideBanners.tsx';
+import { ConflictBanner, OutsideBanner, UncheckedBanner } from './OutsideBanners.tsx';
 import { DEFAULT_PAGE_SIZE, lastPageOffset, pageBounds } from './paging.ts';
 import {
     addInsertWith,
@@ -148,6 +148,9 @@ const MENU_VALUE_LENGTH = 40;
 
 const DUPLICATE_ROWS = shortcut('Mod+D');
 
+/* How often a submit reads the edited cells while the table changes under it. After that a person chooses, since a write goes by the row key alone and would replace what nobody read. */
+const MAX_CONFLICT_CHECKS = 3;
+
 /*
  * The rows of one table: read a page at a time, filtered and sorted with SQL a person types, and
  * editable in place. Changes pile up as pending and go to the server together on Submit.
@@ -209,6 +212,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const [offset, setOffset] = useState(0);
+    // Where the pages before the one on screen start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
+    const [walked, setWalked] = useState<readonly number[]>([]);
+    // The same for the page asked for. It counts once that page is there, since a page that fails leaves the old one on screen.
+    const [walkedToNext, setWalkedToNext] = useState<readonly number[]>([]);
     const [pageSize, setPageSize] = useState(stored?.pageSize ?? DEFAULT_PAGE_SIZE);
     const [pending, setPending] = useState<PendingChanges>(emptyPending);
     const [selected, setSelected] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -220,9 +227,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // What changed since the page on screen was read. It stays until another page is there, since a reload may fail.
     const [outside, setOutside] = useState<OutsideChange | null>(null);
     const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
+    // A change of the shape nobody decided about yet: whether the page is read again depends on the edits there are once it is rendered.
+    const [newShape, setNewShape] = useState<Pick<SchemaChange, 'by'> | null>(null);
     // Who changed the shape the next page shows. It says so only once that page is there, since the reload may fail.
     const [reloadedFor, setReloadedFor] = useState<{ name: string; at: number } | null>(null);
-    // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
+    // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old. Without rows, the table changed during every check.
     const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; settled: readonly EditConflict[]; pending: PendingChanges } | null>(null);
     const [discard, setDiscard] = useState<{ reloads: boolean; run(): void } | null>(null);
     const [focus, setFocus] = useState<FocusedCell | null>(null);
@@ -246,6 +255,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // Rows are named by their place in the page, so whatever names one goes with the page. A change during a load starts it over, so what changed outside is in the page that just came in.
     if (page !== shownPage) {
         setShownPage(page);
+        setWalked(walkedToNext);
         setPageVersion((now) => now + 1);
         setFieldsVersion((now) => now + 1);
         setPending(emptyPending);
@@ -359,12 +369,22 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         forgetCount();
         tablePage.expireStructure();
         setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
+        setNewShape({ by: change.by });
+    });
 
+    const showNewShape = useStableCallback(({ by }: Pick<SchemaChange, 'by'>): void => {
         if (unsaved === 0 && !isTyping()) {
-            setReloadedFor(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
+            setReloadedFor(by === undefined ? null : { name: by.name, at: Date.now() });
             tablePage.reload();
         }
     });
+
+    // An edit made in the same moment as the change is rendered by now, so it is not thrown away with the page.
+    useEffect(() => {
+        if (newShape !== null) {
+            showNewShape(newShape);
+        }
+    }, [newShape, showNewShape]);
 
     useRowsChange(connection.id, schema, table, (change) => {
         outsideChanges.current++;
@@ -413,6 +433,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         reverts.current++;
         setPending(emptyPending);
         setSelected(NO_KEYS);
+        setConflicts(null);
     };
 
     /*
@@ -450,6 +471,20 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
+    const showPageAt = (nextOffset: number, before: readonly number[] = []): void => {
+        const start = Math.max(0, nextOffset);
+
+        // Asking again for the page that failed changes nothing in the query, so it would not load by itself.
+        if (start === offset && start !== page?.offset && !tablePage.loading) {
+            tablePage.reload();
+        }
+
+        setOffset(start);
+        setWalkedToNext(before);
+        // A person asked for this page, so it is not the answer to a change of the shape.
+        setReloadedFor(null);
+    };
+
     /* A change that leaves the SQL alone only remembers the filters and keeps the page. */
     const applyChips = (next: readonly Chip[]): void => {
         const where = chipsToWhere(next);
@@ -466,7 +501,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         guard(() => {
             remember({ where, orderBy, filters });
             forgetCount();
-            setOffset(0);
+            showPageAt(0);
             setFailure(null);
             setChips([...next]);
         });
@@ -521,15 +556,22 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }, true);
     };
 
-    const goToPage = (nextOffset: number): void => {
-        guard(() => setOffset(Math.max(0, nextOffset)));
+    const goToFirst = (): void => guard(() => showPageAt(0));
+
+    const goToNext = (): void => {
+        guard(() => showPageAt(bounds.to, [...walked, loadedOffset]));
+    };
+
+    const goToPrevious = (): void => {
+        // From the page on screen, since one that failed to load was never there to go back from.
+        guard(() => showPageAt(walked.at(-1) ?? loadedOffset - pageSize, walked.slice(0, -1)));
     };
 
     const changePageSize = (size: number): void => {
         guard(() => {
             remember({ pageSize: size });
             setPageSize(size);
-            setOffset(0);
+            showPageAt(0);
         });
     };
 
@@ -561,17 +603,28 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     // A count can take long, so the jump goes by the pending changes and the page size there are once it arrives. A person who started typing stays.
-    const showLastPage = useStableCallback((total: number): void => {
-        if (!isTyping()) {
-            goToPage(lastPageOffset(total, pageSize));
+    const showLastPage = useStableCallback((total: number, countAgain: () => void): void => {
+        if (isTyping()) {
+            return;
         }
+
+        const known = outsideChanges.current;
+
+        guard(() => {
+            if (known === outsideChanges.current) {
+                showPageAt(lastPageOffset(total, pageSize));
+            } else {
+                // The table changed while the dialog asked about the edits, so the total is an old one.
+                countAgain();
+            }
+        });
     });
 
-    const goToLast = async (): Promise<void> => {
-        const total = counted ?? (await countRows());
+    const goToLast = async function jump(known: number | null): Promise<void> {
+        const total = known ?? (await countRows());
 
         if (total !== null) {
-            showLastPage(total);
+            showLastPage(total, () => void jump(null));
         }
     };
 
@@ -597,25 +650,28 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     // Tied to its page, since a selection the app holds on to names its rows by their place in the page it was made on.
-    const loadValue = useCallback(
+    const readCell = useCallback(
         async (rowKey: string, column: number): Promise<Value | undefined> => {
             const row = parseRowKey(rowKey);
             const name = loaded?.columns[column]?.name;
             const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
 
-            if (key === null || name === undefined) {
-                return undefined;
-            }
+            return key === null || name === undefined ? undefined : await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+        },
+        [loaded, structure, session, schema, table]
+    );
 
+    const loadValue = useCallback(
+        async (rowKey: string, column: number): Promise<Value | undefined> => {
             try {
-                return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+                return await readCell(rowKey, column);
             } catch (error) {
                 setFailure(messageOf(error));
 
                 return undefined;
             }
         },
-        [loaded, structure, session, schema, table]
+        [readCell]
     );
 
     const refsOf = (keys: Iterable<string>): RowSelectionRefs => {
@@ -667,11 +723,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const deleteSelected = (): void => deleteRows(selected);
 
-    const addCopies = useStableCallback((from: TablePage | null, copies: readonly Record<string, EditValue>[]): void => {
-        if (editable && from === page) {
-            setPending((now) => copies.reduce(addInsertWith, now));
-        }
-    });
+    /* Whether copies of rows of this page are still wanted: no other page came, and nobody reverted since. */
+    const takesCopies = useStableCallback((from: TablePage | null, before: number): boolean => editable && from === page && before === reverts.current);
 
     /* A cell the page only has a preview of is read first, since a copy without it would hold another value than its row. */
     const cloneRows = async (keys: readonly string[]): Promise<void> => {
@@ -681,29 +734,37 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         const wanted = new Set(keys);
         const copied = rows.filter((row) => wanted.has(row.key));
-        const isCut = (row: GridRow, column: number): boolean => isPreview(row.cells[column] ?? null) && isCopied(columns[column]!);
+        const indexes = columns.flatMap((column, index) => (isCopied(column) ? [index] : []));
+        const before = reverts.current;
+        const failures: string[] = [];
 
-        if (!copied.some((row) => columns.some((_, column) => isCut(row, column)))) {
-            addCopies(
-                page,
-                copied.map((row) => cloneValues(columns, row.cells))
-            );
+        const whole = await loadWholeCells(
+            copied.map((row) => indexes.map((index) => row.cells[index] ?? null)),
+            async (row, column) => {
+                // No copy is better than half of one, so the first failure ends the reading, and so does a revert.
+                if (failures.length > 0 || !takesCopies(page, before)) {
+                    return undefined;
+                }
 
+                try {
+                    return await readCell(copied[row]!.key, indexes[column]!);
+                } catch (error) {
+                    failures.push(messageOf(error));
+
+                    return undefined;
+                }
+            }
+        );
+
+        if (!takesCopies(page, before)) {
             return;
         }
 
-        const before = reverts.current;
-
-        const whole = await Promise.all(
-            copied.map((row) => Promise.all(columns.map((_, column) => (isCut(row, column) ? loadValue(row.key, column) : (row.cells[column] ?? null)))))
-        );
-
-        // One that could not be read said why, and no copy is better than half of one.
-        if (before === reverts.current && whole.every((cells) => cells.every((cell) => cell !== undefined))) {
-            addCopies(
-                page,
-                whole.map((cells) => cloneValues(columns, cells as GridRow['cells']))
-            );
+        if (whole.tooLarge || failures[0] !== undefined) {
+            setFailure(failures[0] ?? t('table.duplicateTooLarge'));
+        } else if (whole.previews === 0) {
+            const copiedColumns = indexes.map((index) => columns[index]!);
+            setPending((now) => whole.rows.map((cells) => cloneValues(copiedColumns, cells)).reduce(addInsertWith, now));
         }
     };
 
@@ -854,8 +915,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return t('table.conflict', { number: formatNumber(error.change + 1), row: describeKey(change.key) });
     };
 
-    /* `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may have changed meanwhile. */
-    const submit = async (submitted: PendingChanges, settled: readonly EditConflict[]): Promise<void> => {
+    /*
+     * `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may
+     * have changed meanwhile. With `overwrite` it does not run, because a person chose to go without it.
+     */
+    const submit = async (submitted: PendingChanges, settled: readonly EditConflict[], overwrite = false): Promise<void> => {
         if (page === null || structure === null || loaded === null || !editable || underWay.current || refuseForDrafts()) {
             return;
         }
@@ -870,23 +934,27 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         try {
             // The page knows what it was read after. What is on screen may lag behind a change that came in just now.
-            if (page.outsideChanges !== outsideChanges.current) {
+            if (!overwrite && page.outsideChanges !== outsideChanges.current) {
                 const edited = { schema, table, structure, loaded, pending: submitted };
                 let checked: number;
                 let found: EditConflict[];
+                let checks = 0;
 
                 do {
+                    checks++;
                     checked = outsideChanges.current;
                     found = await findEditConflicts(session, edited, { signal: checking.signal });
 
                     if (checking.signal.aborted) {
                         return;
                     }
-                } while (checked !== outsideChanges.current);
+                } while (checked !== outsideChanges.current && checks < MAX_CONFLICT_CHECKS);
 
-                const open = found.filter((conflict) => !isSettled(conflict, settled));
+                // What a check found while the table changed once more may be old itself, so nobody is asked to choose by it.
+                const rested = checked === outsideChanges.current;
+                const open = rested ? found.filter((conflict) => !isSettled(conflict, settled)) : [];
 
-                if (open.length > 0) {
+                if (open.length > 0 || !rested) {
                     setConflicts({ rows: open, settled, pending: submitted });
 
                     return;
@@ -937,7 +1005,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
-    const conflict = conflicts !== null && conflicts.pending === pending ? conflicts.rows[0] : undefined;
+    const asked = conflicts !== null && conflicts.pending === pending ? conflicts : null;
+    const conflict = asked?.rows[0];
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         // A dialog opened from here is a portal, so its events reach this handler through React, not through the DOM.
@@ -971,7 +1040,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         : {
                               busy: transfer.notice?.kind === 'exporting',
                               onExport: transfer.exportAs,
-                              onImport: readOnlyReason === null && structure !== null ? () => editable && guard(transfer.chooseImportFile) : undefined
+                              onImport: readOnlyReason === null && structure !== null ? () => guard(transfer.chooseImportFile) : undefined
                           }
                 }
                 pendingCount={changeCount}
@@ -991,8 +1060,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onRevertRows={() => revertRowKeys(selected)}
                 onToggleRecordView={toggleRecordView}
                 onPageSizeChange={changePageSize}
-                onFirstPage={() => goToPage(0)}
-                onLastPage={() => void goToLast()}
+                onFirstPage={goToFirst}
+                onLastPage={() => void goToLast(counted)}
                 onSubmit={() => void submit(pending, [])}
                 onRevert={revertAll}
             />
@@ -1017,7 +1086,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     onKeepMine={() => settleConflict(pending)}
                 />
             )}
-            {outside !== null && conflict === undefined && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
+            {asked !== null && conflict === undefined && (
+                <UncheckedBanner
+                    deletes={pending.deletes.size}
+                    onRetry={() => void submit(pending, asked.settled)}
+                    onOverwrite={() => void submit(pending, asked.settled, true)}
+                />
+            )}
+            {outside !== null && asked === null && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}
             {loaded === null ? (
                 <PanelEmpty busy={notice === null}>{notice === null ? t('table.loading') : t('table.notLoaded')}</PanelEmpty>
@@ -1106,12 +1182,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         elapsedMs={loaded.elapsedMs}
                         bounds={bounds}
                         counting={counting}
-                        canCount={!isOfOtherFilters}
+                        showTotal={!isOfOtherFilters}
                         selection={selectionFigures}
                         updated={updated}
                         onCount={() => void countRows()}
-                        onPrevious={() => goToPage(offset - pageSize)}
-                        onNext={() => goToPage(bounds.to)}
+                        onPrevious={goToPrevious}
+                        onNext={goToNext}
                     />
                 </>
             )}

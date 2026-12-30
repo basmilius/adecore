@@ -106,7 +106,7 @@ client.notifyRowsChange({
 });
 ```
 
-A `RowsChange` is for rows that were added, changed or removed, and `notifySchemaChange` for a changed shape. Both take `by`, a `ChangeAuthor`: a `name` to show, and an `open()` that makes the name a button. Leave out what you do not know. Without a `table`, every open table of the schema reports the change, and without a `schema`, every open table of the connection.
+A `RowsChange` is for rows that were added, changed or removed, and `notifySchemaChange` for a changed shape. Both take `by`, a `ChangeAuthor`: a `name` to show, an `open()` that makes the name a button, and an `id` that tells two authors with the same name apart. Without an `id`, the name decides whether two changes have one author. Leave out what you do not know. Without a `table`, every open table of the schema reports the change, and without a `schema`, every open table of the connection.
 
 An open [`TableView`](/database/views/table-view#a-table-that-changes-meanwhile) never throws away edits for it. `onRowsChange(listener)` hears the same changes and returns the function that stops it.
 

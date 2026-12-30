@@ -249,6 +249,7 @@ export default {
             sql: 'SQL INSERT statements',
             list: 'Comma-separated values'
         },
+        selectionActionFailed: 'Could not use the selection',
         copyPreviews: {
             title_one: 'Copied a cut-off value',
             title_other: 'Copied {{formatted}} cut-off values',
@@ -279,6 +280,7 @@ export default {
         dismiss: 'Dismiss',
         changed: 'The table changed. Reload to see it.',
         unapplied: 'Apply or revert the text in the opened field first.',
+        duplicateTooLarge: 'These rows are too large to duplicate together. Pick fewer rows.',
         outside: {
             table: '{{name}} changed this table.',
             database: '{{name}} changed this database.',
@@ -288,8 +290,15 @@ export default {
             edits_other: 'Your {{formatted}} edits are still here.',
             updated: 'Updated by {{name}}, {{time}}',
             conflict: 'Nothing was saved. Row {{row}} changed in the meantime: {{values}}.',
+            moreColumns_one: '{{formatted}} more column',
+            moreColumns_other: '{{formatted}} more columns',
             useTheirs: 'Use theirs',
             keepMine: 'Keep mine',
+            unchecked: 'Nothing was saved. The table keeps changing.',
+            overwrite: 'Overwrite',
+            overwrites: 'Overwrite saves all your edits over newer ones.',
+            overwritesAndDeletes_one: 'Overwrite saves all your edits over newer ones and deletes {{formatted}} row.',
+            overwritesAndDeletes_other: 'Overwrite saves all your edits over newer ones and deletes {{formatted}} rows.',
             compare: 'Compare',
             compareTitle: 'Row {{row}}',
             compareMore: 'Show more',

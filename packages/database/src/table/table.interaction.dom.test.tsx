@@ -163,9 +163,87 @@ describe('a page of a table the byte limit cut short', () => {
         await client.dispose();
     });
 
+    test('goes back from the page on screen, past one that never loaded', async () => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        const rowsAt = (offset: number) => ({
+            columns: [{ name: 'id', type: 'INTEGER', kind: 'integer' as const }],
+            rows: [[offset + 1], [offset + 2]],
+            hasMore: true,
+            elapsedMs: 0
+        });
+
+        const go = async (label: string): Promise<void> => {
+            const before = offsets().length;
+            await click(byLabel(label));
+            await waitFor(() => expect(offsets()).toHaveLength(before + 1));
+        };
+
+        const failAt = (failing: number | null): void =>
+            recorded.respond('rows', ({ offset }) => {
+                if (offset === failing) {
+                    throw new Error('The page failed.');
+                }
+
+                return rowsAt(offset);
+            });
+
+        await go('Next page');
+        failAt(4);
+        await go('Next page');
+        await go('Previous page');
+        expect(offsets()).toEqual([0, 2, 4, 0]);
+
+        failAt(null);
+        await go('Next page');
+        await go('Next page');
+        failAt(2);
+        await go('Previous page');
+        failAt(null);
+        await go('Previous page');
+        expect(offsets().slice(4)).toEqual([2, 4, 2, 2]);
+    });
+
+    test.each([
+        ['First page', 0],
+        ['Last page', 500]
+    ])('still knows the way back after a jump to the %s that failed', async (label, target) => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        for (const loaded of [2, 4]) {
+            await click(byLabel('Next page'));
+            await waitFor(() => expect(offsets().at(-1)).toBe(loaded));
+        }
+
+        recorded.respond('count', () => ({ count: 1000 }));
+
+        recorded.respond('rows', () => {
+            throw new Error('The page failed.');
+        });
+
+        await click(byLabel('More actions'));
+        await click(byText('[role=menuitem]', new RegExp(`^${label}`)));
+        await waitFor(() => expect(offsets().at(-1)).toBe(target));
+        await click(byLabel('Previous page'));
+        await waitFor(() => expect(offsets()).toEqual([0, 2, 4, target, 2]));
+    });
+
     test('goes on after the rows that came, not a whole page further', async () => {
         await click(byLabel('Next page'));
         await waitFor(() => expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2]));
+    });
+
+    test('goes back to where the page before it started', async () => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        for (const label of ['Next page', 'Next page', 'Previous page', 'Previous page']) {
+            const before = offsets().length;
+            await click(byLabel(label));
+            await waitFor(() => expect(offsets()).toHaveLength(before + 1));
+        }
+
+        expect(offsets()).toEqual([0, 2, 4, 2, 0]);
+        expect((byLabel('Previous page') as HTMLButtonElement).disabled).toBe(true);
     });
 });
 
@@ -333,6 +411,18 @@ describe('the pending changes and the selection of a TableView', () => {
         expect(findAll('button').some((button) => button.textContent!.startsWith('Submit'))).toBe(false);
     });
 
+    test('go to the last page of a new count when the table changed while the dialog asked about them', async () => {
+        await show(recorded.transport);
+        await edit('person 1', 'Ada');
+        await pickFromMore(/^Last page/);
+        recorded.respond('count', () => ({ count: 2003 }));
+        await perform(() => client.notifyRowsChange({ connectionId: 'one', schema: 'main', table: 'customers' }));
+        await click(byText('[role=dialog] button', 'Discard changes'));
+
+        await waitFor(() => expect(cellWith('person 2001')).toBeDefined());
+        expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2000]);
+    });
+
     test('stay while a person types in a cell, and leave the jump to a last page that was still being counted', async () => {
         const count = holdMethod(recorded.transport, 'count');
         await show(count.transport);
@@ -376,6 +466,19 @@ describe('the pending changes and the selection of a TableView', () => {
         await waitFor(() => expect(find('[role=grid]').parentElement!.closest('[aria-busy]')!.getAttribute('aria-busy')).toBe('false'));
         await edit('person 2', 'Grace');
         expect(cellWith('Grace')).toBeDefined();
+    });
+
+    test('leave Import off while a submit runs', async () => {
+        const apply = holdMethod(recorded.transport, 'apply');
+        await show(apply.transport, {}, { files: { open: async () => null, save: async () => null } });
+        await edit('person 1', 'Ada');
+        await click(byText('button', /^Submit/));
+        await click(byLabel('More actions'));
+        const importItem = (): string | null => byText('[role=menuitem]', 'Import from file').getAttribute('aria-disabled');
+        expect(importItem()).toBe('true');
+
+        await apply.release();
+        await waitFor(() => expect(importItem()).not.toBe('true'));
     });
 
     const selectedRows = (): HTMLElement[] => findAll('[role=row][aria-selected=true]');

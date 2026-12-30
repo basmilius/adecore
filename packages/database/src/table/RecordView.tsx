@@ -188,15 +188,6 @@ export function RecordView({
         }
     };
 
-    /* A value from the menu, which would take the place of what is typed. */
-    const commitFromMenu = (target: GridRow, column: number, value: EditValue): void => {
-        if (holdsDraft(target, column)) {
-            onDraftRefusal?.();
-        } else {
-            commitValue(target, column, value);
-        }
-    };
-
     const beginEdit = async (target: GridRow, column: number): Promise<void> => {
         if (!canEdit(target, column) || !isPreview(target.cells[column] ?? null) || loadValue === undefined) {
             return;
@@ -360,6 +351,8 @@ export function RecordView({
                         const enumType = enumTypes[position] ?? null;
                         const active = editing !== null && editing.rowKey === row.key && editing.column === position ? editing : null;
                         const editableField = canEdit(row, position);
+                        // A value from the menu would take the place of a draft nobody applied.
+                        const settable = editableField && !holdsDraft(row, position);
                         const preview = isPreview(cell);
                         const cellKey: FocusedCell = { rowKey: row.key, column: position };
                         const followable = onFollow !== undefined && (canFollow?.(cellKey) ?? true);
@@ -464,11 +457,11 @@ export function RecordView({
                                     {editable && (
                                         <>
                                             <ContextMenu.Separator />
-                                            <ContextMenu.Item disabled={!editableField || !nullable} onClick={() => commitFromMenu(row, position, null)}>
+                                            <ContextMenu.Item disabled={!settable || !nullable} onClick={() => commitValue(row, position, null)}>
                                                 <Icon icon={Ban} size={14} />
                                                 {t('grid.setNull')}
                                             </ContextMenu.Item>
-                                            <ContextMenu.Item disabled={!editableField} onClick={() => commitFromMenu(row, position, { kind: 'default' })}>
+                                            <ContextMenu.Item disabled={!settable} onClick={() => commitValue(row, position, { kind: 'default' })}>
                                                 <Icon icon={RotateCcw} size={14} />
                                                 {t('grid.setDefault')}
                                             </ContextMenu.Item>
