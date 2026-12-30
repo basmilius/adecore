@@ -4,6 +4,7 @@ import {
     generatedImageAttachment,
     holdsConversation,
     HOST_TASK_ORIGIN,
+    taskIdOfRow,
     taskRowId,
     type AgentKind,
     type ChatAttachment,
@@ -27,7 +28,6 @@ import {
     type ChatUiDiffPayload,
     type ChatUiLinkPayload,
     type ChatSkill,
-    type ChatSubagentItem,
     type ChatSubagentPayload,
     type ChatSubagentResult,
     type ChatTurnItem,
@@ -232,6 +232,12 @@ export interface ChatCoreHooks {
      * the chat a wake, a goal's check does not send the agent on to poll for it.
      */
     taskRows?(chatId: string): readonly Task[];
+    /*
+     * A task by its id, whichever chat gave it, as it stands now. A fork copies the rows of its original and nothing
+     * writes those again, so only the task says who gave it and which agent has it. Without it a row counts as it is
+     * written: the core follows and stops the child it names, in a fork too.
+     */
+    taskOf?(taskId: string): Task | undefined;
     /* A clear is about to start; it waits for this. */
     clearing?(chatId: string): Promise<void>;
     /* The chat was cleared; what runs before the first await is in the record written right after. */
@@ -1121,10 +1127,21 @@ export class ChatCore {
         }
     }
 
-    /* The node a row of this chat stands for when a task opened it, or null for a subagent of the CLI's own. */
+    /* The node that has the task of a row of this chat, or null for a subagent of the CLI's own. */
     private taskChildOf(chatId: string, toolUseId: string): string | null {
         const row = this.get(chatId)?.thread.find('subagent', (item) => item.toolUseId === toolUseId);
-        return row?.origin === HOST_TASK_ORIGIN && row.childId !== undefined ? row.childId : null;
+
+        if (row?.origin !== HOST_TASK_ORIGIN) {
+            return null;
+        }
+
+        return this.taskOfRow(row)?.childId ?? row.childId ?? null;
+    }
+
+    private taskOfRow(row: { id: string; origin?: string }): Task | undefined {
+        const taskId = taskIdOfRow(row);
+
+        return taskId === null ? undefined : this.hooks.taskOf?.(taskId);
     }
 
     private async childChat(childId: string): Promise<ChatSession> {
@@ -1161,6 +1178,7 @@ export class ChatCore {
         const page = this.history(childId, payload.cursor, payload.limit ?? 60);
         if (payload.watch === true) {
             const hold = this.childHolds.get(key) ?? { parentId: payload.chatId, toolUseId: payload.toolUseId, childId, clients: new Set<string>() };
+            hold.childId = childId;
             hold.clients.add(clientId);
             this.childHolds.set(key, hold);
         }
@@ -1175,16 +1193,18 @@ export class ChatCore {
         };
     }
 
-    /* Moves the clients that follow a task's row to the agent the row names now, and has them read again. */
-    private followTaskChild(chatId: string, row: ChatSubagentItem): void {
-        const hold = this.childHolds.get(`${chatId}\n${row.toolUseId}`);
+    /* Moves the clients that follow a task to the agent that has it now, from a fork's copy of the row too, and has them read again. */
+    private followTaskChild(task: Task): void {
+        const toolUseId = taskRowId(task.id);
 
-        if (!hold || row.childId === undefined || row.childId === hold.childId) {
-            return;
+        for (const hold of this.childHolds.values()) {
+            const childId = hold.toolUseId === toolUseId ? this.taskChildOf(hold.parentId, toolUseId) : null;
+
+            if (childId !== null && childId !== hold.childId) {
+                hold.childId = childId;
+                this.announceChildChange(hold);
+            }
         }
-
-        hold.childId = row.childId;
-        this.announceChildChange(hold);
     }
 
     private announceChildChange(hold: ChildHold): void {
@@ -1221,7 +1241,7 @@ export class ChatCore {
 
     /*
      * Stops a running subagent, through `stopNode` for a host task, on the agent that has the task now.
-     * With the `taskRows` hook a task this chat did not give is refused, since a fork copies the rows of
+     * With the `taskOf` hook a task this chat did not give is refused, since a fork copies the rows of
      * its original. The CLI that started its own subagent ends it with `stop_task` and the parent keeps
      * working. Without such a process the row is only marked, and only while no turn runs, since stopping
      * that turn is the composer's Stop.
@@ -1240,10 +1260,9 @@ export class ChatCore {
         }
 
         if (row.origin === HOST_TASK_ORIGIN) {
-            const tasks = this.hooks.taskRows?.(chatId);
-            const task = tasks?.find((entry) => taskRowId(entry.id) === row.id);
+            const task = this.taskOfRow(row);
 
-            if (tasks && !task) {
+            if (this.hooks.taskOf && task?.parentId !== chatId) {
                 throw new ChatError('task-of-other-chat', 'This chat did not give this task. Stop it in the chat that did');
             }
 
@@ -1581,13 +1600,18 @@ export class ChatCore {
         return Promise.all(this.sidecars.map((sidecar) => sidecar.removeChat?.(chatId)));
     }
 
-    /* Writes the row of a task into the chat that gave it, when that chat is loaded; opening a chat lays every row down anyway. */
+    /*
+     * Writes the row of a task into the chat that gave it, when that chat is loaded; opening a chat lays every row down
+     * anyway. Whoever follows the task's conversation goes along to the agent that has it now.
+     */
     syncTaskRow(task: Task): void {
         const session = this.chats.get(task.parentId);
 
         if (session) {
             this.upsertTaskRow(session, task);
         }
+
+        this.followTaskChild(task);
     }
 
     private upsertTaskRow(session: ChatSession, task: Task): void {
@@ -2413,10 +2437,6 @@ export class ChatCore {
                     this.announceChildChange(hold);
                 }
             }
-        }
-
-        if (event.type === 'item' && event.item.kind === 'subagent' && event.item.origin === HOST_TASK_ORIGIN) {
-            this.followTaskChild(chatId, event.item);
         }
 
         for (const clientId of this.attached.get(chatId) ?? []) {

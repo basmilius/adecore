@@ -144,7 +144,10 @@ describe('with the tasks of the host', () => {
         core = new ChatCore({
             providers,
             attachments: new AttachmentStore(home),
-            hooks: { taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId) }
+            hooks: {
+                taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId),
+                taskOf: (taskId) => tasks.find((entry) => entry.id === taskId)
+            }
         });
         await core.create({ chatId: 'parent', provider: 'claude', cwd: home });
         await core.create({ chatId: 'fork', provider: 'claude', cwd: home });
@@ -157,6 +160,26 @@ describe('with the tasks of the host', () => {
 
         await core.stopSubagent('parent', 'task-one', stopNode);
         expect(stopped).toEqual(['child']);
+    });
+
+    test('a conversation opened from a fork goes along to the agent that has the task now', async () => {
+        await core.create({ chatId: 'child', provider: 'claude', cwd: home });
+        await core.create({ chatId: 'next', provider: 'claude', cwd: home });
+        const changed: string[] = [];
+        core.subscribe('reader', (event) => {
+            if (event.event === 'chat.subagentChanged') {
+                changed.push(`${event.payload.chatId}/${event.payload.toolUseId}`);
+            }
+        });
+        await core.subagent('reader', { chatId: 'fork', toolUseId: 'task-one', watch: true });
+
+        tasks = [task({ childId: 'next' })];
+        core.syncTaskRow(tasks[0]!);
+        expect(changed).toEqual(['fork/task-one']);
+
+        core.get('next')!.addNote('info', 'The agent now');
+        expect(changed).toHaveLength(2);
+        expect((await core.subagent('reader', { chatId: 'fork', toolUseId: 'task-one' })).context?.chatId).toBe('next');
     });
 
     test('a stop reaches the agent that has the task now, and nobody once it settled', async () => {
