@@ -171,7 +171,11 @@ export function ModelPicker({
             <Tooltip label={owner ? `${owner.name} · ${current}` : t('pickers.model.choose')} kbd={kbd ?? undefined}>
                 {trigger === 'chip' ? (
                     <Popover.Trigger render={<Button variant="secondary" size={chipSize} className="min-w-0 shrink gap-1.5" />}>
-                        {chip.mark === 'logo' ? <ProviderLogo provider={provider as UsageProvider} size={12} /> : <AgentIcon kind={provider} size={12} />}
+                        {chip.mark === 'logo' ? (
+                            <ProviderLogo provider={provider as UsageProvider} size={12} />
+                        ) : (
+                            <AgentIcon kind={provider} size={12} decorative />
+                        )}
                         <span className="truncate">{chip.name}</span>
                         <span className="max-w-32 truncate text-text-muted">{chip.model}</span>
                         <Icon icon={ChevronDown} size={12} className="shrink-0 text-text-faint" />
@@ -215,7 +219,7 @@ export function ModelPicker({
                                     {separatesGroups(kindBefore(i), entry.provider.kind) && <Menu.Separator />}
                                     {header && (
                                         <Menu.Label className="flex items-center gap-1.5">
-                                            <AgentIcon kind={entry.provider.kind} size={12} />
+                                            <AgentIcon kind={entry.provider.kind} size={12} decorative />
                                             {entry.provider.name}
                                         </Menu.Label>
                                     )}
@@ -277,7 +281,7 @@ export function ModelPicker({
                                 {separatesGroups(kindBefore(i), entry.provider.kind) && <Menu.Separator />}
                                 {first && (
                                     <Menu.Label className="flex items-center gap-1.5">
-                                        <AgentIcon kind={entry.provider.kind} size={12} />
+                                        <AgentIcon kind={entry.provider.kind} size={12} decorative />
                                         {entry.provider.name}
                                     </Menu.Label>
                                 )}
