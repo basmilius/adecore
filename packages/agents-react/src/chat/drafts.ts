@@ -17,7 +17,8 @@ import {
     type ImageRef,
     type StoredImageRef
 } from './image-refs';
-import type { ChipRange, ReferenceToken, TextRange } from './mentions';
+import { indentedCodeIn } from './label-pills';
+import { overlapping, type ChipRange, type ReferenceToken, type TextRange } from './mentions';
 import {
     joinBodies,
     movedQuotes,
@@ -462,17 +463,29 @@ function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
     return [...names].map(([id, name]) => ({ id, name }));
 }
 
-/* A draft with its chips, read once: whatever its references are called next, they stay at these places. */
+/*
+ * A draft with its chips, read once: whatever its references are called next, they stay at these places.
+ * The ones in `kept` are drawn in indented code, whose words stay as they are, so those can take no other name.
+ */
 interface ReadDraft {
     draft: ChatDraft;
     chips: ChipRange[];
     references: ChipRange[];
+    kept: ChipRange[];
 }
 
 function readChips(draft: ChatDraft): ReadDraft {
     const chips = shownChips(draft, tokensOf(Object.entries(draft.referenceNames ?? {})));
 
-    return { draft, chips, references: chips.filter(({ kind }) => kind === 'reference') };
+    const references = chips.filter(({ kind }) => kind === 'reference');
+    const isIndented = overlapping(references.length === 0 ? [] : indentedCodeIn(draft.text));
+
+    return {
+        draft,
+        chips,
+        references: references.filter(({ from, to }) => !isIndented(from, to)),
+        kept: references.filter(({ from, to }) => isIndented(from, to))
+    };
 }
 
 type Names = ReadonlyMap<string, string>;
@@ -488,9 +501,15 @@ function respelled({ draft, chips, references }: ReadDraft, names: Names): { bod
 /*
  * What a joined text draws at another place than the drafts did, both in text order. `strays` are the
  * references found where they do not belong: at the place of another chip, or in the words of a sentence.
+ * Where only the one found there is `kept`, the one it covers counts instead, since that one can take another name.
  * `swallowed` are the ones that stand inside a file mention, a skill or a named chip now.
  */
-function misplaced(own: readonly ChipRange[], shown: readonly ChipRange[], belongsInWords: (id: string) => boolean): { strays: string[]; swallowed: string[] } {
+function misplaced(
+    own: readonly ChipRange[],
+    shown: readonly ChipRange[],
+    kept: ReadonlySet<string>,
+    belongsInWords: (id: string) => boolean
+): { strays: string[]; swallowed: string[] } {
     const strays: string[] = [];
     const swallowed: string[] = [];
     let next = 0;
@@ -509,7 +528,10 @@ function misplaced(own: readonly ChipRange[], shown: readonly ChipRange[], belon
         if (kind !== 'reference') {
             swallowed.push(...under.filter((chip) => chip.kind === 'reference').map((chip) => chip.value));
         } else if (under.length === 0 ? !belongsInWords(value) : under[0]!.kind !== 'reference' || under[0]!.value !== value) {
-            strays.push(value);
+            const other = under[0];
+            const yields = other?.kind === 'reference' && kept.has(value) && !kept.has(other.value);
+
+            strays.push(yields ? other.value : value);
         }
     }
 
@@ -565,7 +587,10 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         }
     };
 
-    for (const { draft, references } of [first, second]) {
+    const kept = new Set([...first.kept, ...second.kept].map(({ value }) => value));
+
+    // The kept ones first, so another with the same name gets the number.
+    for (const { draft, references } of [{ draft: above, references: first.kept }, { draft: below, references: second.kept }, first, second]) {
         references.forEach(({ value }) => want(value, draft.referenceNames![value]!));
     }
 
@@ -625,11 +650,12 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
         const { strays, swallowed } = misplaced(
             own,
             shownChips({ ...picks, ...body }, tokensOf(names)),
+            kept,
             // The name of a pick reads as one wherever it stands. A number was never typed, and a pick that is gone was in no words.
             (id) => visible.has(id) && numbers.get(id) === 1
         );
 
-        const again = new Set([...strays, ...swallowed.filter((id) => (tries.get(id) ?? 0) < SWALLOWED_TRIES)]);
+        const again = new Set([...strays, ...swallowed.filter((id) => !kept.has(id) && (tries.get(id) ?? 0) < SWALLOWED_TRIES)]);
 
         if (again.size === 0) {
             return { body, names: Object.fromEntries(names) };

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { lendLocalStorage } from '../local-storage.fixture.test';
+import { shownChips } from './draft-chips';
 import {
     DRAFT_WRITE_DELAY_MS,
     draftWithLineFeeds,
@@ -23,7 +24,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
-import { chipRanges, presentMentions, presentReferences } from './mentions';
+import { chipRanges, presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -225,7 +226,7 @@ describe('a queued message taken back to edit', () => {
         const { draft } = joinDrafts(above, below);
 
         expect(draft.text).toBe(`${text.replace('#Plan 2', '#Plan 2 2')}\n\n#Plan 2 weeks`);
-        expect(presentMentions(draft.text, draft.mentions)).toEqual(['docs #Plan 2.md']);
+        expect(chipRanges(draft.text, draft.mentions).map(({ value }) => value)).toEqual(['docs #Plan 2.md']);
         expect(draft.imageRefs!.map((ref) => draft.text.slice(ref.from, ref.to))).toEqual(['[image]']);
     });
 
@@ -283,11 +284,32 @@ describe('a queued message taken back to edit', () => {
         expect(presentReferences(draft.text, ['view-a'], [{ id: 'view-a', name }])).toEqual(['view-a']);
     });
 
-    test('renames no word of indented code', () => {
+    test('renames no word of indented code, and gives the other name the number so its chip stays', () => {
         const above = { ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } };
         const below = { ...EMPTY_DRAFT, text: 'see #Plan 2:\n\n    echo #Plan 2', references: ['two'], referenceNames: { two: 'Plan 2' } };
+        const shown = ({ text, mentions, skills, referenceNames = {} }: ChatDraft): string[] =>
+            shownChips(
+                { text, mentions, skills },
+                Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
+            ).map(({ value }) => value);
 
-        expect(joinDrafts(above, below).draft.text).toBe('#Plan 2 weeks\n\nsee #Plan 2 2:\n\n    echo #Plan 2');
+        const { draft } = joinDrafts(above, below);
+        expect(draft.text).toBe('#Plan 3 2 weeks\n\nsee #Plan 2:\n\n    echo #Plan 2');
+        expect(shown(draft)).toEqual(['one', 'two', 'two']);
+
+        const same = joinDrafts({ ...above, text: 'see #Plan' }, { ...below, text: 'run:\n\n    echo #Plan', referenceNames: { two: 'Plan' } }).draft;
+        expect(same.text).toBe('see #Plan 2\n\nrun:\n\n    echo #Plan');
+        expect(shown(same)).toEqual(['one', 'two']);
+    });
+
+    test('shows the same chips once the white space around a message is gone', () => {
+        for (const text of ['  - topic\n\n      - #Plan', '    echo #Plan']) {
+            const draft = { ...EMPTY_DRAFT, text, references: ['one'], referenceNames: { one: 'Plan' } };
+            const back = sentDraft({ ...outgoingMessage(draft), references: ['one'], referenceNames: { one: 'Plan' } }, []);
+
+            expect(shownChips(back, [{ id: 'one', name: 'Plan' }]).map(({ value }) => value)).toEqual(['one']);
+            expect(shownChips(draft, [{ id: 'one', name: 'Plan' }]).map(({ value }) => value)).toEqual(['one']);
+        }
     });
 
     test('looks for a name in code once, however many other names stand between', () => {

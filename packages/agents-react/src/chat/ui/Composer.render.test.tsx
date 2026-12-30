@@ -934,6 +934,26 @@ describe('# references', () => {
         });
     });
 
+    test('the send leaves out a mention and a skill that stand in code alone', async () => {
+        const text = 'run @src/b.ts:\n\n```\n#Admin @src/a.ts $review\n```';
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text,
+            mentions: ['src/a.ts', 'src/b.ts'],
+            skills: ['review'],
+            references: ['view-admin'],
+            referenceNames: { 'view-admin': 'Admin' }
+        });
+
+        const composer = await mount({ host: { useReferables: () => referables }, skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text, extras: { mentions: ['src/b.ts'], skills: [], chats: [] } });
+        expect(composer.sent[0]!.extras.references).toBeUndefined();
+    });
+
     describe('a reference that is read late', () => {
         let answer: (content: string) => void = () => undefined;
         let fail: (error: Error) => void = () => undefined;

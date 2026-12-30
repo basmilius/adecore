@@ -8,16 +8,10 @@ export const composerMarkdown = parser.configure([Strikethrough, Table]);
 export interface CodeRange {
     from: number;
     to: number;
-    kind: 'inline' | 'fence' | 'indented';
+    kind: 'inline' | 'fence';
 }
 
-const CODE_KINDS: ReadonlyMap<string, CodeRange['kind']> = new Map([
-    ['InlineCode', 'inline'],
-    ['FencedCode', 'fence'],
-    ['CodeBlock', 'indented']
-]);
-
-/* The code spans, fenced blocks and indented blocks of a text in the composer's grammar, between `from` and `to`. */
+/* The code spans and fenced blocks of a text in the composer's grammar, between `from` and `to`. */
 export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[] {
     const found: CodeRange[] = [];
 
@@ -25,15 +19,28 @@ export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[
         from,
         to,
         enter: (node) => {
-            const kind = CODE_KINDS.get(node.name);
-
-            if (kind !== undefined) {
-                found.push({ from: node.from, to: node.to, kind });
+            if (node.name === 'InlineCode' || node.name === 'FencedCode') {
+                found.push({ from: node.from, to: node.to, kind: node.name === 'InlineCode' ? 'inline' : 'fence' });
 
                 return false;
             }
 
             return undefined;
+        }
+    });
+
+    return found;
+}
+
+/* The lines of a text that Markdown reads as code for their indent, where the composer does draw chips. */
+export function indentedCodeIn(text: string): Array<{ from: number; to: number }> {
+    const found: Array<{ from: number; to: number }> = [];
+
+    composerMarkdown.parse(text).iterate({
+        enter: (node) => {
+            if (node.name === 'CodeBlock') {
+                found.push({ from: node.from, to: node.to });
+            }
         }
     });
 

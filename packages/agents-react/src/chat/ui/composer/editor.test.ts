@@ -20,10 +20,6 @@ describe('codeRanges', () => {
         ]);
     });
 
-    test('finds an indented block apart from a fence', () => {
-        expect(codeRanges(stateOf('look:\n\n    echo #Plan\n\nafter'))).toEqual([{ from: 11, to: 21, kind: 'indented' }]);
-    });
-
     test('runs an unclosed fence to the end of the text', () => {
         const doc = 'look\n```\nconst a = 1;';
         expect(codeRanges(stateOf(doc))).toEqual([{ from: 5, to: doc.length, kind: 'fence' }]);

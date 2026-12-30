@@ -36,7 +36,7 @@ With `collapsible="scrolled"` the composer of a chat shows only its input while 
 
 ## A prompt in a form
 
-`PromptEditor` is the composer's editor as a form field, for a prompt sent later, such as a template. It has the same `@`, `$`, `/` and `#` pickers and chips, without a chat. Pass the CLI's `skills` (and your own as `hostSkills`), the `cwd` that `@` searches and the `referables` that `#` offers, and keep the `PromptDraft` it returns. `promptPicks(draft, referables)` turns the picks into `ChatSendExtras` for the send. Of the references it takes the ones the editor draws as a chip, so give it the draft as it stands in the box. A `#Name` in code, indented code included, is text.
+`PromptEditor` is the composer's editor as a form field, for a prompt sent later, such as a template. It has the same `@`, `$`, `/` and `#` pickers and chips, without a chat. Pass the CLI's `skills` (and your own as `hostSkills`), the `cwd` that `@` searches and the `referables` that `#` offers, and keep the `PromptDraft` it returns. `promptPicks(draft, referables)` turns the picks into `ChatSendExtras` for the send. It takes the ones the editor draws as a chip, so give it the draft as it stands in the box: a name in a code span or a fenced block is text.
 
 ```tsx
 <PromptEditor value={draft} onChange={setDraft} label="Prompt" placeholder="What should the agent do?" skills={skills} cwd={folder} referables={referables} />
