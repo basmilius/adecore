@@ -128,8 +128,9 @@ test('a page held to an account keeps the way back to every account, also once n
     const work: UsageAccount = { id: 'codex_work', kind: 'codex', label: 'Work' };
     const picker = () => document.querySelector<HTMLElement>('[aria-label="Account"]');
 
+    const open = (): Promise<void> => act(async () => picker()!.click());
+
     const choose = async (label: string): Promise<void> => {
-        await act(async () => picker()!.click());
         const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((each) => each.textContent!.startsWith(label))!;
 
         await act(async () => {
@@ -143,9 +144,12 @@ test('a page held to an account keeps the way back to every account, also once n
     await pick('today');
     await draw(true);
     await questions[0]!.answer(4, [claude, codex, work]);
+    await open();
     await choose('Work');
     expect(questions[1]!.asked.accounts).toEqual(['codex_work']);
 
+    // With the menu open, which lets go of a picked item that leaves its list.
+    await open();
     await questions[1]!.answer(0, [claude, codex]);
     expect(picker()?.textContent).toBe('codex_work');
 

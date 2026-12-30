@@ -207,6 +207,8 @@ function AccountPicker({ accounts, value, onChange }: { accounts: readonly Usage
         return null;
     }
 
+    const isListed = value === null || accounts.some((account) => account.id === value);
+
     return (
         <Select
             value={value ?? ALL_ACCOUNTS}
@@ -217,12 +219,12 @@ function AccountPicker({ accounts, value, onChange }: { accounts: readonly Usage
                     label: account.label,
                     icon: <AccountDot color={account.color} />,
                     description: account.label === PROVIDER_LABELS[account.kind] ? undefined : PROVIDER_LABELS[account.kind]
-                }))
+                })),
+                // The menu drops a picked item that leaves its list while it is on screen. One the host no longer lists goes by its id.
+                ...(isListed ? [] : [{ value, label: value }])
             ]}
             onValueChange={(id) => onChange(id === ALL_ACCOUNTS ? null : id)}
             label={t('dialog.accounts.label')}
-            // An account the host no longer lists goes by its id, as a removed one with usage does.
-            placeholder={value ?? undefined}
             align="end"
         />
     );
