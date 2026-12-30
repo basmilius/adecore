@@ -87,6 +87,9 @@ describe('ThreadProjector', () => {
         project({ type: 'tool.started', ref: 'c', name: 'mcp__host__start', input: {}, parentRef: null });
         project({ type: 'tool.done', ref: 'c', output: 'a', state: 'done', outcomeUnknown: true });
         expect(thread.get('1:c')).toMatchObject({ state: 'done', output: 'a', outcomeUnknown: true });
+        // An agent may still change the arguments of a call that has answered.
+        project({ type: 'tool.started', ref: 'c', name: 'mcp__host__start', input: { title: 'b' }, parentRef: null });
+        expect(thread.get('1:c')).toMatchObject({ input: { title: 'b' }, state: 'done', output: 'a', outcomeUnknown: true });
         project({ type: 'tool.done', ref: 'c', output: 'b', state: 'done' });
         expect(thread.get('1:c')).not.toHaveProperty('outcomeUnknown');
     });

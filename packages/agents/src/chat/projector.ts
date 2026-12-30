@@ -878,6 +878,10 @@ export class ThreadProjector {
             item.stopped = previous.stopped;
         }
 
+        if (previous?.outcomeUnknown) {
+            item.outcomeUnknown = previous.outcomeUnknown;
+        }
+
         const changes = event.changes ?? previous?.changes;
 
         if (changes) {
