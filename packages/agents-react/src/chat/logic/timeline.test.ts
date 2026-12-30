@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
-import { notResumedNote } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, notResumedNote } from '@adecore/agent-contracts';
 import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { CommandLook, ToolLook } from '../../host/host';
@@ -1118,6 +1118,48 @@ describe('runs of a tool look', () => {
             kind: 'turn-fold',
             counts: { steps: 1, messages: 1 }
         });
+    });
+
+    test('a call that opened tasks gives way to their rows, in the thread and in the count of steps', () => {
+        const row = (taskId: string): ChatSubagentItem => ({
+            id: `task-${taskId}`,
+            kind: 'subagent',
+            createdAt: 2,
+            turnId: 't1',
+            toolUseId: `task-${taskId}`,
+            description: taskId,
+            subagentType: null,
+            prompt: null,
+            background: true,
+            status: 'running',
+            startedAt: 2,
+            finishedAt: null,
+            summary: null,
+            result: null,
+            usage: null,
+            lastTool: null,
+            itemsTruncated: false,
+            origin: HOST_TASK_ORIGIN
+        });
+        const call = (id: string, name: string, output: string, state: ChatToolItem['state'] = 'done'): ChatToolItem => ({
+            ...tool(id, name, {}, state),
+            output
+        });
+        const start = call('start', 'mcp__orbit__agent_start', 'chat-a\tchat\ttask-1\nnext\tEnd your turn');
+        const team = call('team', 'orbit/agent_team', 'chat-b\ttask-2\nchat-c\ttask-3');
+        const list = call('list', 'mcp__orbit__task_list', 'task-1\topen');
+        const idsOf = (items: ChatThreadItem[]): string[] =>
+            deriveTimelineRows(items, { ...options, activeTurnId: 't1', toolLooks: LOOKS }).map(({ id }) => id);
+
+        const items = [start, row('task-1'), team, row('task-2'), row('task-3'), list];
+        expect(idsOf(items)).toEqual(['working-t1', 'task-task-1', 'task-task-2', 'task-task-3', 'list']);
+        expect(deriveTimelineRows(items, { ...options, activeTurnId: 't1', toolLooks: LOOKS })[0]).toMatchObject({ counts: { steps: 1, tasks: 3 } });
+
+        // Without its row, still running, failed, or naming another task, the call is the only trace of what it did.
+        expect(idsOf([start])).toEqual(['working-t1', 'start']);
+        expect(idsOf([{ ...start, state: 'running', output: null }, row('task-1')])).toContain('start');
+        expect(idsOf([{ ...start, state: 'error' }, row('task-1')])).toContain('start');
+        expect(idsOf([start, row('task-12')])).toContain('start');
     });
 });
 

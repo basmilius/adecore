@@ -12,6 +12,7 @@ import { handbackReportOf } from './handback';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
+import { taskCallsOf } from './task-calls';
 import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { cardStepsOf, runCardOf } from './tool-looks';
@@ -906,10 +907,11 @@ function joinStart(rows: TimelineRow[]): TimelineRow[] {
 }
 
 /* What a turn draws rows of. */
-function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[] {
+function conversationOf(chunkItems: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ChatThreadItem[] {
     const asked = questionCallsOf(chunkItems);
+    const delegated = taskCallsOf(chunkItems, toolLooks);
 
-    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id));
+    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id) && !delegated.has(item.id));
 }
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set();
@@ -925,7 +927,7 @@ export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly
     };
 
     return chunksByTurn(items).flatMap((chunk) => {
-        const conversation = conversationOf(chunk.items);
+        const conversation = conversationOf(chunk.items, toolLooks);
         const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map());
 
         return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
@@ -943,7 +945,7 @@ function deriveActiveChunk(
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = conversationOf(chunkItems);
+    const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const live = active || (turn === undefined && options.running === true);
     const todos = todosRowOf(conversation, live, options);
@@ -978,7 +980,7 @@ function deriveSettledTurn(
     trace: TurnTrace
 ): TimelineRow[] {
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = conversationOf(chunkItems);
+    const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const todos = todosRowOf(conversation, false, options, trace);
 
@@ -1217,7 +1219,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
-                const conversation = conversationOf(chunk.items);
+                const conversation = conversationOf(chunk.items, options.toolLooks);
                 const todos = todosRowOf(conversation, options.running === true, options);
                 const shown = shownRows(rowsForItems(conversation, todos, options, children), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
