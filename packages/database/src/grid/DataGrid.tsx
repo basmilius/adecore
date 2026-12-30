@@ -287,6 +287,13 @@ export function DataGrid({
         };
 
         setLayout(current);
+
+        // Cells and columns are picked by position, and another set of columns puts another one there.
+        if (!same) {
+            setFocused(null);
+            setRangeAnchor(null);
+            setColumnSelection(NO_COLUMN_SELECTION);
+        }
     }
 
     // Kept by identity while nothing about the columns changes, since every drawn row compares them.
@@ -1020,13 +1027,13 @@ export function DataGrid({
     const menuRowKeys =
         menuRow === undefined ? [] : selection.has(menuRow.key) ? rows.filter((row) => selection.has(row.key)).map((row) => row.key) : [menuRow.key];
 
-    /* The selected cells in the menu's column: the block's rows when the block holds the cell, else the selected rows. */
+    /* The selected cells in the menu's column: the picked rows, else the block's rows when the block holds the cell. */
     const menuCells = (): FocusedCell[] => {
         if (menuCell === null || menuRow === undefined) {
             return [];
         }
 
-        if (block !== null && blockHolds(menuCell)) {
+        if (!rowsPicked && block !== null && blockHolds(menuCell)) {
             return rows.slice(block.top, block.bottom + 1).map((row) => ({ rowKey: row.key, column: menuCell.column }));
         }
 

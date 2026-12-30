@@ -12,6 +12,7 @@ import {
     find,
     findAll,
     focus,
+    MOD,
     mount,
     perform,
     press,
@@ -190,6 +191,47 @@ describe('the page of a table', () => {
         expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
+    test('shows no total while the page on screen is of other filters than the ones that failed', async () => {
+        expect(find('footer').textContent).toContain('of 2');
+        fail('rows', 'The rows failed.');
+        await typeFilter('id > 1');
+        await waitFor(() => expect(text()).toContain('The rows failed.'));
+        expect(find('footer').textContent).toContain('Rows 1 to 2');
+        expect(find('footer').textContent).not.toContain('of 2');
+    });
+
+    test('lets go of the selected cells and columns once another set of columns is there', async () => {
+        const selection = (): string | null => find('[role=grid]').getAttribute('aria-activedescendant');
+        await click(findAll('[role=columnheader]')[1]!);
+        expect(selection()).not.toBeNull();
+        await showRows(pageOf([[2, 'Grace']]));
+        expect(selection()).not.toBeNull();
+
+        await showRows(pageOf([[2, 'Main Street']], 'address'));
+        expect(selection()).toBeNull();
+
+        await focus(find('[role=grid]'));
+        await press(find('[role=grid]'), 'ArrowDown');
+        expect(selection()).not.toBeNull();
+        await showRows(pageOf([[2, 'Grace']]));
+        expect(selection()).toBeNull();
+    });
+
+    test('filters on the column of every picked row, also when the menu opens on the cell with the focus', async () => {
+        await showRows(
+            pageOf([
+                [1, 'Ada'],
+                [2, 'Linus'],
+                [3, 'Grace']
+            ])
+        );
+        await click(findAll('[role=rowheader]')[0]!);
+        await click(findAll('[role=rowheader]')[2]!, MOD);
+        await contextMenu(cellWith('1'));
+        expect(byText('[role=menuitem]', 'Filter on id IN (1, 3)')).toBeDefined();
+        expect(byText('[role=menuitem]', /^Duplicate 2 rows/)).toBeDefined();
+    });
+
     test('counts nothing and goes nowhere while the page on screen is of other filters than the ones that failed', async () => {
         recorded.respond('rows', () => ({ ...pageOf([[1, 'Ada']]), hasMore: true }));
         await refresh();
@@ -197,13 +239,13 @@ describe('the page of a table', () => {
         fail('rows', 'The rows failed.');
         await typeFilter('id > 1');
         await waitFor(() => expect(text()).toContain('The rows failed.'));
-        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect(findAll('[aria-label="Count rows"]')).toEqual([]);
         expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
 
         recorded.respond('rows', () => ({ ...pageOf([[2, 'Grace']]), hasMore: true }));
         const release = hold('rows');
         await click(byText('button', 'Try again'));
-        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect(findAll('[aria-label="Count rows"]')).toEqual([]);
         expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
         await release();
         await waitFor(() => expect(cells()).toEqual(['2', 'Grace']));

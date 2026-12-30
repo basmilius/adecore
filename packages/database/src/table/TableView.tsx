@@ -209,6 +209,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const [offset, setOffset] = useState(0);
+    // Where the pages before this one start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
+    const [walked, setWalked] = useState<readonly number[]>([]);
     const [pageSize, setPageSize] = useState(stored?.pageSize ?? DEFAULT_PAGE_SIZE);
     const [pending, setPending] = useState<PendingChanges>(emptyPending);
     const [selected, setSelected] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -450,6 +452,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
+    const showPageAt = (nextOffset: number, before: readonly number[] = []): void => {
+        setOffset(Math.max(0, nextOffset));
+        setWalked(before);
+    };
+
     /* A change that leaves the SQL alone only remembers the filters and keeps the page. */
     const applyChips = (next: readonly Chip[]): void => {
         const where = chipsToWhere(next);
@@ -466,7 +473,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         guard(() => {
             remember({ where, orderBy, filters });
             forgetCount();
-            setOffset(0);
+            showPageAt(0);
             setFailure(null);
             setChips([...next]);
         });
@@ -521,15 +528,23 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }, true);
     };
 
-    const goToPage = (nextOffset: number): void => {
-        guard(() => setOffset(Math.max(0, nextOffset)));
+    const goToFirst = (): void => guard(() => showPageAt(0));
+
+    const goToNext = (): void => {
+        const before = walked.filter((start) => start < loadedOffset);
+        guard(() => showPageAt(bounds.to, [...before, loadedOffset]));
+    };
+
+    const goToPrevious = (): void => {
+        const before = walked.filter((start) => start < offset);
+        guard(() => showPageAt(before.at(-1) ?? offset - pageSize, before.slice(0, -1)));
     };
 
     const changePageSize = (size: number): void => {
         guard(() => {
             remember({ pageSize: size });
             setPageSize(size);
-            setOffset(0);
+            showPageAt(0);
         });
     };
 
@@ -561,17 +576,28 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     // A count can take long, so the jump goes by the pending changes and the page size there are once it arrives. A person who started typing stays.
-    const showLastPage = useStableCallback((total: number): void => {
-        if (!isTyping()) {
-            goToPage(lastPageOffset(total, pageSize));
+    const showLastPage = useStableCallback((total: number, countAgain: () => void): void => {
+        if (isTyping()) {
+            return;
         }
+
+        const known = outsideChanges.current;
+
+        guard(() => {
+            if (known === outsideChanges.current) {
+                showPageAt(lastPageOffset(total, pageSize));
+            } else {
+                // The table changed while the dialog asked about the edits, so the total is an old one.
+                countAgain();
+            }
+        });
     });
 
-    const goToLast = async (): Promise<void> => {
-        const total = counted ?? (await countRows());
+    const goToLast = async function jump(known: number | null): Promise<void> {
+        const total = known ?? (await countRows());
 
         if (total !== null) {
-            showLastPage(total);
+            showLastPage(total, () => void jump(null));
         }
     };
 
@@ -991,8 +1017,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onRevertRows={() => revertRowKeys(selected)}
                 onToggleRecordView={toggleRecordView}
                 onPageSizeChange={changePageSize}
-                onFirstPage={() => goToPage(0)}
-                onLastPage={() => void goToLast()}
+                onFirstPage={goToFirst}
+                onLastPage={() => void goToLast(counted)}
                 onSubmit={() => void submit(pending, [])}
                 onRevert={revertAll}
             />
@@ -1106,12 +1132,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         elapsedMs={loaded.elapsedMs}
                         bounds={bounds}
                         counting={counting}
-                        canCount={!isOfOtherFilters}
+                        showTotal={!isOfOtherFilters}
                         selection={selectionFigures}
                         updated={updated}
                         onCount={() => void countRows()}
-                        onPrevious={() => goToPage(offset - pageSize)}
-                        onNext={() => goToPage(bounds.to)}
+                        onPrevious={goToPrevious}
+                        onNext={goToNext}
                     />
                 </>
             )}

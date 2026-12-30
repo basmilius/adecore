@@ -33,15 +33,15 @@ The toolbar field holds filters and sorts as chips before the text. Cmd or Ctrl+
 
 Filters join with `AND`, and sorts apply in chip order. Every change applies at once, from the first page. The text reaches the server as typed; see [Security](/database/guide/security#where-and-orderby-are-sql).
 
-A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort by. With several cells of the column selected, Filter on and Exclude use `IN` and `NOT IN` over their distinct values. A header's menu sorts or clears the sort. `defaultWhere` and `defaultOrderBy` set starting filters, such as a foreign key jump's condition, and override remembered ones.
+A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort by. With several cells of the column selected, or several rows picked, Filter on and Exclude use `IN` and `NOT IN` over their distinct values. A header's menu sorts or clears the sort. `defaultWhere` and `defaultOrderBy` set starting filters, such as a foreign key jump's condition, and override remembered ones.
 
 ## Paging and counting
 
-The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts, and stays on the page when the table changed meanwhile. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown.
+The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts, and stays on the page when the table changed meanwhile. When the table changes while it asks, it counts again. After a filter that fails, the old page stays without a total. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown, and Previous page goes back to where the page before it started.
 
 ## Selecting and copying
 
-Click a header to select a column, and Shift or Cmd or Ctrl+click to add more. Shift with arrows or a click selects a block. For several cells, the status bar shows the count and, over the numbers, the sum, average, minimum and maximum.
+Click a header to select a column, and Shift or Cmd or Ctrl+click to add more. Shift with arrows or a click selects a block. The selection stays while another page loads, unless that page has other columns. For several cells, the status bar shows the count and, over the numbers, the sum, average, minimum and maximum.
 
 Cmd or Ctrl+C copies one value, or a block as tab separated text. Copy as in a cell's menu writes TSV, CSV, JSON, SQL `INSERT` statements or comma-separated values. The last are SQL literals ready to paste into `IN (…)`, with a tuple per row when the block has several columns.
 

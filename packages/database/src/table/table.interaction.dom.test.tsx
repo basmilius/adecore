@@ -167,6 +167,19 @@ describe('a page of a table the byte limit cut short', () => {
         await click(byLabel('Next page'));
         await waitFor(() => expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2]));
     });
+
+    test('goes back to where the page before it started', async () => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        for (const label of ['Next page', 'Next page', 'Previous page', 'Previous page']) {
+            const before = offsets().length;
+            await click(byLabel(label));
+            await waitFor(() => expect(offsets()).toHaveLength(before + 1));
+        }
+
+        expect(offsets()).toEqual([0, 2, 4, 2, 0]);
+        expect((byLabel('Previous page') as HTMLButtonElement).disabled).toBe(true);
+    });
 });
 
 describe('the record view beside a table', () => {
@@ -331,6 +344,18 @@ describe('the pending changes and the selection of a TableView', () => {
         await click(byText('[role=dialog] button', 'Discard changes'));
         await waitFor(() => expect(cellWith('person 1001')).toBeDefined());
         expect(findAll('button').some((button) => button.textContent!.startsWith('Submit'))).toBe(false);
+    });
+
+    test('go to the last page of a new count when the table changed while the dialog asked about them', async () => {
+        await show(recorded.transport);
+        await edit('person 1', 'Ada');
+        await pickFromMore(/^Last page/);
+        recorded.respond('count', () => ({ count: 2003 }));
+        await perform(() => client.notifyRowsChange({ connectionId: 'one', schema: 'main', table: 'customers' }));
+        await click(byText('[role=dialog] button', 'Discard changes'));
+
+        await waitFor(() => expect(cellWith('person 2001')).toBeDefined());
+        expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2000]);
     });
 
     test('stay while a person types in a cell, and leave the jump to a last page that was still being counted', async () => {
