@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { ChevronDown, Hourglass } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { continueTargets, hasUnreadAccount } from '../../agents/account-limits';
+import { continueTargets, hasUnreadAccount, limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { canContinueOn, type AccountEntry } from '../../agents/accounts';
 import type { ChatThreadInfo } from '../../chat-sink';
@@ -14,7 +14,10 @@ import { useChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { useUsage } from '../../state/usage';
 import { AccountMenuItem } from '../../usage/AccountMenuItem';
+import { oldAge } from '../../usage/limit-groups';
+import { LimitProvenance } from '../../usage/LimitProvenance';
 import { useUsageLimits } from '../../usage/limits';
+import { OldAge } from '../../usage/OldAge';
 import { readUnreadAccounts } from '../../usage/unread-reader';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
@@ -97,20 +100,31 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
 
     const name = choice.nameOf(target);
     const split = targets.length > 1;
+    const reading = limitsOfAccount(limits, target.id);
+    const age = reading === null ? null : oldAge(reading, now);
+    const label = t('limit.continueOnAria', { account: name });
 
     const suggestion = (
-        <Tooltip label={t('limit.continueOnTip', { account: name })}>
+        <Tooltip
+            label={
+                <>
+                    {t('limit.continueOnTip', { account: name })}
+                    {reading !== null && age !== null && <LimitProvenance entry={reading} now={now} />}
+                </>
+            }
+        >
             <Button
                 variant="secondary"
                 size="sm"
                 className={clsx('min-w-0 gap-1.5 whitespace-nowrap', split && 'rounded-r-none')}
                 disabled={busy}
-                aria-label={t('limit.continueOnAria', { account: name })}
+                aria-label={age === null ? label : `${label}, ${age}`}
                 onClick={() => go(target)}
             >
                 <span className="shrink-0">{t('limit.continueOn')}</span>
                 <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
                 <span className="truncate">{name}</span>
+                {reading !== null && <OldAge entry={reading} now={now} />}
             </Button>
         </Tooltip>
     );

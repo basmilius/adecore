@@ -204,6 +204,13 @@ export function isOld(entry: UsageLimitsProvider, now: number): boolean {
     return (checkedAge(entry, now) ?? 0) >= OLD_AFTER_MS;
 }
 
+/* The age of numbers that may no longer be right, in words; null while they are recent. */
+export function oldAge(entry: UsageLimitsProvider, now: number): string | null {
+    const age = checkedAge(entry, now);
+
+    return age !== null && isOld(entry, now) ? formatAgo(age) : null;
+}
+
 /* The numbers are from before a read that failed. */
 export function isLastKnown(entry: UsageLimitsProvider | null): boolean {
     return entry?.unavailable?.reason === 'failed' && entry.windows.length > 0;

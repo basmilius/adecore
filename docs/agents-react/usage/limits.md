@@ -38,7 +38,7 @@ import { UsageLimits, UsageLimitsCard } from '@adecore/agents-react/usage';
 
 ## Reading the limits
 
-`useUsageLimits()` returns the scope's `UsageLimitsSnapshot`, or `null` until the host answers. All views of a host share one read of `usage.limits`, following `usage.limitsChanged`. After the last read or refresh failed, its entries carry `unavailable` with the reason `failed` beside their last known windows.
+`useUsageLimits()` returns the scope's `UsageLimitsSnapshot`, or `null` until the host answers. All views of a host share one read of `usage.limits` and follow `usage.limitsChanged` for as long as one of them is open. With every view closed the events go by, and the next view to open reads the limits again. After the last read or refresh failed, its entries carry `unavailable` with the reason `failed` beside their last known windows.
 
 `useLimitGroups(limits)` groups the windows per CLI with the scope's accounts, one group per CLI, so a signed-out account still gets a row. It marks the entries of the snapshot you pass in the same way. A window without a reading is unknown, not room left.
 
