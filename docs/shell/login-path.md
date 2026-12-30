@@ -18,13 +18,13 @@ An app started from a terminal already has the right `PATH`, so a checkout skips
 
 A shell profile can take seconds. Only a start with nothing stored waits for the shell. Every later start gets the stored answer at once, and the shell is asked in the background. A changed answer goes into the storage for the start after.
 
-A shell that has not answered after 15 seconds (`timeoutMs`) is killed, and nothing is stored. The next start waits again.
+A shell that has not answered after 15 seconds (`timeoutMs`) is killed. An answer that was stored before stays, and later starts keep using it. With nothing stored, the next start waits again.
 
 ## No answer
 
 `loadLoginPath` never rejects. It returns `null` on Windows, without a login shell, and when a first start gets no answer. The app then keeps the `PATH` it has. A failed write to the storage is a warning in the console, and the next start asks again.
 
-The shell has to accept `-ilc`, as zsh, Bash and fish do. `csh` and `tcsh` refuse it, so a person with one of those gets `null`.
+The shell has to accept `-ilc`, as zsh, Bash and fish do. `csh` and `tcsh` refuse it, so a person with one of those gets `null`, or the answer that was stored before they changed shells.
 
 ## Storage
 

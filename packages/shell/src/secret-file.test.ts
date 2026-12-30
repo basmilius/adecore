@@ -146,6 +146,24 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fol
         expect(inspect(warn.mock.calls)).not.toContain('sk-');
     });
 
+    test('a write counts also when nobody may read the new file back', async () => {
+        const file = createSecretFile(path, fakeCipher());
+        await file.write('sk-old');
+        chmodSync(dirname(path), 0o300);
+
+        const umask = process.umask(0o400);
+
+        try {
+            await file.write('sk-new');
+        } finally {
+            process.umask(umask);
+        }
+
+        chmodSync(path, 0o600);
+        expect(await file.read()).toBe('sk-new');
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
     test('a removal counts once the file is gone, and a secret for memory is kept', async () => {
         const cipher = fakeCipher();
         const file = createSecretFile(path, cipher);
@@ -255,7 +273,9 @@ describe('createJsonSecretFile', () => {
             await rejection(file.write(() => 'sk-secret')),
             await rejection(file.update(fail)),
             await rejection(file.update(async () => fail())),
-            await rejection(file.write(Promise.resolve('sk-secret')))
+            await rejection(file.write(Promise.resolve('sk-secret'))),
+            await rejection(file.write(Object.defineProperty({}, 'then', { get: fail }))),
+            await rejection(file.update(() => Object.defineProperty({}, 'then', { get: fail })))
         ];
 
         cipher.encryptString = fail;
@@ -267,6 +287,41 @@ describe('createJsonSecretFile', () => {
         }
 
         expect(await file.read()).toEqual({ first: 'one' });
+    });
+
+    test('a refused promise never ends as an unhandled rejection', async () => {
+        const unhandled: unknown[] = [];
+        const listen = (reason: unknown): void => void unhandled.push(reason);
+        process.on('unhandledRejection', listen);
+
+        try {
+            const file = createJsonSecretFile<object>(path, fakeCipher(), async () => Promise.reject(new Error('sk-secret')));
+
+            // The first write holds the queue, so the second one waits for the disk.
+            const first = file.write({ first: 'one' });
+            const second = rejection(file.write(Promise.reject(new Error('sk-secret'))));
+            await first;
+            expect(inspect(await second, { depth: null, showHidden: true })).not.toContain('sk-secret');
+            expect(await rejection(file.read())).toBeInstanceOf(UnreadableSecretError);
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off('unhandledRejection', listen);
+        }
+    });
+
+    test('a parser whose answer throws when it is looked at makes the file unreadable', async () => {
+        await createSecretFile(path, fakeCipher()).write('{}');
+
+        const answer = Object.defineProperty({}, 'then', {
+            get: () => {
+                throw new Error('sk-secret');
+            }
+        });
+
+        const error = await rejection(createJsonSecretFile(path, fakeCipher(), () => answer).read());
+        expect(error).toBeInstanceOf(UnreadableSecretError);
+        expect(inspect(error, { depth: null, showHidden: true })).not.toContain('sk-secret');
     });
 
     test('a parser that answers later makes the file unreadable', async () => {

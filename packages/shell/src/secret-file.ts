@@ -51,24 +51,25 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     return typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function';
 }
 
+/* Throws for a promise. Its rejection can quote the secret and nobody waits for it, so it is caught here. */
+function refusePromise(value: unknown): void {
+    if (isPromiseLike(value)) {
+        Promise.resolve(value).catch(() => undefined);
+
+        throw new TypeError('A promise is not a value');
+    }
+}
+
 /* Runs code that sees the secret. Its error can quote what it saw, so not even the cause is passed on. */
 function guarded<T>(work: () => T, failure: () => Error): T {
-    let result: T;
-
     try {
-        result = work();
+        const result = work();
+        refusePromise(result);
+
+        return result;
     } catch {
         throw failure();
     }
-
-    if (isPromiseLike(result)) {
-        // Its rejection can quote the secret as well, and nobody waits for it.
-        Promise.resolve(result).catch(() => undefined);
-
-        throw failure();
-    }
-
-    return result;
 }
 
 function warnUnflushed(path: string, error: unknown): void {
@@ -93,18 +94,7 @@ async function removeSecret(path: string): Promise<void> {
 async function replaceSecret(path: string, encrypted: Buffer): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
 
-    try {
-        await writeAtomic(path, encrypted, 0o600, { durable: true });
-    } catch (error) {
-        // The write flushes the folder after the rename, so an error does not tell which secret the file holds.
-        const stored = await readFile(path).catch(() => null);
-
-        if (stored === null || !stored.equals(encrypted)) {
-            throw error;
-        }
-
-        warnUnflushed(path, error);
-    }
+    await writeAtomic(path, encrypted, 0o600, { durable: true, onUnflushed: (error) => warnUnflushed(path, error) });
 }
 
 function secretFileOf<Content>(path: string, cipher: SecretCipher, format: SecretFormat<Content>): SecretFile<Content> {
@@ -132,11 +122,10 @@ function secretFileOf<Content>(path: string, cipher: SecretCipher, format: Secre
             throw new UnreadableSecretError(`The system cannot decrypt anything now, so ${path} stays closed`);
         }
 
-        try {
-            return cipher.decryptString(encrypted);
-        } catch {
-            throw new UnreadableSecretError(`The system cannot decrypt ${path}`);
-        }
+        return guarded(
+            () => cipher.decryptString(encrypted),
+            () => new UnreadableSecretError(`The system cannot decrypt ${path}`)
+        );
     };
 
     const read = async (): Promise<Content | null> => {
@@ -157,26 +146,28 @@ function secretFileOf<Content>(path: string, cipher: SecretCipher, format: Secre
         return content;
     };
 
-    const serialize = (content: Content): string => {
-        const text = isPromiseLike(content) ? undefined : format.serialize(content);
+    const textOf = (content: Content | null): string | null => {
+        if (content === null) {
+            return null;
+        }
+
+        const refused = (): Error => new Error(`The new content of ${path} cannot be stored`);
+
+        const text = guarded(() => {
+            refusePromise(content);
+
+            return format.serialize(content);
+        }, refused);
 
         // `JSON.stringify` answers undefined for a function, for example.
         if (typeof text !== 'string') {
-            throw new TypeError('Not a value to store');
+            throw refused();
         }
 
         return text;
     };
 
-    const write = async (content: Content | null): Promise<void> => {
-        const text =
-            content === null
-                ? null
-                : guarded(
-                      () => serialize(content),
-                      () => new Error(`The new content of ${path} cannot be stored`)
-                  );
-
+    const store = async (text: string | null): Promise<void> => {
         if (text === null || !cipher.isEncryptionAvailable()) {
             // Also for a secret that stays in memory, or the next start would read the one it replaced.
             await removeSecret(path);
@@ -196,17 +187,22 @@ function secretFileOf<Content>(path: string, cipher: SecretCipher, format: Secre
 
     return {
         read: () => queues.run(path, read),
-        write: (content) => queues.run(path, () => write(content)),
+        write: async (content) => {
+            // Before its turn in the queue, or a promise that is refused can reject while it waits.
+            const text = textOf(content);
+
+            await queues.run(path, () => store(text));
+        },
         update: (change) =>
             queues.run(path, async () => {
                 const content = await read();
 
-                await write(
-                    guarded(
-                        () => change(content),
-                        () => new Error(`The change of ${path} failed`)
-                    )
+                const changed = guarded(
+                    () => change(content),
+                    () => new Error(`The change of ${path} failed`)
                 );
+
+                await store(textOf(changed));
             })
     };
 }
