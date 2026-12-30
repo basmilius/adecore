@@ -2,10 +2,6 @@
 
 `@adecore/dev` holds the scripts that repositories on ADE CORE would otherwise copy from each other. You run them while you develop and in CI, and nothing of them ships in an app. The package has no dependencies and runs in Node and Bun.
 
-::: warning
-The first version of this package is not on npm yet.
-:::
-
 ```sh
 bun add --dev @adecore/dev
 ```

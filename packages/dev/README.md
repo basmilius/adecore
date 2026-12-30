@@ -2,8 +2,6 @@
 
 Development scripts for a repository that builds on ADE CORE. Nothing here ships in an app. The package has no dependencies and runs in Node and Bun.
 
-The first version is not on npm yet.
-
 ```sh
 bun add --dev @adecore/dev
 ```

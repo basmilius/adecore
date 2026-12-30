@@ -1,33 +1,29 @@
 # Reference
 
-Every name each entry point exports. Anything not listed is internal and may change in any release.
+Every name each entry point exports, read from its source. Anything not listed is internal and may change in any release.
 
-## `@adecore/dev/electron`
+## Exports
 
-| Name | Kind | |
-| --- | --- | --- |
-| [`launchElectron`](/dev/electron#the-launch) | function | `(launch: ElectronLaunch) => Promise<void>` |
-| [`ElectronLaunch`](/dev/electron#the-launch) | type | The executable, its environment and what to wait for |
-| [`prepareMacDevelopmentApp`](/dev/electron#the-app-on-macos) | function | `(app: MacDevelopmentApp) => string` |
-| [`MacDevelopmentApp`](/dev/electron#the-app-on-macos) | type | The name, the bundle id and the icon |
+### `@adecore/dev/electron`
 
-## `@adecore/dev/link`
+[Starts Electron](/dev/electron) once the dev server answers, and gives it your name and icon on macOS.
 
-| Name | Kind | |
-| --- | --- | --- |
-| [`runLinkCommand`](/dev/link) | function | `(options: LinkOptions, args?: readonly string[]) => Promise<void>` |
-| [`LinkOptions`](/dev/link#options) | type | `root` and `catalogCopies` |
+<ExportTable entry="@adecore/dev/electron" />
 
-## `@adecore/dev/module-cycles`
+### `@adecore/dev/link`
 
-| Name | Kind | |
-| --- | --- | --- |
-| [`checkModuleCycles`](/dev/module-cycles) | function | `(options: ModuleCycleOptions) => void` |
-| `ModuleCycleOptions` | type | `root`: the root of the git repository, a `string` |
+The [link command](/dev/link) and its options.
 
-## `@adecore/dev/react-compiler`
+<ExportTable entry="@adecore/dev/link" />
 
-| Name | Kind | |
-| --- | --- | --- |
-| [`REACT_PACKAGES`](/dev/react-compiler) | const | `readonly string[]` |
-| [`REACT_PACKAGE_SOURCES`](/dev/react-compiler) | const | `RegExp` |
+### `@adecore/dev/module-cycles`
+
+The check for [import cycles](/dev/module-cycles).
+
+<ExportTable entry="@adecore/dev/module-cycles" />
+
+### `@adecore/dev/react-compiler`
+
+The [packages an app compiles](/dev/react-compiler) when it reads their sources.
+
+<ExportTable entry="@adecore/dev/react-compiler" />

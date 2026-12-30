@@ -1,7 +1,6 @@
 {
     "name": "@adecore/dev",
     "version": "0.0.0",
-    "private": true,
     "description": "Development scripts for repositories that build on ADE CORE, from linking a checkout of ADE CORE to starting Electron.",
     "license": "FSL-1.1-MIT",
     "author": "Bas Milius",
