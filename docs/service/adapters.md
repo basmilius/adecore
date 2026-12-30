@@ -59,7 +59,7 @@ const run: CommandRunner = (command, args) => {
 
 const manager = launchdManager({ service: { label: 'com.example.worker', logFile: '/Users/ada/Library/Logs/worker.log' }, uid: 501, home: '/Users/ada', run, files, sleep: async () => {} });
 manager.install('<plist/>');
-manager.start();
+await manager.start();
 // commands: print, then bootstrap gui/501 /Users/ada/Library/LaunchAgents/com.example.worker.plist
 ```
 

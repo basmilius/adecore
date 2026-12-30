@@ -44,6 +44,8 @@ describe('launchdManager', () => {
     const PLIST = '/Users/bas/Library/LaunchAgents/com.example.worker.plist';
     const PRINT = '/bin/launchctl print gui/501/com.example.worker';
     const NOT_LOADED: CommandResult = { code: 113, stdout: '', stderr: 'Could not find service' };
+    const RUNNING = ok('gui/501/com.example.worker = {\n\tactive count = 1\n\tstate = running\n\n\tresource coalition = {\n\t\tstate = active\n\t}\n}\n');
+    const STOPPING = ok(RUNNING.stdout.replace('running', 'SIGTERMed'));
 
     const create = (runner: ReturnType<typeof fakeRunner>, disk = memoryFiles()) =>
         launchdManager({
@@ -72,11 +74,55 @@ describe('launchdManager', () => {
     });
 
     test('starts a job that is not loaded with bootstrap, and one that is with kickstart', () => {
-        const runner = fakeRunner({ [PRINT]: [NOT_LOADED, ok()] });
+        const runner = fakeRunner({ [PRINT]: [NOT_LOADED, RUNNING] });
         const manager = create(runner);
         manager.start();
         manager.start();
         expect(runner.calls).toEqual([PRINT, `/bin/launchctl bootstrap gui/501 ${PLIST}`, PRINT, '/bin/launchctl kickstart gui/501/com.example.worker']);
+    });
+
+    test('waits until a job that is stopping is gone, then starts it with bootstrap', async () => {
+        const runner = fakeRunner({ [PRINT]: [STOPPING, STOPPING, NOT_LOADED, NOT_LOADED] });
+        await create(runner).start();
+        expect(runner.calls).toEqual([PRINT, PRINT, PRINT, PRINT, `/bin/launchctl bootstrap gui/501 ${PLIST}`]);
+    });
+
+    test('a job that never finishes stopping is an error, not a start that did nothing', async () => {
+        const runner = fakeRunner({
+            [PRINT]: STOPPING,
+            [`/bin/launchctl bootstrap gui/501 ${PLIST}`]: { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' }
+        });
+
+        await expect(create(runner).start()).rejects.toThrow('launchctl bootstrap failed (5)');
+    });
+
+    test.each(['start', 'restart'] as const)('%s waits long enough for a job that takes seven seconds to go', async (action) => {
+        const disk = memoryFiles();
+        const calls: string[] = [];
+        let waited = 0;
+
+        const manager = launchdManager({
+            service: { label: 'com.example.worker', logFile: '/Users/bas/Library/Logs/Example/worker.log' },
+            uid: 501,
+            home: '/Users/bas',
+            run: (_command, args) => {
+                calls.push(args[0]!);
+
+                if (args[0] === 'print') {
+                    return waited < 7000 ? STOPPING : NOT_LOADED;
+                }
+
+                return args[0] === 'bootstrap' && waited < 7000 ? { code: 5, stdout: '', stderr: 'Input/output error' } : ok();
+            },
+            files: disk.api,
+            sleep: async (ms) => {
+                waited += ms;
+            }
+        });
+
+        await manager[action]();
+        expect(calls.at(-1)).toBe('bootstrap');
+        expect(waited).toBe(7000);
     });
 
     test('restarts with a bootout, waits until launchd let go of the label, then bootstraps', async () => {
