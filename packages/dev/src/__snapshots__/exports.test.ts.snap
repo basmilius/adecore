@@ -1,0 +1,8 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the public API ./module-cycles exports these names 1`] = `
+[
+  "checkModuleCycles",
+  "type ModuleCycleOptions",
+]
+`;
