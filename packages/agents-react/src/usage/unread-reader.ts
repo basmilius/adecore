@@ -1,5 +1,5 @@
 import type { ChatScope } from '../scope';
-import { useUsageStore } from '../state/usage';
+import { usageLifetime, useUsageStore } from '../state/usage';
 import { whenOpen, type ChatTransport } from '../transport';
 
 const MINUTE_MS = 60_000;
@@ -13,18 +13,21 @@ const RENEW_MS = 60 * MINUTE_MS;
 
 /*
  * Reads the accounts of one host that have no numbers yet, for every chat on screen that could go on
- * under one. It outlives those chats, so a chat that comes back shares the reads already done.
+ * under one. It lives as long as the host does, so a chat that comes back shares the reads already done.
  */
 class UnreadReader {
     private readonly scopeId: string;
+    private readonly lifetime: AbortSignal;
     private readonly links: ChatTransport[] = [];
     private reads = 0;
     private lastAt = Number.NEGATIVE_INFINITY;
     private pending = false;
     private timer: ReturnType<typeof setTimeout> | undefined;
 
-    constructor(scopeId: string) {
+    constructor(scopeId: string, lifetime: AbortSignal) {
         this.scopeId = scopeId;
+        this.lifetime = lifetime;
+        lifetime.addEventListener('abort', () => clearTimeout(this.timer), { once: true });
     }
 
     join(link: ChatTransport): () => void {
@@ -50,7 +53,7 @@ class UnreadReader {
         clearTimeout(this.timer);
         const link = this.links.find(({ status }) => status === 'open');
 
-        if (this.pending || link === undefined || this.reads >= MAX_READS) {
+        if (this.lifetime.aborted || this.pending || link === undefined || this.reads >= MAX_READS) {
             return;
         }
 
@@ -72,8 +75,7 @@ class UnreadReader {
         try {
             const snapshot = await link.request('usage.refreshLimits', {});
 
-            // With no chat left the host may be forgotten, and its limits stay gone.
-            if (this.links.length > 0) {
+            if (!this.lifetime.aborted) {
                 useUsageStore.getState().setLimits(this.scopeId, snapshot);
             }
         } catch {
@@ -87,15 +89,17 @@ class UnreadReader {
     }
 }
 
-const readers = new Map<string, UnreadReader>();
+/* By the lifetime of the host, so a host that was forgotten and comes back gets a reader of its own. */
+const readers = new WeakMap<AbortSignal, UnreadReader>();
 
 /* Keeps asking the host in scope for its unread accounts, within the limits above, until the returned function is called. */
 export function readUnreadAccounts(scope: ChatScope): () => void {
-    let reader = readers.get(scope.id);
+    const lifetime = usageLifetime(scope.id);
+    let reader = readers.get(lifetime);
 
     if (reader === undefined) {
-        reader = new UnreadReader(scope.id);
-        readers.set(scope.id, reader);
+        reader = new UnreadReader(scope.id, lifetime);
+        readers.set(lifetime, reader);
     }
 
     return reader.join(scope.transport);

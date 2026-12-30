@@ -2,7 +2,7 @@ import type { UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useChatScope, type ChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
-import { useUsage, useUsageStore } from '../state/usage';
+import { usageLifetime, useUsage, useUsageStore } from '../state/usage';
 import { isConnectionError, whenOpen, type ChatTransport } from '../transport';
 import { keptLimits, limitGroups, type LimitGroup } from './limit-groups';
 
@@ -14,11 +14,6 @@ interface Hold {
 
 /* Asking the CLIs is expensive, so everything that shows the windows shares one read per host. */
 const holds = new Map<string, Hold>();
-
-/* Whether anything on screen shows this host's limits. One that nothing shows may be forgotten, so a late answer leaves it alone. */
-export function showsLimits(scopeId: string): boolean {
-    return holds.has(scopeId);
-}
 
 /* The snapshot a host last gave, for `failedRead` to compare with. */
 export function knownLimits(scopeId: string): UsageLimitsSnapshot | null {
@@ -38,20 +33,19 @@ export function failedRead(scopeId: string, before: UsageLimitsSnapshot | null, 
 function hold(scope: ChatScope): Hold {
     const link = scope.transport;
     const scopeId = scope.id;
-    // The host may be forgotten once nothing shows it, and a late answer would put its limits back.
-    let released = false;
 
     const offStatus = whenOpen(link, () => {
+        const lifetime = usageLifetime(scopeId);
         const before = knownLimits(scopeId);
 
         link.request('usage.limits', {})
             .then((snapshot) => {
-                if (!released) {
+                if (!lifetime.aborted) {
                     useUsageStore.getState().setLimits(scopeId, snapshot);
                 }
             })
             .catch((error) => {
-                if (!released) {
+                if (!lifetime.aborted) {
                     failedRead(scopeId, before, error);
                 }
             });
@@ -63,7 +57,6 @@ function hold(scope: ChatScope): Hold {
     return {
         readers: 0,
         release: () => {
-            released = true;
             offChanged();
             offStatus();
         }

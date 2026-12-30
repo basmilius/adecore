@@ -101,6 +101,27 @@ test('a refresh that fails after its host was forgotten leaves nothing behind', 
     expect(useUsageStore.getState().byScope[SCOPE]).toBeUndefined();
 });
 
+test.each(['answers', 'fails'])('a refresh that %s after its host was forgotten leaves the numbers of the reopened host alone', async (end) => {
+    const read = Promise.withResolvers<UsageLimitsSnapshot>();
+    await draw(read.promise, <UsageLimits />);
+    await act(async () => document.querySelector('button')!.click());
+
+    await act(async () => root!.unmount());
+    useUsageStore.getState().forget(SCOPE);
+    await draw(new Promise(() => {}), <UsageLimits />);
+
+    // A failure only marks numbers that were there as it was asked, which here were none.
+    const newer = end === 'answers' ? { providers: [{ ...READ, windows: [{ ...READ.windows[0]!, used: 0.7 }] }] } : null;
+
+    if (newer !== null) {
+        await act(async () => useUsageStore.getState().setLimits(SCOPE, newer));
+    }
+
+    await act(async () => (end === 'answers' ? read.resolve({ providers: [READ] }) : read.reject(new Error('No answer'))));
+    expect(useUsageStore.getState().byScope[SCOPE]?.limits ?? null).toEqual(newer);
+    expect(useUsageStore.getState().byScope[SCOPE]?.limitsFailed ?? false).toBe(false);
+});
+
 test('a read a dropped link cut off still loads, since the reconnect asks again', async () => {
     await draw(Promise.reject(new ChatTransportError('disconnected', 'The link is gone')));
     expect(document.body.textContent).toContain('Loading limits');

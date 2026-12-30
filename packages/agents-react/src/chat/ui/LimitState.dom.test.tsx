@@ -91,6 +91,12 @@ async function draw(entry: UsageLimitsProvider | null, { chats = 1, first }: { c
     );
 }
 
+/* The chat goes off screen and the app drops what it knew of the host. */
+async function forgetHost(): Promise<void> {
+    await act(async () => root.render(null));
+    useUsageStore.getState().forget(scopeId);
+}
+
 async function setLink(next: ChatTransportStatus): Promise<void> {
     await act(async () => {
         link = next;
@@ -208,6 +214,36 @@ test('a chat that comes on screen an hour after the last read gets reads of its 
     await pass(60 * MINUTE);
     await draw(UNREAD);
     expect(refreshes).toHaveLength(4);
+});
+
+test('a host that was forgotten and opened again gets reads of its own', async () => {
+    await draw(UNREAD);
+
+    for (let minute = 0; minute < 15; minute++) {
+        await act(async () => refreshes.at(-1)!.reject(new Error('No answer')));
+        await pass(MINUTE);
+    }
+
+    expect(refreshes).toHaveLength(3);
+
+    await forgetHost();
+    await draw(UNREAD);
+    expect(refreshes).toHaveLength(4);
+});
+
+test('a read from before a host was forgotten neither holds up the next one nor fills its limits', async () => {
+    await draw(UNREAD);
+    await forgetHost();
+    await draw(UNREAD);
+    expect(refreshes).toHaveLength(2);
+
+    await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));
+    expect(offer()).toBeUndefined();
+    await pass(10 * MINUTE);
+    expect(refreshes).toHaveLength(2);
+
+    await act(async () => refreshes[1]!.resolve({ providers: [WORK] }));
+    expect(offer()).toContain('Work');
 });
 
 test('a host that never answered with its limits is asked to read them again', async () => {

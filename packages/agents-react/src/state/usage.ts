@@ -191,6 +191,23 @@ interface UsageStore extends Preferences {
     forget(scopeId: string): void;
 }
 
+const lifetimes = new Map<string, AbortController>();
+
+/*
+ * Runs from the first ask until the host is forgotten, which aborts it. A host that comes back under the same id has a new
+ * one, so whoever asked a host something takes this along and drops an answer that comes in after it aborted.
+ */
+export function usageLifetime(scopeId: string): AbortSignal {
+    let lifetime = lifetimes.get(scopeId);
+
+    if (lifetime === undefined) {
+        lifetime = new AbortController();
+        lifetimes.set(scopeId, lifetime);
+    }
+
+    return lifetime.signal;
+}
+
 /* Reads the period, metric and currency again, once another window of the same origin wrote them. */
 export function reloadUsagePreferences(): void {
     useUsageStore.setState(storage.read());
@@ -245,6 +262,8 @@ export const useUsageStore = createChatStore<UsageStore>(
                 patchRow(scopeId, { limitsFailed: true });
             },
             forget(scopeId) {
+                lifetimes.get(scopeId)?.abort();
+                lifetimes.delete(scopeId);
                 const { [scopeId]: _gone, ...rest } = get().byScope;
                 set({ byScope: rest });
             }
