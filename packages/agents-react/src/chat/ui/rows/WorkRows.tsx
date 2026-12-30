@@ -38,7 +38,7 @@ import {
 import { AnsiOutput } from '../AnsiOutput';
 import { DiffStack } from '../diff/DiffStack';
 import { reviewEntries, type ReviewEntry } from '../diff/review-plan';
-import { useOpenForFind } from '../find-reveal';
+import { FindRevealContext, useOpenForFind } from '../find-reveal';
 import { toolIcon } from '../icons';
 import { Markdown } from '../Markdown';
 import { ReferenceLookupContext } from '../reference-lookup';
@@ -54,7 +54,13 @@ import { WholeBar } from './WholeBar';
 const OUTPUT_LIMIT = 4000;
 
 // A path, a command or an input on a line: the words of the tool, not of the person.
-const LINE_CODE = 'min-w-0 truncate font-mono text-code';
+const LINE_CODE = 'min-w-0 truncate font-mono text-code-sm group-hover/line:text-text';
+const CODE_SETTLED = 'text-text-muted dark:text-text-muted/80';
+const CODE_LIVE = 'text-text-muted';
+
+// Transparent rather than gone, so a screen reader still reads them, and out of reach of a tap that cannot see them.
+const HIDDEN_ARGUMENTS =
+    'pointer-events-none opacity-0 transition-opacity group-hover/line:pointer-events-auto group-hover/line:opacity-100 group-focus-visible/line:pointer-events-auto group-focus-visible/line:opacity-100';
 
 function clipNotice(text: string): string {
     return text.length > OUTPUT_LIMIT ? `\n${i18next.t('agent-chat:work.moreCharacters', { count: text.length - OUTPUT_LIMIT })}` : '';
@@ -113,22 +119,38 @@ function LookTags({ run }: { run: LookRun }) {
     );
 }
 
+/* What a tool was called with, shown while the line is hovered or focused, and while the find bar is on a hit, which may be in here. */
+function CallArguments({ live, children }: { live: boolean; children: ReactNode }) {
+    const finding = useContext(FindRevealContext) !== null;
+
+    return (
+        <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED, !finding && HIDDEN_ARGUMENTS)}>
+            {children}
+        </span>
+    );
+}
+
 /* The words of a call read as a look's tool: its brand and label, and what it was run on. */
 function LookWords({ run, chatId, live }: { run: LookRun; chatId: string; live: boolean }) {
     const { brand } = run.look;
+    const name = [run.label, run.action].filter((word) => word !== '').join(' ');
+    const detail = <LookDetail run={run} chatId={chatId} />;
 
     return (
         <>
             <span className={clsx('shrink-0', live && 'text-text')}>
                 {brand !== undefined && <span className="font-medium text-text">{brand}</span>}
-                {brand !== undefined && run.label !== '' && ' '}
-                {run.label}
+                {brand !== undefined && name !== '' && ' '}
+                {name}
             </span>
-            {run.detail !== '' && (
-                <span data-find-field="summary" className={clsx(LINE_CODE, live && 'text-text')}>
-                    <LookDetail run={run} chatId={chatId} />
-                </span>
-            )}
+            {run.detail !== '' &&
+                (run.shell ? (
+                    <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}>
+                        {detail}
+                    </span>
+                ) : (
+                    <CallArguments live={live}>{detail}</CallArguments>
+                ))}
             <LookTags run={run} />
         </>
     );
@@ -144,7 +166,8 @@ interface CallWordsProps {
 
 /*
  * The words of any other call. The icon already says what kind a known tool is, so its line opens with the file, the
- * command or the pattern itself; an MCP tool is named after its server, and a tool without an icon of its own keeps its name.
+ * command or the pattern itself; an MCP tool is named after its server and shows its arguments on hover, and a tool without
+ * an icon of its own keeps its name.
  */
 function CallWords({ tool, detail, label, live }: CallWordsProps) {
     const line = detail ?? (toolLine(tool.name, tool.input) || (tool.progress?.description ?? ''));
@@ -156,9 +179,13 @@ function CallWords({ tool, detail, label, live }: CallWordsProps) {
     return (
         <>
             <span className={clsx(known ? 'sr-only select-none' : 'shrink-0', live && 'text-text')}>{label ?? mcp?.server ?? tool.name}</span>
-            {mcp !== null && <span className={clsx('shrink-0 font-mono text-code', live && 'text-text')}>{mcp.tool}</span>}
-            {line !== '' && (
-                <span data-find-field="summary" className={clsx(said ? 'min-w-0 truncate' : LINE_CODE, live && 'text-text')}>
+            {mcp !== null && <span className={clsx('shrink-0', live && 'text-text')}>{mcp.tool}</span>}
+            {line !== '' && mcp !== null && <CallArguments live={live}>{line}</CallArguments>}
+            {line !== '' && mcp === null && (
+                <span
+                    data-find-field="summary"
+                    className={said ? clsx('min-w-0 truncate', live && 'text-text') : clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}
+                >
                     {isPath ? <MiddleTruncate text={line} /> : line}
                 </span>
             )}

@@ -685,7 +685,7 @@ test('a call of a tool look reads as its tool, with the host names for its value
         { rowHeights: [40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toContain('*Orbit* Probelaunch probe=Main Deck(probe-1) wait=5');
+            expect(linesOf(page.host)).toContain('*Orbit* Probe launchprobe=Main Deck(probe-1) wait=5');
             expect(page.host.querySelectorAll('[data-mark="orbit"]').length).toBeGreaterThan(0);
         },
         { items: [call], host: { toolLooks: [PROBES] } }

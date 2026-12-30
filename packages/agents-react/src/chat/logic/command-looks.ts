@@ -22,6 +22,8 @@ export interface CommandLookWord {
 export interface LookRun {
     readonly look: Look;
     readonly label: string;
+    /* What an MCP call does, drawn after the label in the same type; empty for a shell line, whose detail says it. */
+    readonly action: string;
     readonly group?: { key: string; sentence(count: number): string };
     /* What follows the label: the source from the detail word on, or the fields of an MCP call, with long values shortened. */
     readonly detail: string;
@@ -200,6 +202,7 @@ function read(command: string, looks: readonly CommandLook[]): CommandLookRun | 
         look: found.look,
         match: found.match,
         label: found.match.label,
+        action: '',
         group: found.match.group,
         shell: true,
         ...detailOf(command, found.command, found.match),

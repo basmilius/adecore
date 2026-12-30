@@ -120,9 +120,9 @@ function scalarText(value: unknown): string | null {
     return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : null;
 }
 
-/* The lead and the fields of a call as `field=value`, each value a word a host may name; a value that is no text reads as `{…}` or `[…]`. */
+/* The fields of a call as `field=value`, each value a word a host may name; a value that is no text reads as `{…}` or `[…]`. */
 function detailOf(match: ToolLookMatch, input: Readonly<Record<string, unknown>>): Pick<LookRun, 'detail' | 'words'> {
-    let detail = match.lead ?? '';
+    let detail = '';
     const words: CommandLookWord[] = [];
 
     for (const field of match.fields ?? Object.keys(input)) {
@@ -184,6 +184,7 @@ function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | nul
         call,
         openedTasks: openedTasksOf(item, look, call),
         label: match.label,
+        action: match.lead ?? '',
         group: match.group,
         ...detailOf(match, call.input),
         code: [],

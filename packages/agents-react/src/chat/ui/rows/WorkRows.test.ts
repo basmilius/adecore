@@ -15,6 +15,7 @@ import { ChatHostProvider, type ChatHostLayer } from '../../../host/host';
 import { ChatScopeContext } from '../../../scope';
 import { testScope } from '../../../scope.fixture.test';
 import { turnCounts } from '../../logic/timeline';
+import { FindRevealContext } from '../find-reveal';
 import { TurnFoldRow, WorkingRow } from './TurnHeader';
 import { WorkflowRow } from './WorkflowRow';
 import { ToolBody, WorkGroupRow, WorkRow } from './WorkRows';
@@ -59,6 +60,17 @@ describe('WorkRow', () => {
         const command = `python3 -c 'print(1)'`;
         const document = render(createElement(WorkRow, { tool: tool({ command }, null) }));
         expect(document.querySelector('[data-find-field="summary"]')!.textContent).toBe(command);
+        expect(document.querySelector('[data-find-field="summary"]')!.classList.contains('opacity-0')).toBe(false);
+    });
+
+    test('the arguments of an MCP call wait for a hover, and show while a find is on a hit', () => {
+        const row = createElement(WorkRow, { tool: tool({ target: 'moon-1' }, null, 'mcp__orbit__probe') });
+        const words = (element: ReactNode) => render(element).querySelector('[data-find-field="summary"]')!;
+        const found = words(createElement(FindRevealContext, { value: { itemId: 'call', field: 'summary' } }, row));
+
+        expect(words(row).textContent).toContain('moon-1');
+        expect(words(row).classList.contains('opacity-0')).toBe(true);
+        expect(found.classList.contains('opacity-0')).toBe(false);
     });
 });
 

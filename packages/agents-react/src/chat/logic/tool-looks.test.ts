@@ -91,13 +91,14 @@ describe('mcpCallOf', () => {
 });
 
 describe('matchToolLook', () => {
-    test('draws the lead and the input as fields, each value a word, long and spaced ones shortened and quoted', () => {
+    test('keeps the lead apart from the input, which reads as fields, each value a word, long and spaced ones shortened and quoted', () => {
         const run = matchToolLook(
             tool('mcp__orbit__probe_send', { target: 'moon-1', note: 'x'.repeat(50), crew: ['ann', 'bo'], when: 3, about: { deep: true } }),
             LOOKS
         )!;
         expect(run.label).toBe('Probe');
-        expect(run.detail).toBe(`send target=moon-1 note=${'x'.repeat(40)}… crew=ann,bo when=3 about={…}`);
+        expect(run.action).toBe('send');
+        expect(run.detail).toBe(`target=moon-1 note=${'x'.repeat(40)}… crew=ann,bo when=3 about={…}`);
         expect(run.words.map(({ text, option }) => [text, option])).toEqual([
             ['moon-1', 'target'],
             ['x'.repeat(50), 'note'],
@@ -111,7 +112,7 @@ describe('matchToolLook', () => {
 
     test('never cuts a value inside a character', () => {
         const run = matchToolLook(tool('mcp__orbit__probe_send', { note: `${'x'.repeat(39)}🚀🚀` }), LOOKS)!;
-        expect(run.detail).toBe(`send note=${'x'.repeat(39)}…`);
+        expect(run.detail).toBe(`note=${'x'.repeat(39)}…`);
     });
 
     test('quotes a value with spaces and keeps the fields a match names, in its order', () => {
@@ -129,7 +130,7 @@ describe('matchToolLook', () => {
     test('a shell call goes to the look of its program first', () => {
         const item = tool('Bash', { command: 'ls', description: 'orbit-probe_send' });
         expect(lookRunOf(item, [], LOOKS)).toBeNull();
-        expect(lookRunOf(tool('orbit/probe_list', {}), [], LOOKS)?.detail).toBe('list');
+        expect(lookRunOf(tool('orbit/probe_list', {}), [], LOOKS)?.action).toBe('list');
     });
 });
 

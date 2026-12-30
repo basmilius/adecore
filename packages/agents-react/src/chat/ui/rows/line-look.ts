@@ -7,10 +7,10 @@ export const LINE_TONE: Record<LineTone, string> = { failed: 'text-status-error'
 export const LINE_NAME = 'max-w-3/5 shrink-0 truncate font-medium text-text';
 
 /* What follows the first words of a line, quieter than them. */
-export const LINE_QUIET = 'min-w-0 truncate text-text-muted/80';
+export const LINE_QUIET = 'min-w-0 truncate text-text-muted dark:text-text-muted/80';
 
 /* The words at the right edge of a line: how it went, or how long it took. */
-export const LINE_SIDE = 'shrink-0 text-text-muted/80 tabular-nums';
+export const LINE_SIDE = 'shrink-0 text-text-muted tabular-nums dark:text-text-muted/80';
 
 /* What a line opens to, under its words. */
 export const LINE_BODY = 'mb-2 ml-6';
