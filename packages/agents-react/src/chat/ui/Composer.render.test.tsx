@@ -1963,7 +1963,7 @@ describe('continuing on another account after a usage limit', () => {
         ]
     };
 
-    function plan(id: string, session: number, { weekly = 0.1, checkedAt = 5 } = {}): UsageLimitsProvider {
+    function plan(id: string, session: number, { weekly = 0.1, checkedAt = Date.now() } = {}): UsageLimitsProvider {
         return {
             kind: 'claude',
             account: { id, label: id },
