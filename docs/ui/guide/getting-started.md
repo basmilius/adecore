@@ -91,7 +91,7 @@ Mount [`<ShortcutHints />`](/ui/display/shortcut-hints) once to print every visi
 ## Checklist
 
 - The CSS imports Tailwind, then `@adecore/ui/theme.css`, and has an `@source` for the library.
-- `<html>` carries `data-theme="light"` or `data-theme="dark"`.
+- `<html>` carries `data-theme="light"` or `data-theme="dark"`, set by the app or by a [theme preference](/ui/utilities/theme-preference) that started before the first render.
 - The app sets its own [accent](/ui/guide/theme#your-own-accent), or keeps the neutral blue.
 - `UIProvider` sits once above every component, with the app's i18next, and `setFormatSource` ran before the first render.
 
