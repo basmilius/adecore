@@ -290,7 +290,7 @@ describe('a notch with the modifier', () => {
         expect(camera.value).toBe(0.55);
     });
 
-    test('is one step on macOS however little a slow one travels, and a trackpad there still pinches', () => {
+    test('is one step with Cmd on macOS however little a slow one travels, where two fingers on a trackpad still zoom freely', () => {
         setApplePlatform(() => true);
         const mouse = fakeCamera();
         wheelOf(mouse)({ ...WHEEL, deltaY: -4, wheelDeltaY: 120, metaKey: true });
@@ -298,9 +298,22 @@ describe('a notch with the modifier', () => {
         expect(mouse.value).toBe(1.1);
 
         const trackpad = fakeCamera();
-        wheelOf(trackpad)({ ...WHEEL, deltaY: -4, wheelDeltaY: 12, ctrlKey: true });
+        wheelOf(trackpad)({ ...WHEEL, deltaY: -4, wheelDeltaY: 12, metaKey: true });
         frame();
         expect(trackpad.value).toBeCloseTo(Math.exp(0.04));
+    });
+
+    test('is not what a trackpad pinch on macOS is, though Chromium gives each of its events the units of a whole notch', () => {
+        setApplePlatform(() => true);
+        const camera = fakeCamera();
+        const send = wheelOf(camera);
+        const pinch = { ...WHEEL, deltaY: -2.4693, wheelDeltaY: 120, ctrlKey: true };
+        send(pinch);
+        send(pinch);
+        frame();
+
+        expect(camera.zooms).toHaveLength(1);
+        expect(camera.value).toBeCloseTo(Math.exp(2 * 0.024693));
     });
 
     test('reads the wheel units on macOS only, where a touchpad elsewhere reports more of them', () => {

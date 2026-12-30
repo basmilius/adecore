@@ -11,6 +11,7 @@ import { useCameraWheel } from '@adecore/ui';
 - Two fingers pan, and so does a mouse wheel on its own.
 - A pinch zooms around the pointer, and so does the wheel with Ctrl, or Cmd on a Mac.
 - A notch of a mouse wheel is a step of 10 percent the zoom glides to. Quick notches add up.
+- On a Mac a slow notch travels only a few pixels. With Cmd it is still a whole step. With Ctrl it zooms a little, like a pinch, because the browser reports the two alike.
 - A trackpad moves the camera at most once per frame.
 - The zoom settles on a whole percent, and on a tenth of a percent below 10%.
 
@@ -67,6 +68,6 @@ const wheel = createCameraWheel<WheelInput>(camera);
 wheel.wheel(message.wheel, () => message.at);
 ```
 
-`wheel` returns `false` for a deferred event. `flush` applies the move that waits for its frame, and `dispose` stops everything. Pass `wheelDeltaY` along as well: on macOS it tells a slow notch of a mouse wheel from a trackpad.
+`wheel` returns `false` for a deferred event. `flush` applies the move that waits for its frame, and `dispose` stops everything. Pass `wheelDeltaY` along as well: with Cmd on a Mac it tells a slow notch of a mouse wheel from a trackpad.
 
 `CameraWheel`, `CameraWheelOptions`, `PanZoomCamera`, `SurfacePoint` and `WheelInput` are exported types.

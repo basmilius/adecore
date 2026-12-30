@@ -32,9 +32,12 @@ function pixelsOf(delta: number, mode: number): number {
     return mode === 2 ? delta * PAGE_PIXELS : delta;
 }
 
-/* macOS accelerates a mouse wheel, so a slow notch travels only a few pixels while its wheel units still count a whole one. */
-function isSlowNotch({ deltaY, wheelDeltaY = 0 }: WheelInput): boolean {
-    return Math.abs(wheelDeltaY) > Math.abs(deltaY) * TRACKPAD_UNITS_PER_PIXEL + 1;
+/*
+ * macOS accelerates a mouse wheel, so a slow notch travels only a few pixels while its wheel units still count
+ * a whole one. Chromium gives every event of a pinch the units of a notch too, so with Ctrl the two look alike.
+ */
+function isSlowNotch({ deltaY, ctrlKey, wheelDeltaY = 0 }: WheelInput): boolean {
+    return !ctrlKey && Math.abs(wheelDeltaY) > Math.abs(deltaY) * TRACKPAD_UNITS_PER_PIXEL + 1;
 }
 
 export function wheelZoomOf(event: WheelInput, apple: boolean): WheelZoom {

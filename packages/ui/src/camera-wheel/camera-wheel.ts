@@ -32,7 +32,7 @@ export interface WheelInput {
     readonly ctrlKey: boolean;
     readonly metaKey: boolean;
 
-    /* Tells a slow notch of a mouse wheel on macOS from a trackpad. Left out, a slow notch zooms like a pinch. */
+    /* With Cmd on macOS, tells a slow notch of a mouse wheel from a trackpad. Left out, it zooms like a pinch, as it does with Ctrl. */
     readonly wheelDeltaY?: number;
 }
 
