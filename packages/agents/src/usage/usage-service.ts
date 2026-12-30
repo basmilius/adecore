@@ -31,7 +31,7 @@ interface UsageServiceOptions {
  * The accounts the page can filter by: those of the machine, and after them any a record names that the
  * machine no longer has, under its id. Every CLI has a default account, installed or not, so one no
  * record names is left out; an account a person added stays, also before its first turn. So does one in
- * `asked`, the accounts the page is held to: without it the picker has no way back to all of them.
+ * `asked`, the accounts the page is held to, for the name and color it shows.
  */
 function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[], asked: readonly string[]): UsageAccount[] {
     const used = new Map<string, UsageAccount['kind']>();
