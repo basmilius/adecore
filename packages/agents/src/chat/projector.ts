@@ -914,6 +914,12 @@ export class ThreadProjector {
             delete settled.stopped;
         }
 
+        if (event.outcomeUnknown) {
+            settled.outcomeUnknown = true;
+        } else {
+            delete settled.outcomeUnknown;
+        }
+
         // A stored whole of an earlier output would answer for this one.
         if (event.output != null) {
             delete settled.outputRef;

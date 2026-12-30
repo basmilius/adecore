@@ -1192,6 +1192,7 @@ describe('a call that opened tasks', () => {
             { state: 'running', output: null },
             { state: 'running' },
             { state: 'error' },
+            { outcomeUnknown: true },
             { outputRef: { id: 'whole', bytes: 90_000 } },
             { output: `${start.output}\nwarning\t.env was not copied` }
         ];

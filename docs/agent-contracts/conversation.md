@@ -81,6 +81,8 @@ A running tool's `progress.output` holds only the last `TOOL_OUTPUT_TAIL` UTF-16
 
 A tool in `error` with `stopped` was cut off: a person stopped it, or its turn or process ended while it ran. It did not fail. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
 
+A tool in `done` with `outcomeUnknown` ended with an outcome the host does not know. It is no failure, but nothing says it went well either.
+
 A subagent in `failed` with `stopped` was cut off the same way, on its item and in `ChatInfo.subagents`. Draw it as stopped and leave it out of a count of failures. A canceled task of the host carries no `stopped`; the task itself says it was canceled.
 
 A `thinking` item with `stopped` was cut off: the turn was stopped or failed, or the process ended, before the thought finished. Say so where it shows how long it thought; a client that ignores the field shows it as a finished thought.

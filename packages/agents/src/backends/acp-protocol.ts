@@ -1061,11 +1061,6 @@ export function toolRow(
 }
 
 function toolOutput(tool: ToolState): string | null {
-    // Only the envelope can still tell a reader that nobody knows how the call ended.
-    if (mcpOutcomeOf(tool.rawOutput) === 'unknown') {
-        return JSON.stringify(tool.rawOutput);
-    }
-
     if (tool.text.length > 0) {
         return tool.text.join('\n');
     }
@@ -2148,12 +2143,14 @@ export class AcpProtocol {
 
         if (settle && !tool.settled && (tool.status === 'completed' || tool.status === 'failed')) {
             tool.settled = true;
+            const state = tool.status === 'completed' && !endedOnError(tool) ? 'done' : 'error';
 
             events.push({
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' && !endedOnError(tool) ? 'done' : 'error',
+                state,
+                ...(state === 'done' && mcpOutcomeOf(tool.rawOutput) === 'unknown' ? { outcomeUnknown: true } : {}),
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

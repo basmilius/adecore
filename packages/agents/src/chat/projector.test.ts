@@ -82,6 +82,15 @@ describe('ThreadProjector', () => {
         expect(thread.get('2:msg_1:t0')).toMatchObject({ text: 'other' });
     });
 
+    test('a call says nobody knows how it ended only while its last answer does', () => {
+        const { thread, project } = setup();
+        project({ type: 'tool.started', ref: 'c', name: 'mcp__host__start', input: {}, parentRef: null });
+        project({ type: 'tool.done', ref: 'c', output: 'a', state: 'done', outcomeUnknown: true });
+        expect(thread.get('1:c')).toMatchObject({ state: 'done', output: 'a', outcomeUnknown: true });
+        project({ type: 'tool.done', ref: 'c', output: 'b', state: 'done' });
+        expect(thread.get('1:c')).not.toHaveProperty('outcomeUnknown');
+    });
+
     test('a tool call keeps its native id, collects progress and output, and drops both when it settles', () => {
         const { thread, project } = setup();
         project({ type: 'tool.started', ref: 'toolu_1', name: 'Bash', input: { command: 'sleep 30' }, parentRef: null });

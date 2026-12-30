@@ -160,7 +160,7 @@ function detailOf(match: ToolLookMatch, input: Readonly<Record<string, unknown>>
  * envelope that says how it ended, so it is asked about neither.
  */
 function openedTasksOf(item: ChatToolItem, look: ToolLook, call: McpCall): readonly string[] {
-    if (item.state !== 'done' || item.outputRef !== undefined || !answeredWell(item.output)) {
+    if (item.state !== 'done' || item.outputRef !== undefined || item.outcomeUnknown === true || !answeredWell(item.output)) {
         return [];
     }
 

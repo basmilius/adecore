@@ -4,8 +4,10 @@ import { mcpOutcomeOf } from './mcp-outcome.ts';
 test('an answer failed only where its envelope says so', () => {
     expect(mcpOutcomeOf({ content: [], isError: true })).toBe('failed');
     expect(mcpOutcomeOf({ type: 'MCP', output: { ErrorOutput: 'No such site' } })).toBe('failed');
-    expect(mcpOutcomeOf({ type: 'MCP', output: { PartialOutput: 'a' } })).toBe('unknown');
-    expect(mcpOutcomeOf({ type: 'MCP', output: {} })).toBe('unknown');
+
+    for (const output of [{ PartialOutput: 'a' }, { NoErrorOutput: 'a' }, { ErrorFreeOutput: 'a' }, {}]) {
+        expect(mcpOutcomeOf({ type: 'MCP', output })).toBe('unknown');
+    }
 });
 
 test('an answer without an envelope that says otherwise went well', () => {
