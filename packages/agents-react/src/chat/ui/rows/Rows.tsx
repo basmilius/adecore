@@ -123,9 +123,23 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     card={row.card}
                     items={row.items}
+                    between={row.between}
                     latest={row.id === latestCard}
                     expanded={row.expanded}
                     onToggle={() => toggleGroup(row.id)}
+                    draw={(inner) => (
+                        <Row
+                            row={inner}
+                            chatId={chatId}
+                            latestCard={latestCard}
+                            toggleGroup={toggleGroup}
+                            toggleCall={toggleCall}
+                            toggleTurn={toggleTurn}
+                            toggleSubagent={toggleSubagent}
+                            openSubagent={openSubagent}
+                            openConversation={openConversation}
+                        />
+                    )}
                 />
             );
         case 'work-group':

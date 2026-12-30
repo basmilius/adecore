@@ -155,9 +155,11 @@ const DEPLOY_CARD: ToolRunCard = {
 };
 ```
 
-A run ends at a reply, at a call the card does not take and at the end of its turn. A thought between two calls does not end it: it becomes a step of the card once the next call arrives, and until then it stands under the card. An answered request to run one of the calls gets no row. The card stays in sight when its turn folds, unless the thread leaves out its tool lines.
+A run ends at a reply, at a call the card does not take and at the end of its turn. A thought between two calls does not end it: it becomes a step of the card once the next call arrives, and until then it stands under the card. An answered request to run one of the calls gets no row. The card folds away with its turn, and a thread that leaves out its tool lines draws none.
 
-`ToolRunCardProps` gives the `scopeId`, the `chatId` and the `steps`, each a `ToolRunStep`: a `call` with its tool, input, state and answer, or a `thought` with its text. `latest` is true for the last such run of the thread, for a card that shows what goes on right now. The thread keeps `expanded` for you, so the card stays open while it scrolls out of view.
+Set `gathers: true` for work an agent does in one place while it also does other things, so it stays one card. The run then goes on over other calls, short replies and requests a person allowed, once another call of the card follows them. The card gets each such stretch as an `aside` step: `content` draws the rows as the thread would, and `calls`, `failed` and `said` say what a closed card leaves out. Draw `content` when the card is open, or a person cannot reach those rows. An error, a request a person turned down, a compaction, a reply with a code block or of 200 characters and up, and the reply a finished turn ends on still end the run.
+
+`ToolRunCardProps` gives the `scopeId`, the `chatId` and the `steps`, each a `ToolRunStep`: a `call` with its tool, input, state and answer, a `thought` with its text, or an `aside` for a card that gathers. `latest` is true for the last such run of the thread, for a card that shows what goes on right now. The thread keeps `expanded` for you, so the card stays open while it scrolls out of view.
 
 ## Reading width
 

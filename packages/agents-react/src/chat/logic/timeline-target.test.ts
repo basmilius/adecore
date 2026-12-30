@@ -27,6 +27,22 @@ afterEach(() => {
     }
 });
 
+test('a row a card holds is found by its own id, and the rest of the card as the card', () => {
+    const { document } = parseHTML('<div data-item-id="card-1"><p>step</p><div data-item-id="note"><b>said</b></div></div>');
+    const said: TimelineRow = { kind: 'note', id: 'note', level: 'info', text: 'said' };
+    const card: TimelineRow = {
+        kind: 'work-card',
+        id: 'card-1',
+        card: { takes: () => true, Card: () => null },
+        items: [],
+        expanded: true,
+        between: [{ after: '1', rows: [said] }]
+    };
+
+    expect(readTimelineTarget(document.querySelector('b')!, document.body, [card]).row).toBe(said);
+    expect(readTimelineTarget(document.querySelector('p')!, document.body, [card]).row).toBe(card);
+});
+
 test('the real Markdown link captures its full ref, cwd and scope without aliasing the host ref', () => {
     const ref: FileRef = { path: 'a folder/日本語.ts', line: 12, column: 4, endLine: 16, directory: false };
     let owner: string | null | undefined;

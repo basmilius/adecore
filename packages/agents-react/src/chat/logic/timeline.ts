@@ -455,29 +455,160 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     }
 }
 
-/*
- * The run a card is gathering. A thought is held until the next call of the run says it lies between two, and
- * stands under the card as a row of its own until then.
- */
-interface CardRun {
-    card: ToolRunCard;
-    items: Array<ChatToolItem | ChatThinkingItem>;
-    thoughts: ChatThinkingItem[];
+type CardRow = Extract<TimelineRow, { kind: 'work-card' }>;
+
+/* Whether an item leaves no row between the calls of a card. */
+function drawsNothing(
+    item: ChatThreadItem,
+    items: readonly ChatThreadItem[],
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>
+): boolean {
+    return (
+        parentOf(item) !== null ||
+        limited.get(item.id) === null ||
+        // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
+        (item.kind === 'approval' && approvesCard(item, items, options))
+    );
 }
 
-function flushCard(run: CardRun | null, rows: TimelineRow[], options: TimelineOptions, trace?: TurnTrace): null {
-    if (run === null) {
-        return null;
+/*
+ * The replies no card takes in: the last one before a person spoke again, and the one a settled turn ends on, also
+ * when calls came after it.
+ */
+function standingReplies(items: readonly ChatThreadItem[], settled: boolean): ReadonlySet<string> {
+    const standing = new Set<string>();
+    let last: string | null = null;
+    let lastAnswer: string | null = null;
+
+    const settle = (): void => {
+        [last, lastAnswer].forEach((id) => id !== null && standing.add(id));
+        last = null;
+        lastAnswer = null;
+    };
+
+    for (const item of items) {
+        if (item.kind === 'user') {
+            settle();
+        } else if (item.kind === 'assistant' && parentOf(item) === null && item.text.trim() !== '') {
+            last = item.id;
+            lastAnswer = item.phase === 'commentary' ? lastAnswer : item.id;
+        }
     }
 
-    const id = `card-${run.items[0]!.id}`;
+    if (settled) {
+        settle();
+    }
+
+    return standing;
+}
+
+/*
+ * Whether a card that gathers goes on over an item: plain calls, what the agent said in passing and a request a person
+ * allowed. Anything a person has to see, such as an error, a refusal or an answer of some length, stands by itself.
+ */
+function passes(item: ChatThreadItem, standing: ReadonlySet<string>, options: TimelineOptions): boolean {
+    switch (item.kind) {
+        case 'tool':
+            return (
+                item.workflow === undefined &&
+                !isImageGeneration(item) &&
+                handbackReportOf(item) === null &&
+                sentMessageOf(item, options.commandLooks, options.toolLooks) === null &&
+                runCardOf(item, options.toolLooks) === null
+            );
+        case 'assistant':
+            return !item.streaming && item.phase !== 'final_answer' && !standing.has(item.id) && !item.text.includes('```') && isShort(item.text);
+        case 'approval':
+            return item.decision !== 'deny';
+        default:
+            return false;
+    }
+}
+
+/* The last call of the run a card draws from `start` on. What follows that call stands under the card, until another call of it comes. */
+function endOfCard(
+    items: readonly ChatThreadItem[],
+    start: number,
+    card: ToolRunCard,
+    todos: TodosRow | null,
+    standing: ReadonlySet<string>,
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>
+): number {
+    let end = start;
+
+    for (let i = start + 1; i < items.length; i++) {
+        const item = items[i]!;
+
+        if (drawsNothing(item, items, options, limited) || item.kind === 'thinking') {
+            continue;
+        }
+
+        if (item.kind === 'tool' && todosOf(item) !== null) {
+            if (item.id === todos?.id) {
+                break;
+            }
+        } else if (item.kind === 'tool' && runCardOf(item, options.toolLooks) === card) {
+            end = i;
+        } else if (limited.has(item.id) || card.gathers !== true || !passes(item, standing, options)) {
+            break;
+        }
+    }
+
+    return end;
+}
+
+/* A run as one card. Thoughts between two calls are steps of it, and anything else between them is the rows it would be outside. */
+function cardRowOf(
+    items: readonly ChatThreadItem[],
+    card: ToolRunCard,
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>,
+    trace?: TurnTrace
+): CardRow {
+    const steps: CardRow['items'] = [];
+    const between: NonNullable<CardRow['between']>[number][] = [];
+    let passed: ChatThreadItem[] = [];
+
+    for (const item of items) {
+        if (drawsNothing(item, items, options, limited)) {
+            continue;
+        }
+
+        if (item.kind !== 'tool' || runCardOf(item, options.toolLooks) !== card) {
+            passed.push(item);
+
+            continue;
+        }
+
+        const rows = passed.every((other) => other.kind === 'thinking')
+            ? []
+            : rowsForItems(
+                  passed.filter((other) => other.kind !== 'thinking' || other.text.trim() !== ''),
+                  null,
+                  options,
+                  new Map(),
+                  limited,
+                  true,
+                  trace
+              );
+
+        if (rows.length > 0) {
+            between.push({ after: steps.at(-1)!.id, rows });
+        } else {
+            steps.push(...passed.filter((other) => other.kind === 'thinking'));
+        }
+
+        steps.push(item);
+        passed = [];
+    }
+
+    const id = `card-${steps[0]!.id}`;
     const expanded = options.expandedGroups.has(id);
-
     trace?.groupStates.push({ id, expanded });
-    rows.push({ kind: 'work-card', id, card: run.card, items: run.items, expanded });
-    rows.push(...run.thoughts.map((item): TimelineRow => ({ kind: 'thinking', id: item.id, item })));
 
-    return null;
+    return { kind: 'work-card', id, card, items: steps, expanded, ...(between.length === 0 ? {} : { between }) };
 }
 
 function isImageRow(row: TimelineRow): boolean {
@@ -512,15 +643,18 @@ function rowsForItems(
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     limited: ReadonlyMap<string, LimitRow | null>,
+    settled: boolean,
     trace?: TurnTrace
 ): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const work: ToolRun = { thought: null, tools: [] };
-    let run: CardRun | null = null;
+    const standing = standingReplies(items, settled);
 
     const flush = (): void => flushTools(work, rows, options, trace);
 
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]!;
+
         if (parentOf(item) !== null) {
             continue;
         }
@@ -532,7 +666,6 @@ function rowsForItems(
         }
 
         if (refused !== undefined) {
-            run = flushCard(run, rows, options, trace);
             flush();
             const previous = rows.at(-1);
 
@@ -547,7 +680,6 @@ function rowsForItems(
 
         if (item.kind === 'tool' && todosOf(item) !== null) {
             if (item.id === todos?.id) {
-                run = flushCard(run, rows, options, trace);
                 flush();
                 rows.push(todos);
             }
@@ -558,32 +690,19 @@ function rowsForItems(
         // Without tool lines there is no card either, and a thought between two calls stands by itself.
         const card = item.kind === 'tool' && options.hideTools !== true ? runCardOf(item, options.toolLooks) : null;
 
-        if (item.kind === 'tool' && card !== null) {
+        if (card !== null) {
             flush();
-
-            if (run !== null && run.card !== card) {
-                run = flushCard(run, rows, options, trace);
-            }
-
-            run ??= { card, items: [], thoughts: [] };
-            run.items.push(...run.thoughts, item);
-            run.thoughts = [];
+            const end = endOfCard(items, i, card, todos, standing, options, limited);
+            rows.push(cardRowOf(items.slice(i, end + 1), card, options, limited, trace));
+            i = end;
 
             continue;
         }
 
-        if (run !== null && item.kind === 'thinking') {
-            run.thoughts.push(item);
-
-            continue;
-        }
-
-        // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
+        // An answered request to run a call of a card shows in that card.
         if (options.hideTools !== true && item.kind === 'approval' && approvesCard(item, items, options)) {
             continue;
         }
-
-        run = flushCard(run, rows, options, trace);
 
         const report = handbackReportOf(item);
         const sent = item.kind === 'tool' ? sentMessageOf(item, options.commandLooks, options.toolLooks) : null;
@@ -712,7 +831,6 @@ function rowsForItems(
         }
     }
 
-    flushCard(run, rows, options, trace);
     flush();
 
     return rows;
@@ -768,8 +886,12 @@ function isReply(row: TimelineRow): row is AssistantRow {
     return row.kind === 'assistant' && row.item.text.trim() !== '' && row.item.phase !== 'commentary';
 }
 
+function isShort(text: string): boolean {
+    return text.trim().length < WRAP_UP_LENGTH;
+}
+
 function isWrapUp(row: AssistantRow): boolean {
-    return row.item.text.trim().length < WRAP_UP_LENGTH;
+    return isShort(row.item.text);
 }
 
 /*
@@ -963,7 +1085,8 @@ export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly
 
     return chunksByTurn(items).flatMap((chunk) => {
         const conversation = conversationOf(chunk.items, toolLooks);
-        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map(), NONE_LIMITED);
+        const settled = chunk.items.every((item) => item.kind !== 'turn' || item.state !== 'running');
+        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map(), NONE_LIMITED, settled);
 
         return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
     });
@@ -988,7 +1111,7 @@ function deriveActiveChunk(
     const work = conversation.slice(start);
     const limited = limitFailuresOf(turn, conversation);
 
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, !live), options)));
 
     if (active) {
         rows.push({
@@ -1000,7 +1123,7 @@ function deriveActiveChunk(
         });
     }
 
-    rows.push(...shownRows(rowsForItems(work, todos, options, children, limited), options));
+    rows.push(...shownRows(rowsForItems(work, todos, options, children, limited, !live), options));
 
     return joinStart(rows);
 }
@@ -1025,12 +1148,12 @@ function deriveSettledTurn(
     const refused = onlyHitLimit(turn, rest, limited);
     const told = toldBy === 'messages' || (refused && toldBy === 'limit');
     const rows = openingRows(turnId, turn, previousSelection, told);
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, trace), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, true, trace), options)));
     // A turn the host took up again keeps the messages and tasks of the one before it, and its header names those first.
     const headedByLabel = turn.origin === 'agent' && Boolean(turn.label) && (turn.messageFrom ?? []).length === 0 && (turn.taskIds ?? []).length === 0;
     const saysRetry = refused && (toldBy === 'limit' || headedByLabel);
     const drawn = saysRetry ? withoutRetryNotices(rest, limited) : { work: rest, limited };
-    const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, trace);
+    const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, true, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -1275,7 +1398,8 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             if (chunk.turnId === null) {
                 const conversation = conversationOf(chunk.items, options.toolLooks);
                 const todos = todosRowOf(conversation, options.running === true, options);
-                const shown = shownRows(rowsForItems(conversation, todos, options, children, limitFailuresOf(undefined, conversation)), options);
+                const limited = limitFailuresOf(undefined, conversation);
+                const shown = shownRows(rowsForItems(conversation, todos, options, children, limited, options.running !== true), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
 
                 for (const row of kept) {

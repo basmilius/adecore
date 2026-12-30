@@ -4,7 +4,7 @@ import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
-import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook } from '../../host/host';
+import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook, type ToolRunCard } from '../../host/host';
 import { lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../scope';
 import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
@@ -1313,5 +1313,55 @@ test('an older page that arrives while a reply streams leaves a reader at the en
             expect(timelineAtEnd('chat')).toBe(true);
         },
         { items: newestPage('running', true) }
+    );
+});
+
+test('a card that gathers draws what it went on over as the thread does, and a menu there finds its row', async () => {
+    const card: ToolRunCard = {
+        takes: () => true,
+        gathers: true,
+        Card: ({ steps, expanded, onToggle }) => (
+            <div>
+                <button type="button" data-card onClick={onToggle}>
+                    {steps.map((step) => (step.kind === 'aside' ? `${step.said} (${step.calls}, ${step.failed})` : step.id)).join(', ')}
+                </button>
+                {expanded && steps.map((step) => step.kind === 'aside' && <section key={step.id}>{step.content}</section>)}
+            </div>
+        )
+    };
+    const call = (id: string, name: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        turnId: 'turn-g',
+        createdAt: 1,
+        toolUseId: id,
+        name,
+        input: { command: 'ls -la' },
+        output: 'src',
+        state: 'done',
+        parentToolUseId: null
+    });
+    const items: ChatThreadItem[] = [
+        call('look', 'mcp__orbit__look'),
+        { id: 'said', kind: 'assistant', turnId: 'turn-g', createdAt: 1, text: 'Now the **next** window.', streaming: false },
+        call('shell', 'Bash'),
+        call('act', 'mcp__orbit__act')
+    ];
+
+    await mounted(
+        { rowHeights: [40, 60], composerHeight: 0 },
+        'turn-g',
+        async ({ page }) => {
+            const button = page.host.querySelector('[data-card]')!;
+            expect(button.textContent).toBe('look, Now the next window. (1, 0), act');
+            expect(page.host.querySelector('[data-item-id="shell"]')).toBeNull();
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            const drawn = [...page.host.querySelectorAll<HTMLElement>('section [data-item-id]')];
+            expect(drawn.map((row) => row.dataset.itemId)).toEqual(['said', 'shell']);
+            expect(drawn[0]!.querySelector('strong')?.textContent).toBe('next');
+            expect(drawn[1]!.textContent).toContain('ls -la');
+        },
+        { items, host: { toolLooks: [{ server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), runCard: card }] } }
     );
 });

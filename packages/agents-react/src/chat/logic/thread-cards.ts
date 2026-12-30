@@ -14,7 +14,7 @@ interface TimedRow {
  * changed files and forks, a note, a report. The header of a turn stands where that turn began,
  * whether it still runs or not.
  */
-function rowTime(row: TimelineRow): number | null {
+export function rowTime(row: TimelineRow): number | null {
     switch (row.kind) {
         case 'user':
         case 'assistant':

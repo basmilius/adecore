@@ -128,7 +128,10 @@ export function ticksOf(
 function drawsWithin(row: TimelineRow, id: string): boolean {
     switch (row.kind) {
         case 'work-card':
-            return row.items.some((item) => item.id === id);
+            return (
+                row.items.some((item) => item.id === id) ||
+                row.between?.some(({ rows }) => rows.some((inner) => inner.id === id || drawsWithin(inner, id))) === true
+            );
         case 'work-group':
             return row.thought?.id === id || row.tools.some((tool) => tool.id === id);
         case 'work-live':
