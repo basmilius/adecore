@@ -75,10 +75,16 @@ Bun workspaces: a package per folder in `packages/`, each published from its fol
 - Scales and ticks come from `d3-scale` and `d3-shape`; the package draws its own SVG on theme tokens. The palette `--chart-1` to `--chart-6` lives in the `ui` theme.
 - Deliberate differences from the apps' charts, decided by Bas: a measured y axis, labels thinned rather than truncated, value labels inside the chart, 1px between stacked segments, one tab stop with `aria-activedescendant`, and a first Escape that only clears the cursor.
 
+## dev
+
+- `@adecore/dev` holds the scripts the apps would otherwise copy: functions with typed options, no `bin`, no dependencies, and `node:` APIs only. An app keeps a script of a few lines that calls one.
+- The link command never links `@adecore/dev` itself, and `src/link` imports nothing late: its own install may replace the package under it. `bun run test:link` runs it with real installs in a temporary folder, outside `test`; CI runs it.
+- It is `private` until its first version is on npm. The commit that takes `private` off also drops the notes in `README.md`, `packages/dev/README.md` and `docs/dev/index.md` that it is not on npm, and turns `docs/dev/reference.md` into an `<ExportTable>`, which refuses a private package.
+
 ## Scripts and commits
 
 - `bun run check` (`bun check` and `bun lint`, a warning fails), `bun run test`, `bun run build`, `bun fmt` (the `fmt` script holds the globs).
-- An import cycle between modules (a package plus the first folder under its `src`, tests and `testing/` left out, type-only imports counted) fails `bun run lint` and so `check` (`scripts/check-module-cycles.ts`). It lists each cycle's modules and one way around, with the file, line and import of every hop: cut one of those imports, or move what both sides need into a module neither imports.
+- An import cycle between modules (a package plus the first folder under its `src`, tests, stories, `testing/` and `test-helpers` left out, type-only imports counted) fails `bun run lint` and so `check` (`checkModuleCycles` in `packages/dev`, which `scripts/check-module-cycles.ts` calls from source). It lists each cycle's modules and one way around, with the file, line and import of every hop: cut one of those imports, or move what both sides need into a module neither imports.
 - A test that needs a DOM is named `*.dom.test.ts(x)`, beside the unit tests of the same component. The default run leaves it out (`bunfig.toml`) and `scripts/dom.test.ts` runs them together in shared workers (`--parallel --no-isolate`) with the happy-dom preload (`dom.bunfig.toml`, `scripts/dom-preload.ts`), isolating files that call `mock.module`, so a DOM test restores every global it changes; `bun run test:dom` runs only those, and `bun --config=dom.bunfig.toml test <file>` one of them. No test guards on `document`.
 - `bun run test:perf` runs the `*.perf.test.ts` wall-clock gates, outside `test` and CI. Run it after a change to the editor or the language mirror.
 - Work happens on `main`. Every commit passes check, test and build, plus `bun run --cwd docs build` when the docs changed: an app that links this checkout breaks with it.

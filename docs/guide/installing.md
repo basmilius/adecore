@@ -26,6 +26,8 @@ bun link
 bun link @adecore/<name>
 ```
 
+For a repository with several workspaces or packages, [`@adecore/dev/link`](/dev/link) switches all of them at once.
+
 Then turn the condition on wherever the app resolves modules: `resolve.conditions` in Vite, `customConditions` in TypeScript and `--conditions=source` for `bun test`. A package page lists what else it needs, such as a single copy of React.
 
 The sources are uncompiled TypeScript. Read [React Compiler](/guide/react-compiler) before you ship a build that uses them.

@@ -11,6 +11,17 @@ const SMOKE_CHECKS: Record<string, string> = {
     '@adecore/utils': `const { isBelow } = await import('@adecore/utils/path');
 assert.equal(isBelow('/project', '/project/..cache'), true); assert.equal(isBelow('/project', '/project/../other'), false);
 const { KeyedSerializer } = await import('@adecore/utils/async'); assert.equal(new KeyedSerializer().size, 0);`,
+    '@adecore/dev': `const { execFileSync } = await import('node:child_process'); const { mkdirSync, mkdtempSync, writeFileSync } = await import('node:fs');
+const { checkModuleCycles } = await import('@adecore/dev/module-cycles');
+const repository = mkdtempSync('module-cycles-'); execFileSync('git', ['init', '--quiet'], { cwd: repository });
+writeFileSync(repository + '/one.ts', "import './two';"); writeFileSync(repository + '/two.ts', ''); execFileSync('git', ['add', '--force', '.'], { cwd: repository });
+checkModuleCycles({ root: repository }); assert.equal(process.exitCode ?? 0, 0);
+writeFileSync(repository + '/two.ts', "import './one';"); checkModuleCycles({ root: repository }); assert.equal(process.exitCode, 1); process.exitCode = 0;
+const { runLinkCommand } = await import('@adecore/dev/link'); mkdirSync(repository + '/apps/one', { recursive: true });
+writeFileSync(repository + '/package.json', '{"workspaces":["apps/*"]}'); writeFileSync(repository + '/apps/one/package.json', '{"dependencies":{"@adecore/ui":"1.0.0"}}');
+await runLinkCommand({ root: repository }, ['check']); assert.equal(process.exitCode, 1); process.exitCode = 0;
+const { prepareMacDevelopmentApp } = await import('@adecore/dev/electron'); assert.equal(typeof prepareMacDevelopmentApp, 'function');
+const { REACT_PACKAGE_SOURCES } = await import('@adecore/dev/react-compiler'); assert.match('/app/node_modules/@adecore/ui/src/button/Button.tsx', REACT_PACKAGE_SOURCES);`,
     '@adecore/service': `const service = await import('@adecore/service');
 const spec = { label: 'com.example.worker', description: 'Example worker', program: process.execPath, args: [], environment: {}, workingDirectory: process.cwd(), logFile: '/tmp/example.log' };
 assert.match(service.systemdUnit(spec), /Description=Example worker/);

@@ -412,6 +412,16 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         group('Reference', [['Exports', '/agents-react/reference']])
     ],
     '/utils/': utils,
+    '/dev/': [
+        group('Development scripts', [
+            ['Overview', '/dev/'],
+            ['Starting Electron', '/dev/electron'],
+            ['Linking a checkout', '/dev/link'],
+            ['Module cycles', '/dev/module-cycles'],
+            ['React packages', '/dev/react-compiler']
+        ]),
+        group('Reference', [['Exports', '/dev/reference']])
+    ],
     '/merge/': [
         group('Merge', [
             ['Overview', '/merge/'],
