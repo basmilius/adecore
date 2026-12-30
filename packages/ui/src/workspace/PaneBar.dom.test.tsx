@@ -40,7 +40,7 @@ const RENDER_LIMIT = 100;
 const renders = { count: 0 };
 
 /* A pane whose body portals its controls into a slot in the bar, which it learns of a render after the slot mounted. */
-function SlottedPane({ count }: { count: number }): ReactNode {
+function SlottedPane({ count, tabs = true }: { count: number; tabs?: boolean }): ReactNode {
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     const mount = (element: HTMLElement | null): (() => void) | undefined => {
         if (element === null) {
@@ -62,7 +62,7 @@ function SlottedPane({ count }: { count: number }): ReactNode {
 
     return (
         <>
-            <PaneBar title="Tabs" tabs actions={<div ref={mount} />} onClose={() => undefined} closeLabel="Close cell" />
+            <PaneBar title="Tabs" tabs={tabs} actions={<div ref={mount} />} onClose={() => undefined} closeLabel="Close cell" moreActionsLabel="More" />
             {slot !== null && createPortal(controls(count), slot)}
         </>
     );
@@ -215,6 +215,8 @@ describe('PaneBar that folds', () => {
     const rest = (): Promise<void> => act(async () => void jest.advanceTimersByTime(REST_MS));
 
     const show = async (bar: ReactNode): Promise<void> => {
+        renders.count = 0;
+
         if (root === null) {
             const host = document.createElement('div');
 
@@ -338,6 +340,61 @@ describe('PaneBar that folds', () => {
         await act(async () => more()!.click());
         await rest();
         expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    test('keeps the bar under the tabs in place when its popover closes, while the controls portal back in', async () => {
+        width = 200;
+        await show(<SlottedPane count={5} />);
+
+        const under = document.querySelector('[data-pane-actions]');
+
+        expect(under).not.toBeNull();
+        await act(async () => more()!.click());
+        expect(more()!.getAttribute('aria-expanded')).toBe('true');
+        await act(async () => more()!.click());
+        await rest();
+
+        // A bar that went up beside the tabs and came back is another element.
+        expect(document.querySelector('[data-pane-actions]')).toBe(under);
+    });
+
+    test('goes beside the tabs once its popover closes with fewer controls than it opened with', async () => {
+        const tabbed = (count: number): ReactNode => <PaneBar title="Tabs" tabs actions={controls(count)} moreActionsLabel="More" />;
+
+        width = 200;
+        await show(tabbed(5));
+        await act(async () => more()!.click());
+        await show(tabbed(2));
+        await act(async () => more()!.click());
+        await rest();
+
+        expect(document.querySelector('[data-pane-actions]')).toBeNull();
+    });
+
+    test('unfolds once its actions stay empty', async () => {
+        await show(<SlottedPane count={2} tabs={false} />);
+        await resize(290);
+        expect(more()).not.toBeNull();
+
+        await show(<SlottedPane count={0} tabs={false} />);
+        await resizeActions(0);
+        expect(more()).not.toBeNull();
+
+        await rest();
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('unfolds when its actions became empty while its popover was open', async () => {
+        await show(<SlottedPane count={2} tabs={false} />);
+        await resize(290);
+        await act(async () => more()!.click());
+        await show(<SlottedPane count={0} tabs={false} />);
+        actionsWidth = 0;
+        await act(async () => more()!.click());
+        await rest();
+        await rest();
+        expect(more()).toBeNull();
     });
 
     test('folds again with its popover closed', async () => {
