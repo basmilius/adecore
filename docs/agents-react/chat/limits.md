@@ -16,7 +16,7 @@ import { LimitDock, LimitPill, ResumeCompactionDock } from '@adecore/agents-reac
 
 The switch sets the chat's `resumeAtReset` through `configure`, and shows only while the host's `useResumeAtReset(scopeId)` allows it. The host decides whether and when the chat resumes.
 
-When another account of the CLI is on, signed in and has room, the dock offers to continue there (`continueOn`). The host decides whether that takes the chat over or forks it. The button names the account with the most session left; with several, a chevron opens a menu of all of them. The menu marks an account that cannot read the conversation as continuing in a fork. Nothing switches without a press.
+When another account of the CLI is on, signed in and has room, the dock offers to continue there (`continueOn`). The host decides whether that takes the chat over or forks it. The button names the account with the most session left; with several, a chevron opens a menu of all of them. The menu marks an account that cannot read the conversation as continuing in a fork. Nothing switches without a press. While another account has no numbers yet, the dock asks the host for them once the link is up, at most every five minutes and three times while the chat is on screen.
 
 ## ResumeCompactionDock
 

@@ -33,13 +33,23 @@ export function failedRead(scopeId: string, before: UsageLimitsSnapshot | null, 
 function hold(scope: ChatScope): Hold {
     const link = scope.transport;
     const scopeId = scope.id;
+    // The host may be forgotten once nothing shows it, and a late answer would put its limits back.
+    let released = false;
 
     const offStatus = whenOpen(link, () => {
         const before = knownLimits(scopeId);
 
         link.request('usage.limits', {})
-            .then((snapshot) => useUsageStore.getState().setLimits(scopeId, snapshot))
-            .catch((error) => failedRead(scopeId, before, error));
+            .then((snapshot) => {
+                if (!released) {
+                    useUsageStore.getState().setLimits(scopeId, snapshot);
+                }
+            })
+            .catch((error) => {
+                if (!released) {
+                    failedRead(scopeId, before, error);
+                }
+            });
     });
 
     // A running turn reports its own numbers, which is what keeps a bar moving between reads.
@@ -48,6 +58,7 @@ function hold(scope: ChatScope): Hold {
     return {
         readers: 0,
         release: () => {
+            released = true;
             offChanged();
             offStatus();
         }

@@ -13,6 +13,7 @@ import { useHostResumeAtReset } from '../../host/host-hooks';
 import { useChatScope, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { useUsageStore } from '../../state/usage';
+import { isConnectionError, whenOpen } from '../../transport';
 import { AccountMenuItem } from '../../usage/AccountMenuItem';
 import { useUsageLimits } from '../../usage/limits';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
@@ -24,25 +25,71 @@ const MINUTE_MS = 60_000;
 
 // Reading an account's plan starts its CLI, so an account nobody used yet is read at most this often per host.
 const UNREAD_REFRESH_MS = 5 * MINUTE_MS;
+const MAX_UNREAD_READS = 3;
 const refreshedAt = new Map<string, number>();
 
 /*
  * The host reads the plan of an account other than a CLI's default one only while it is in use, so
- * an account that could take the chat over may have no numbers yet. The dock asks for them.
+ * an account that could take the chat over may have no numbers yet. The dock asks for them while the
+ * link is up, and again for as long as `unread` stays true, up to `MAX_UNREAD_READS` times.
  */
-function readUnreadAccounts(scope: ChatScope): void {
-    const last = refreshedAt.get(scope.id);
+function useUnreadAccounts(scope: ChatScope, unread: boolean): void {
+    useEffect(() => {
+        if (!unread) {
+            return;
+        }
 
-    if (last !== undefined && Date.now() - last < UNREAD_REFRESH_MS) {
-        return;
-    }
+        const { id, transport } = scope;
+        let live = true;
+        let reads = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
-    refreshedAt.set(scope.id, Date.now());
+        const read = async (): Promise<void> => {
+            clearTimeout(timer);
 
-    void scope.transport
-        .request('usage.refreshLimits', {})
-        .then((snapshot) => useUsageStore.getState().setLimits(scope.id, snapshot))
-        .catch(() => undefined);
+            if (!live || transport.status !== 'open' || reads >= MAX_UNREAD_READS) {
+                return;
+            }
+
+            const last = refreshedAt.get(id);
+            const wait = last === undefined ? 0 : last + UNREAD_REFRESH_MS - Date.now();
+
+            if (wait > 0) {
+                timer = setTimeout(() => void read(), wait);
+
+                return;
+            }
+
+            reads += 1;
+            refreshedAt.set(id, Date.now());
+
+            try {
+                const snapshot = await transport.request('usage.refreshLimits', {});
+
+                if (live) {
+                    useUsageStore.getState().setLimits(id, snapshot);
+                }
+            } catch (error) {
+                // The link went before the host could answer, so the read does not count and waits for the link to open.
+                if (isConnectionError(error)) {
+                    reads -= 1;
+                    refreshedAt.delete(id);
+
+                    return;
+                }
+            }
+
+            void read();
+        };
+
+        const offStatus = whenOpen(transport, () => void read());
+
+        return () => {
+            live = false;
+            clearTimeout(timer);
+            offStatus();
+        };
+    }, [scope, unread]);
 }
 
 /*
@@ -88,11 +135,7 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
     );
     const unread = limits !== null && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
 
-    useEffect(() => {
-        if (unread) {
-            readUnreadAccounts(scope);
-        }
-    }, [scope, unread]);
+    useUnreadAccounts(scope, unread);
 
     const target = targets[0];
 

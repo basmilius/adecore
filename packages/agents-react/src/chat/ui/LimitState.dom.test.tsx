@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { ProviderAccountStatus } from '@adecore/agent-contracts';
+import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
+import type { ProviderAccountStatus, UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { UIProvider } from '@adecore/ui';
 import i18next from 'i18next';
 import { act } from 'react';
@@ -10,16 +10,36 @@ import { ChatScopeContext } from '../../scope';
 import { testScope } from '../../scope.fixture.test';
 import { useProviderAccountsStore } from '../../state/provider-accounts';
 import { useUsageStore } from '../../state/usage';
-import type { ChatTransport } from '../../transport';
+import { ChatTransportError, type ChatTransport, type ChatTransportStatus } from '../../transport';
 import { LimitDock } from './LimitState';
 
-const SCOPE = 'limit-state-test';
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
 const INFO = { provider: 'claude', activeTurnId: null, limit: { kind: 'usage' } } as unknown as ChatThreadInfo;
 const HOST = {};
 
+const WORK: UsageLimitsProvider = {
+    kind: 'claude',
+    account: { id: 'claude_work', label: 'Work' },
+    plan: 'max',
+    checkedAt: NOW,
+    source: 'probe',
+    windows: [{ id: 'session', kind: 'session', label: 'Session', used: 0.1, resetsAt: null, durationMs: null }],
+    cost: null,
+    unavailable: null
+};
+
+const UNREAD: UsageLimitsProvider = { ...WORK, checkedAt: 0, windows: [] };
+
 let root: Root;
 let container: HTMLElement;
-let asked: string[];
+let scopeId: string;
+let scopes = 0;
+let link: ChatTransportStatus;
+let listeners: Set<(status: ChatTransportStatus) => void>;
+
+/* One per `usage.refreshLimits` the host was asked, in order. */
+let refreshes: ReturnType<typeof Promise.withResolvers<UsageLimitsSnapshot>>[];
 
 function status(id: string): ProviderAccountStatus {
     return { id, kind: 'claude', state: 'ready', email: null, plan: null, organization: null, home: '', message: null, checkedAt: 1 };
@@ -29,69 +49,140 @@ function offer(): string | undefined {
     return [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Work'))?.textContent;
 }
 
-beforeEach(() => {
-    asked = [];
-    container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
+async function draw(entry: UsageLimitsProvider): Promise<void> {
+    useUsageStore.getState().setLimits(scopeId, { providers: [entry] });
 
-    useProviderAccountsStore.getState().set(SCOPE, {
-        accounts: { claude: { kind: 'claude' }, claude_work: { kind: 'claude', label: 'Work' } },
-        statuses: [status('claude'), status('claude_work')]
-    });
-
-    useUsageStore.getState().setLimits(SCOPE, {
-        providers: [
-            {
-                kind: 'claude',
-                account: { id: 'claude_work', label: 'Work' },
-                plan: 'max',
-                checkedAt: 1,
-                source: 'probe',
-                windows: [{ id: 'session', kind: 'session', label: 'Session', used: 0.1, resetsAt: null, durationMs: null }],
-                cost: null,
-                unavailable: null
-            }
-        ]
-    });
-});
-
-afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    useProviderAccountsStore.getState().forget(SCOPE);
-    useUsageStore.getState().forget(SCOPE);
-});
-
-test('an account is no longer offered on numbers from before a failed read, which are asked for again', async () => {
-    // The reads stay under way, so what the test shows is what it put in the store.
     const transport = {
-        status: 'open',
+        get status() {
+            return link;
+        },
         request: (type: string) => {
-            asked.push(type);
+            const answer = Promise.withResolvers<UsageLimitsSnapshot>();
 
-            return new Promise(() => {});
+            if (type === 'usage.refreshLimits') {
+                refreshes.push(answer);
+            }
+
+            return answer.promise;
         },
         on: () => () => {},
-        subscribeStatus: () => () => {}
+        subscribeStatus: (handler: (status: ChatTransportStatus) => void) => {
+            listeners.add(handler);
+
+            return () => listeners.delete(handler);
+        }
     } as unknown as ChatTransport;
 
     await act(async () =>
         root.render(
             <UIProvider i18n={i18next}>
                 <ChatHostProvider host={HOST}>
-                    <ChatScopeContext.Provider value={testScope(SCOPE, { transport })}>
+                    <ChatScopeContext.Provider value={testScope(scopeId, { transport })}>
                         <LimitDock chatId="chat" info={INFO} />
                     </ChatScopeContext.Provider>
                 </ChatHostProvider>
             </UIProvider>
         )
     );
+}
 
+async function setLink(next: ChatTransportStatus): Promise<void> {
+    await act(async () => {
+        link = next;
+        listeners.forEach((listener) => listener(next));
+    });
+}
+
+async function pass(ms: number): Promise<void> {
+    await act(async () => jest.advanceTimersByTime(ms));
+}
+
+beforeEach(() => {
+    jest.useFakeTimers();
+    setSystemTime(NOW);
+    // The time of the last read is kept per host beyond a test, so each test is a host of its own.
+    scopeId = `limit-state-test-${scopes++}`;
+    link = 'open';
+    listeners = new Set();
+    refreshes = [];
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    useProviderAccountsStore.getState().set(scopeId, {
+        accounts: { claude: { kind: 'claude' }, claude_work: { kind: 'claude', label: 'Work' } },
+        statuses: [status('claude'), status('claude_work')]
+    });
+});
+
+afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    useProviderAccountsStore.getState().forget(scopeId);
+    useUsageStore.getState().forget(scopeId);
+    setSystemTime();
+    jest.useRealTimers();
+});
+
+test('an account is no longer offered on numbers from before a failed read, which are asked for again', async () => {
+    await draw(WORK);
     expect(offer()).toContain('Work');
-    expect(asked).not.toContain('usage.refreshLimits');
+    expect(refreshes).toHaveLength(0);
 
-    await act(async () => useUsageStore.getState().failLimits(SCOPE));
+    await act(async () => useUsageStore.getState().failLimits(scopeId));
     expect(offer()).toBeUndefined();
-    expect(asked).toContain('usage.refreshLimits');
+    expect(refreshes).toHaveLength(1);
+});
+
+test('a read asked for while the link is down waits until it opens', async () => {
+    link = 'closed';
+    await draw(UNREAD);
+    expect(refreshes).toHaveLength(0);
+
+    await setLink('open');
+    expect(refreshes).toHaveLength(1);
+
+    await act(async () => refreshes[0]!.resolve({ providers: [WORK] }));
+    expect(offer()).toContain('Work');
+});
+
+test('a read a dropped link cut off does not count, and is asked again as soon as the link is back', async () => {
+    await draw(UNREAD);
+    expect(refreshes).toHaveLength(1);
+
+    await setLink('closed');
+    await act(async () => refreshes[0]!.reject(new ChatTransportError('disconnected', 'The link is gone')));
+    expect(refreshes).toHaveLength(1);
+
+    await setLink('open');
+    expect(refreshes).toHaveLength(2);
+});
+
+test('a failed read is tried again after five minutes, three times in all', async () => {
+    await draw(UNREAD);
+
+    for (const count of [1, 2, 3]) {
+        expect(refreshes).toHaveLength(count);
+
+        // A refused request and an answer in which the account could not be read are both a failure.
+        await act(async () =>
+            count === 2
+                ? refreshes[1]!.resolve({ providers: [{ ...UNREAD, checkedAt: NOW, unavailable: { reason: 'failed', message: null } }] })
+                : refreshes[count - 1]!.reject(new Error('No answer'))
+        );
+        await pass(5 * MINUTE - 1);
+        expect(refreshes).toHaveLength(count);
+        await pass(1);
+    }
+
+    await pass(60 * MINUTE);
+    expect(refreshes).toHaveLength(3);
+});
+
+test('nothing is read again once the chat is off screen', async () => {
+    await draw(UNREAD);
+    await act(async () => refreshes[0]!.reject(new Error('No answer')));
+    await act(async () => root.render(null));
+    await pass(10 * MINUTE);
+    expect(refreshes).toHaveLength(1);
 });

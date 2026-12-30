@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import type { UsageLimitsProvider } from '@adecore/agent-contracts';
+import type { UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatScopeContext, type ChatScope } from '../scope';
@@ -21,7 +21,7 @@ const READ: UsageLimitsProvider = {
 
 let root: Root | null = null;
 
-const draw = async (answer: Promise<never>): Promise<void> => {
+const draw = async (answer: Promise<UsageLimitsSnapshot>): Promise<void> => {
     const scope = {
         id: SCOPE,
         transport: { status: 'open', request: () => answer, on: () => () => {}, subscribeStatus: () => () => {} }
@@ -73,6 +73,17 @@ test('a read that fails after newer numbers came in leaves those as they are', a
     await act(async () => read.reject(new Error('No answer')));
     expect(document.body.textContent).toContain('40%');
     expect(document.body.textContent).not.toContain('Last known numbers');
+});
+
+test.each(['answers', 'fails'])('a read that %s after its host was forgotten leaves nothing behind', async (end) => {
+    const read = Promise.withResolvers<UsageLimitsSnapshot>();
+    await draw(read.promise);
+
+    await act(async () => root!.unmount());
+    useUsageStore.getState().forget(SCOPE);
+
+    await act(async () => (end === 'answers' ? read.resolve({ providers: [READ] }) : read.reject(new Error('No answer'))));
+    expect(useUsageStore.getState().byScope[SCOPE]).toBeUndefined();
 });
 
 test('a read a dropped link cut off still loads, since the reconnect asks again', async () => {

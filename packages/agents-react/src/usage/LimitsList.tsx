@@ -4,7 +4,7 @@ import { formatCountdown, formatPercent } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { currentWindow, limitsAccountId } from '../agents/account-limits';
+import { currentWindow, lastKnownWindow, limitsAccountId } from '../agents/account-limits';
 import { accountColor } from '../agents/accounts';
 import { ProviderLogo } from '../agents/ProviderLogo';
 import { useChatHost } from '../host/host';
@@ -14,6 +14,7 @@ import {
     accountNote,
     emptyWindows,
     explain,
+    isLastKnown,
     isSignedOut,
     limitAccountKey,
     noteIsWarning,
@@ -27,6 +28,7 @@ import {
     type UsageLevel
 } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
+import { OldAge } from './OldAge';
 import { WindowRings } from './WindowRings';
 
 // Room to spare is not news, so it takes the text color.
@@ -42,9 +44,18 @@ const PACE_LINES: Record<PaceStanding, string> = {
     even: 'limits.even'
 };
 
-export function WindowBar({ window: read, now, compact }: { window: UsageWindow; now: number; compact: boolean }) {
+interface WindowBarProps {
+    window: UsageWindow;
+    now: number;
+    compact: boolean;
+
+    /* The window is from before a read that failed, so it keeps the use it was read at past its reset. */
+    lastKnown?: boolean;
+}
+
+export function WindowBar({ window: read, now, compact, lastKnown = false }: WindowBarProps) {
     const { t } = useTranslation('agent-usage');
-    const window = currentWindow(read, now);
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
     const percent = Math.round(window.used * 100);
     // The bar fills as the quota is spent, so the mark beside it is how much of the window has run.
     const pace = evenPace(window, now);
@@ -139,7 +150,7 @@ export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
                         {showsWindows(provider) && (
                             <div className={clsx('flex flex-col', compact ? 'gap-3' : 'gap-4')}>
                                 {provider.windows.map((window) => (
-                                    <WindowBar key={window.id} window={window} now={now} compact={compact} />
+                                    <WindowBar key={window.id} window={window} now={now} compact={compact} lastKnown={isLastKnown(provider)} />
                                 ))}
                             </div>
                         )}
@@ -182,9 +193,9 @@ export function WindowTrack({ window, now, cut }: { window: UsageWindow; now: nu
 }
 
 /* One window in a card: its name over the bar, and what is used and when it resets at the end of that line. */
-export function WindowMeter({ window: read, now }: { window: UsageWindow; now: number }) {
+export function WindowMeter({ window: read, now, lastKnown = false }: { window: UsageWindow; now: number; lastKnown?: boolean }) {
     const { t } = useTranslation('agent-usage');
-    const window = currentWindow(read, now);
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
     const percent = Math.round(window.used * 100);
     const pace = evenPace(window, now);
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
@@ -219,9 +230,19 @@ export function WindowMeter({ window: read, now }: { window: UsageWindow; now: n
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
 
 /* One window on one line. The columns are fixed, so the bars of every account line up, unless `className` sets others. */
-export function WindowLine({ window: read, now, className = WINDOW_LINE }: { window: UsageWindow; now: number; className?: string }) {
+export function WindowLine({
+    window: read,
+    now,
+    lastKnown = false,
+    className = WINDOW_LINE
+}: {
+    window: UsageWindow;
+    now: number;
+    lastKnown?: boolean;
+    className?: string;
+}) {
     const { t } = useTranslation('agent-usage');
-    const window = currentWindow(read, now);
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
     const percent = Math.round(window.used * 100);
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
 
@@ -311,7 +332,10 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                     (retained && note !== null ? (
                         <span className="ml-auto shrink-0 text-xs text-status-needs-you">{t('limits.lastKnown')}</span>
                     ) : (
-                        <WindowRings windows={windows.map((window) => currentWindow(window, now))} empty={empty.length > 0} className="ml-auto" />
+                        <span className="ml-auto flex shrink-0 items-center gap-2">
+                            {account.entry !== null && empty.length === 0 && <OldAge entry={account.entry} now={now} />}
+                            <WindowRings windows={windows.map((window) => currentWindow(window, now))} empty={empty.length > 0} />
+                        </span>
                     ))}
             </button>
             {!folded && (
@@ -320,7 +344,7 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                     {retained && note !== null && <p className="text-xs text-status-needs-you">{note}</p>}
                     {empty.length > 0
                         ? empty.map((window) => <EmptyWindowLine key={window.id} label={window.label} />)
-                        : windows.map((window) => <WindowLine key={window.id} window={window} now={now} />)}
+                        : windows.map((window) => <WindowLine key={window.id} window={window} now={now} lastKnown={isLastKnown(account.entry)} />)}
                 </div>
             )}
         </div>

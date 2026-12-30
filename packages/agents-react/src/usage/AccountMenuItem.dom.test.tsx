@@ -19,7 +19,7 @@ const WORK: UsageLimitsProvider = {
     kind: 'claude',
     account: { id: 'work', label: 'Work' },
     plan: 'max',
-    checkedAt: NOW - 15 * MINUTE,
+    checkedAt: NOW - 5 * MINUTE,
     source: 'probe',
     windows: [
         { id: 'session', kind: 'session', label: 'Session', used: 0.08, resetsAt: NOW + 4 * HOUR + 3 * MINUTE, durationMs: 5 * HOUR },
@@ -180,6 +180,16 @@ test('the arrow keys bring the tooltip of the row they land on', async () => {
     expect(tooltips()).toEqual(['Session8%4h 3mWeekly · Claude and GPT71%-']);
 });
 
+test('numbers nobody read for a while show their age on the row and in its tooltip', async () => {
+    limits({ ...WORK, checkedAt: NOW - 48 * HOUR });
+    await draw(ROWS);
+    expect(row('Work').textContent).toBe('Work2d ago71%');
+
+    await hover(row('Work'));
+    expect(tooltips()[0]).toStartWith('Last updated · 2d agoMay be out of date');
+    expect(tooltips()[0]).toContain('71%');
+});
+
 test('after a failed read the row shows no ring, and the tooltip gives the last known numbers with their age', async () => {
     limits({ ...WORK, unavailable: FAILED });
     await draw(ROWS);
@@ -188,7 +198,7 @@ test('after a failed read the row shows no ring, and the tooltip gives the last 
 
     await hover(row('Work'));
     expect(tooltips()).toHaveLength(1);
-    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 15m ago.');
+    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 5m ago.');
     expect(tooltips()[0]).toContain('71%');
     expect(tooltips()[0]).not.toContain('ENOENT');
 });
@@ -200,7 +210,7 @@ test('numbers kept after the host did not answer read as last known until new on
 
     await act(async () => useUsageStore.getState().failLimits(SCOPE));
     expect(row('Work').textContent).toBe('Work');
-    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 15m ago.');
+    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 5m ago.');
     expect(tooltips()[0]).toContain('71%');
 
     await act(async () => limits(WORK));
