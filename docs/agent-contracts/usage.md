@@ -46,7 +46,7 @@ Both dates are inclusive and read in `timeZone`, an IANA name, because the host 
 | `pricing` | `UsagePricing` (`UsagePricingSchema`) | The price `source` (`litellm`, `snapshot` or `none`), when it was fetched and how many models it prices. |
 | `roots` | `UsageRoot` (`UsageRootSchema`) | Each transcript folder with its provider and `status`: `ok`, `missing` or `failed`. |
 | `rate` | `UsageRate` (`UsageRateSchema`) | A dated reference rate from dollars to another currency, or `null`. |
-| `accounts` | `UsageAccount` (`UsageAccountSchema`) | Every account a record names, removed ones included. |
+| `accounts` | `UsageAccount` (`UsageAccountSchema`) | Every account a record names, removed ones included, and every added account, also before its first record. A default account no record names is left out, unless the request filters by it. |
 
 `providers`, `slots`, and the `sessions`, `models` and `cacheSavingsUsd` of a model or project are optional, since a host from before them leaves them out. Read a missing one as unknown, never as zero. A session that used two models or folders counts once in each, so these counts do not add up to the one above them.
 

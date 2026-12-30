@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
-import type { UsageSummaryPayload, UsageSummaryResult } from '@adecore/agent-contracts';
+import type { UsageAccount, UsageSummaryPayload, UsageSummaryResult } from '@adecore/agent-contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatScopeContext, type ChatScope } from '../scope';
@@ -9,7 +9,7 @@ import { UsagePage } from './UsagePage';
 
 interface Question {
     asked: UsageSummaryPayload;
-    answer(sessions: number): Promise<void>;
+    answer(sessions: number, accounts?: UsageAccount[]): Promise<void>;
     fail(): Promise<void>;
 }
 
@@ -17,7 +17,7 @@ let root: Root;
 let container: HTMLElement;
 let questions: Question[];
 
-function summaryOf(asked: UsageSummaryPayload, sessions: number): UsageSummaryResult {
+function summaryOf(asked: UsageSummaryPayload, sessions: number, accounts?: UsageAccount[]): UsageSummaryResult {
     return {
         ...asked,
         buckets: [],
@@ -27,7 +27,8 @@ function summaryOf(asked: UsageSummaryPayload, sessions: number): UsageSummaryRe
         scan: { files: 1, at: 0 },
         pricing: { fetchedAt: null },
         rate: null,
-        roots: [{ provider: 'claude', status: 'ok' }]
+        roots: [{ provider: 'claude', status: 'ok' }],
+        accounts
     } as unknown as UsageSummaryResult;
 }
 
@@ -44,7 +45,7 @@ const scope = {
 
             questions.push({
                 asked,
-                answer: (sessions) => act(async () => reply.resolve(summaryOf(asked, sessions))),
+                answer: (sessions, accounts) => act(async () => reply.resolve(summaryOf(asked, sessions, accounts))),
                 fail: () => act(async () => reply.reject(new Error('No answer')))
             });
 
@@ -119,4 +120,37 @@ test('a first read that fails says so in place of the skeleton', async () => {
     expect(skeletons()).toBe(0);
     expect(document.body.textContent).toContain('Could not read usage. Scan again.');
     expect(document.body.textContent).not.toContain('Showing the last results.');
+});
+
+test('a page held to an account keeps the way back to every account, also once no CLI has two left', async () => {
+    const claude: UsageAccount = { id: 'claude', kind: 'claude', label: 'Claude Code' };
+    const codex: UsageAccount = { id: 'codex', kind: 'codex', label: 'Codex' };
+    const work: UsageAccount = { id: 'codex_work', kind: 'codex', label: 'Work' };
+    const picker = () => document.querySelector<HTMLElement>('[aria-label="Account"]');
+
+    const choose = async (label: string): Promise<void> => {
+        await act(async () => picker()!.click());
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((each) => each.textContent!.startsWith(label))!;
+
+        await act(async () => {
+            option.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+            option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            option.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+            option.click();
+        });
+    };
+
+    await pick('today');
+    await draw(true);
+    await questions[0]!.answer(4, [claude, codex, work]);
+    await choose('Work');
+    expect(questions[1]!.asked.accounts).toEqual(['codex_work']);
+
+    await questions[1]!.answer(0, [claude, codex]);
+    expect(picker()?.textContent).toBe('codex_work');
+
+    await choose('All accounts');
+    expect(questions[2]!.asked.accounts).toBeUndefined();
+    await questions[2]!.answer(4, [claude, codex]);
+    expect(picker()).toBeNull();
 });
