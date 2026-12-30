@@ -7,14 +7,16 @@ import type { PromptDraft } from './use-prompt-menus';
 
 /*
  * What a prompt still holds of what was picked in it, as a send of the composer carries it. The
- * references are the ones the box draws, so this reads the draft before its pills become labels.
+ * references are the ones the box draws, so they are read in the draft before its pills become labels.
+ * Files and skills are looked up in `sent`, the text as it leaves, where no name matches a placeholder.
  */
 export function promptPicks(
     value: PromptDraft & Pick<ChipDraft, 'attachments' | 'imageRefs'>,
-    referables: Referables
+    referables: Referables,
+    sent: Pick<PromptDraft, 'text' | 'quotes'> = value
 ): Pick<ChatSendExtras, 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'> {
     // The words of a quote are not the person's, so what they spell is no pick.
-    const text = withoutRanges(value.text, value.quotes ?? []).trim();
+    const text = withoutRanges(sent.text, sent.quotes ?? []).trim();
     const tokens = referenceTokens([...value.chats, ...value.references], referables.items, value.referenceNames);
     const shown = [...new Set(shownChips(value, tokens).flatMap((chip) => (chip.kind === 'reference' ? [chip.value] : [])))];
 

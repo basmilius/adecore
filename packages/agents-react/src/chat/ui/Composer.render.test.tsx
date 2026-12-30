@@ -934,6 +934,28 @@ describe('# references', () => {
         });
     });
 
+    test.each([
+        ['[image]', 'a.png', 'image/png'],
+        ['[file]', 'a.pdf', 'application/pdf']
+    ])('a deleted file named like %s is not sent for the attachment behind another', async (pill, name, mime) => {
+        const attachment = { name, mime, data: 'aGVsbG8=' };
+        const from = '@notes '.length;
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text: `@notes ${pill}`,
+            mentions: [`notes ${pill}`, 'notes'],
+            attachments: [attachment],
+            imageRefs: [{ from, to: from + pill.length, key: uploadKey(attachment) }]
+        });
+
+        const composer = await mount();
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]?.extras.mentions).toEqual(['notes']);
+    });
+
     test('the send carries a file and a skill whose chip a longer name or code hides', async () => {
         const text = 'read @Makefile (old) and `run @src/a.ts $review now`';
         writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] });
