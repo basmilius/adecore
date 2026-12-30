@@ -353,8 +353,18 @@ export class ChatCore {
     private readonly subagents: SubagentReader;
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
     private readonly recentSends = new Map<string, Promise<{ queued: boolean; turnId: string }>>();
-    private readonly childHolds = new ChildHolds((clientId, chatId, toolUseId) =>
-        this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId, toolUseId } })
+    /*
+     * A chat a client follows a task from stays loaded, since its row and the events of its tasks say which agent
+     * to follow. A client that lets go or disconnects ends its own, and a clear, a removal or a shutdown ends them all.
+     */
+    private readonly childHolds = new ChildHolds(
+        (clientId, chatId, toolUseId) => this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId, toolUseId } }),
+        // The unload that came due while it was followed found it in use, and nothing else asks again.
+        (chatId) => {
+            if (this.chats.has(chatId)) {
+                this.scheduleUnload(chatId);
+            }
+        }
     );
     /* Where Claude Code keeps the projects of its default account on this machine; empty when it has none. */
     readonly claudeProjectsDir: string;
@@ -1707,6 +1717,7 @@ export class ChatCore {
 
         await this.hooks.clearing?.(chatId);
         const ended = session.clear(force);
+        this.childHolds.releaseParent(chatId);
         const hidden = this.clearedTasks.get(chatId) ?? new Set<string>();
 
         for (const task of this.hooks.taskRows?.(chatId) ?? []) {
@@ -1920,8 +1931,6 @@ export class ChatCore {
         this.hooks.forgotten?.(chatId);
         this.clearedTasks.delete(chatId);
 
-        this.childHolds.releaseParent(chatId);
-
         await writing;
         await ended;
 
@@ -1988,10 +1997,11 @@ export class ChatCore {
     }
 
     /*
-     * Leaves a chat on disk alone once memory has no use for it. That holds when nobody reads it, no
-     * turn, request, hold or move is under way, its CLI holds no work, no resume is owed, and it holds
-     * no preamble that is asked again before it is said (`NoteDelivery.holds`). A CLI left idle ends
-     * with it, or every chat nobody reads would keep a process for good. Answers whether it left.
+     * Leaves a chat on disk alone once memory has no use for it. That holds when nobody reads it or
+     * follows the conversation of one of its tasks, no turn, request, hold or move is under way, its CLI
+     * holds no work, no resume is owed, and it holds no preamble that is asked again before it is said
+     * (`NoteDelivery.holds`). A CLI left idle ends with it, or every chat nobody reads would keep a
+     * process for good. Answers whether it left.
      * The next create, attach or note loads it again from its record, as after a restart.
      */
     async unloadIdle(chatId: string): Promise<boolean> {
@@ -2031,6 +2041,7 @@ export class ChatCore {
             session !== undefined &&
             this.store !== null &&
             (this.attached.get(chatId)?.size ?? 0) === 0 &&
+            !this.childHolds.holdsParent(chatId) &&
             !this.creating.has(chatId) &&
             !this.relocations.has(chatId) &&
             session.relocatable &&
@@ -2086,6 +2097,7 @@ export class ChatCore {
     /* Drops what the core keeps of a loaded chat beside its session, which a kill and an unload share. */
     private forgetLoaded(chatId: string): void {
         this.subagents.releaseChat(chatId);
+        this.childHolds.releaseParent(chatId);
         this.uiQueries?.forget(chatId);
         this.coalescers.get(chatId)?.dispose();
         this.coalescers.delete(chatId);
@@ -2198,6 +2210,8 @@ export class ChatCore {
         for (const session of this.chats.values()) {
             session.freeze();
         }
+
+        this.childHolds.releaseAll();
 
         for (const chatId of this.chats.keys()) {
             this.cancelWaiting(chatId);

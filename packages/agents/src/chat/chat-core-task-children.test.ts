@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -291,6 +291,170 @@ describe('with the tasks of the host', () => {
                 expect((await page).context?.chatId).toBe('next');
                 expect(await items).toMatchObject([{ text: 'The agent now' }]);
             }
+        });
+    });
+
+    describe('when the chat a client follows a task from leaves', () => {
+        let told: string[];
+        let onTold: (clientId: string) => void;
+
+        const follow = (clientId = 'reader', watch = true) => core.subagent(clientId, { chatId: 'fork', toolUseId: 'task-one', watch });
+
+        const handOver = (): void => {
+            tasks = [task({ childId: 'next' })];
+            core.syncTaskRow(tasks[0]!);
+        };
+
+        const say = (chatId: string): void => {
+            core.get(chatId)!.addNote('info', 'More');
+        };
+
+        /* Starts to follow, and answers with what lets the conversation load. */
+        const openHeld = () => {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            const hasStored = core.hasStored.bind(core);
+
+            const held = spyOn(core, 'hasStored').mockImplementation(async (id) => {
+                await promise;
+
+                return hasStored(id);
+            });
+
+            const opening = follow();
+
+            return async () => {
+                resolve();
+                await opening;
+                held.mockRestore();
+            };
+        };
+
+        beforeEach(async () => {
+            await core.shutdown();
+            core = new ChatCore({
+                providers,
+                store: new ChatStore(home),
+                attachments: new AttachmentStore(home),
+                unloadAfterMs: 1000,
+                hooks: {
+                    taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId),
+                    taskOf: (taskId) => tasks.find((entry) => entry.id === taskId)
+                }
+            });
+
+            for (const chatId of ['fork', 'child', 'next']) {
+                await core.create({ chatId, provider: 'claude', cwd: home });
+            }
+
+            core.get('fork')!.upsertItems([taskRow()]);
+            told = [];
+            onTold = () => undefined;
+
+            for (const clientId of ['reader', 'other']) {
+                core.subscribe(clientId, (event) => {
+                    if (event.event === 'chat.subagentChanged') {
+                        told.push(clientId);
+                        onTold(clientId);
+                    }
+                });
+            }
+        });
+
+        test('a detach and the unload after it leave the client following', async () => {
+            await core.attach('fork', 'reader');
+            await follow();
+            core.detach('fork', 'reader');
+            expect(await core.unloadIdle('fork')).toBe(false);
+            expect(await core.deleteRecord('fork')).toBe(false);
+
+            handOver();
+            expect(told).toEqual(['reader']);
+
+            say('child');
+            expect(told).toHaveLength(1);
+
+            say('next');
+            expect(told).toHaveLength(2);
+        });
+
+        test('an opening that still loads keeps the chat as well', async () => {
+            const load = openHeld();
+            expect(await core.unloadIdle('fork')).toBe(false);
+
+            await load();
+            handOver();
+            expect(told).toEqual(['reader']);
+        });
+
+        test('the chat unloads by itself once the last client lets go, and its record can go', async () => {
+            for (const end of [() => follow('reader', false), async () => core.detachAll('reader')]) {
+                await core.create({ chatId: 'fork', provider: 'claude', cwd: home });
+                await follow();
+                await follow('other');
+                jest.useFakeTimers();
+
+                try {
+                    core.detach('fork', 'reader');
+                    jest.advanceTimersByTime(1000);
+                    core.detachAll('other');
+                    jest.advanceTimersByTime(1000);
+                    expect(jest.getTimerCount()).toBe(0);
+
+                    await end();
+                    expect(jest.getTimerCount()).toBeGreaterThan(0);
+                } finally {
+                    jest.useRealTimers();
+                }
+
+                expect(await core.unloadIdle('fork')).toBe(true);
+            }
+
+            expect(await core.deleteRecord('fork')).toBe(true);
+            handOver();
+            say('child');
+            say('next');
+            expect(told).toEqual([]);
+        });
+
+        for (const [name, leave] of [
+            ['a clear', () => core.clear('fork')],
+            ['a close', () => core.kill('fork')],
+            ['a shutdown', () => core.shutdown()]
+        ] as const) {
+            test(`${name} lets go of the client`, async () => {
+                await follow();
+                const child = core.get('child')!;
+                await leave();
+                handOver();
+                child.addNote('info', 'More');
+                expect(told).toEqual([]);
+            });
+
+            test(`${name} ends an opening that still loads`, async () => {
+                const child = core.get('child')!;
+                const load = openHeld();
+                await leave();
+                handOver();
+                await load();
+                child.addNote('info', 'More');
+                core.get('next')!.addNote('info', 'More');
+                expect(told).toEqual([]);
+            });
+        }
+
+        test('a client that lets go when it hears of the new agent leaves the one that opened it following', async () => {
+            await follow();
+            tasks = [task({ childId: 'next' })];
+            onTold = (clientId) => {
+                if (clientId === 'reader') {
+                    void follow('reader', false);
+                }
+            };
+            await follow('other');
+            expect(told).toEqual(['reader']);
+
+            say('next');
+            expect(told).toEqual(['reader', 'other']);
         });
     });
 
