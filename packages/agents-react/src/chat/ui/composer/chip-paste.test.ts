@@ -3,7 +3,6 @@ import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore
 import { EditorSelection, EditorState, type Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { uploadBytes } from '../../attachments';
-import { shownChips } from '../../draft-chips';
 import { EMPTY_DRAFT, outgoingMessage } from '../../drafts';
 import { uploadKey } from '../../image-refs';
 import { CHIPS_CLIPBOARD_TYPE, type ReferenceToken } from '../../mentions';
@@ -118,43 +117,60 @@ describe('the names a paste gets beside the ones the draft holds', () => {
         const chips = copied === null ? null : { text: clip, mentions: [], skills: [], references: copied };
         const pasted = pasteWithChips(viewOf(draft), clip, chips, { ...choices, referables, held: { mentions: [], skills: [], references: held } });
 
-        return { text: draft.state.doc.toString(), references: pasted?.references };
-    };
-
-    /* What a paste of `#Plan` right before a text leaves, and the views it reads as once a space is typed behind it. */
-    const pasteBefore = (behind: string, held: ReferenceToken[], copied: ReferenceToken[] | null) => {
-        const { text, references = [] } = pasteInto('', held, '#Plan', copied, behind);
-        const end = text.length - behind.length;
-        const names = [...held.filter(({ id }) => !references.some((token) => token.id === id)), ...references];
-        const spaced = { text: `${text.slice(0, end)} ${behind}`, mentions: [], skills: [] };
-
-        return { text, views: shownChips(spaced, names).map(({ value }) => value) };
+        return { text: draft.state.doc.toString(), references: pasted?.references, caret: draft.state.selection.main.head };
     };
 
     const copy = [{ id: 'view-c', name: 'Plan' }];
+    const plan = [{ id: 'view-a', name: 'Plan' }];
 
-    describe.each([['needs work'], ['[image]'], ['#Other'], ['(later)'], ['-x'], ['/x']])('right before %s', (behind) => {
-        test('a copy keeps its # and is a chip after a space', () => {
-            expect(pasteBefore(behind, [], copy)).toEqual({ text: `#Plan${behind}`, views: ['view-c'] });
-        });
+    test.each([
+        ['', 'needs work', '#Plan needs work'],
+        ['and', '', 'and #Plan'],
+        ['a', 'b', 'a #Plan b'],
+        ['[image]', '[image]', '[image] #Plan [image]'],
+        ['#Other', '#Other', '#Other #Plan #Other'],
+        ['(', '(', '( #Plan ('],
+        ['-', '-', '- #Plan -'],
+        ['/', '/', '/ #Plan /'],
+        ['', '', '#Plan'],
+        ['see ', ' now', 'see #Plan now'],
+        ['see\n', '\nnow', 'see\n#Plan\nnow'],
+        ['see ', ')', 'see #Plan)'],
+        ['see ', '. Now', 'see #Plan. Now'],
+        ['`a', 'b`', '`a#Planb`']
+    ])('a copy between %j and %j leaves %j', (before, behind, text) => {
+        const pasted = pasteInto(before, [], '#Plan', copy, behind);
+        expect(pasted).toEqual({ text, references: copy, caret: text.indexOf('#Plan') + '#Plan'.length });
 
-        test('a copy gets its number when another view has the name', () => {
-            expect(pasteBefore(behind, [{ id: 'view-a', name: 'Plan' }], copy)).toEqual({ text: `#Plan 2${behind}`, views: ['view-c'] });
-        });
-
-        test('a copy of a view that is there already gets the name it has here', () => {
-            expect(pasteBefore(behind, [{ id: 'view-c', name: 'Plan 2' }], copy)).toEqual({ text: `#Plan 2${behind}`, views: ['view-c'] });
-        });
-
-        test('plain text stays as it was, and reads as the view the draft holds', () => {
-            expect(pasteInto('', [], '#Plan', null, behind)).toEqual({ text: behind, references: undefined });
-            expect(pasteInto('', [{ id: 'view-c', name: 'Plan' }], '#Plan B and #Plan', null, behind).text).toBe(`#Plan B and #Plan${behind}`);
-        });
+        const numbered = pasteInto(before, plan, '#Plan', copy, behind);
+        expect(numbered.text).toBe(before.startsWith('`') ? text : text.replace('#Plan', '#Plan 2'));
     });
 
-    test('a name that the text behind it makes another view becomes words', () => {
-        const pasted = pasteInto('', [{ id: 'view-a', name: 'Planning' }], '#Plan', copy, 'ning');
-        expect(pasted.text).toBe('Planning');
+    test('only a reference at the edge of a copy gets a space', () => {
+        expect(pasteInto('a', [], 'x #Plan y', copy, 'b').text).toBe('ax #Plan yb');
+    });
+
+    test('a copy in code brings no name that words of the draft would read as', () => {
+        const pasted = pasteInto('#Plan now `', [{ id: 'view-a', name: 'Plan 2' }], '#Plan', copy, '`');
+        expect(pasted).toMatchObject({ text: '#Plan now `#Plan`', references: [] });
+    });
+
+    test('a space, a paste and a number are one step', () => {
+        const draft = new Draft('andthen', {});
+        draft.apply({ selection: { anchor: 3 } });
+        const chips = { text: '#Plan', mentions: [], skills: [], references: copy };
+        pasteWithChips(viewOf(draft), '#Plan', chips, { ...choices, held: { mentions: [], skills: [], references: plan } });
+        expect(draft.state.doc.toString()).toBe('and #Plan 2 then');
+        expect(draft.undo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('andthen');
+        expect(draft.redo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('and #Plan 2 then');
+    });
+
+    test('plain text gets no space, and a name that goes on in the words behind it stays as typed', () => {
+        const roadmap = [{ id: 'view-a', name: 'Roadmap' }];
+        expect(pasteInto('', roadmap, '#Plan and #Plan', null, 'ning').text).toBe('#Roadmap and #Planning');
+        expect(pasteInto('', plan, '#Plan B and #Plan', null, 'ning').text).toBe('#Plan B and #Planning');
     });
 
     test.each([
@@ -162,29 +178,24 @@ describe('the names a paste gets beside the ones the draft holds', () => {
         ['a longer name last', '#Plan and #Plan B', [{ id: 'view-b', name: 'Plan B' }], '#Plan and #Plan B', { id: 'view-a', name: 'Plan' }],
         ['one view under both its names', '#Plan 2 and #Plan', [{ id: 'view-a', name: 'Plan 2' }], '#Plan 2 and #Plan 2', { id: 'view-a', name: 'Plan 2' }]
     ])('plain text keeps what it spells: %s', (_name, clip, held, text, reference) => {
-        expect(pasteInto('', held, clip, null)).toEqual({ text, references: [reference] });
+        expect(pasteInto('', held, clip, null)).toMatchObject({ text, references: [reference] });
     });
 
-    test('a name in plain text that the words behind it change becomes words', () => {
+    test('a name the draft holds stays as typed in plain text, whatever the words behind it make of it', () => {
         const held = [
             { id: 'view-c', name: 'Old' },
             { id: 'view-d', name: 'Old 2' }
         ];
 
-        expect(pasteInto('', held, '#Plan #Old', null, ' 2 weeks')).toEqual({
-            text: '#Plan Old 2 weeks',
+        expect(pasteInto('', held, '#Plan #Old', null, ' 2 weeks')).toMatchObject({
+            text: '#Plan #Old 2 weeks',
             references: [{ id: 'view-a', name: 'Plan' }]
         });
     });
 
     test('a paste that joins on to the chip before it does not take its place', () => {
         const pasted = pasteInto('#Plan', [{ id: 'view-a', name: 'Plan' }], 'ning and #Planning', [{ id: 'view-c', name: 'Planning' }]);
-        expect(pasted).toEqual({ text: '#Planning and #Planning 2', references: [{ id: 'view-c', name: 'Planning 2' }] });
-    });
-
-    test('a paste that runs into a longer name brings no chip that would read as part of it', () => {
-        const pasted = pasteInto('#Plan 2', [{ id: 'view-a', name: 'Plan 2' }], '#Plan', [{ id: 'view-c', name: 'Plan' }]);
-        expect(pasted).toEqual({ text: '#Plan 2#Plan', references: [] });
+        expect(pasted).toMatchObject({ text: '#Planning and #Planning 2', references: [{ id: 'view-c', name: 'Planning 2' }] });
     });
 });
 

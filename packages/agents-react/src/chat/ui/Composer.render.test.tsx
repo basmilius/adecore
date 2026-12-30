@@ -1008,6 +1008,31 @@ describe('# references', () => {
             expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
         });
 
+        test('a copy pasted right before words that spell a deleted pick points at its own view', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan 2 review', { id: 'view-review', name: 'Plan 2 review' });
+            expect(composer.text()).toBe('#Plan #Plan 2 review');
+            await act(async () => composer.view().dispatch({ changes: { from: 6, to: composer.text().length, insert: 'review' }, userEvent: 'delete' }));
+            await composer.caret(6);
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 3 review');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
+        test.each(['Planning', 'Plan'])('a copy pasted right after a word is sent beside a pick called %s', async (name) => {
+            const items = [{ id: 'view-canvas', name, kind: 'canvas', group: 'views' } as const, plans.items[1]!];
+            const composer = await mount({ host: { useReferables: () => ({ items, chatsOnly: false }) } });
+            await composer.type(`#${name}`);
+            await composer.press('Enter');
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type('and');
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
         test('a paste over a chip keeps the name its view had, so an undo finds every view again', async () => {
             const composer = await withFirst();
             await composer.type('2 weeks, #Pl');

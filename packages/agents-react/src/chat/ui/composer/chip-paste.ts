@@ -3,13 +3,16 @@ import type { EditorState, StateEffect, TransactionSpec } from '@codemirror/stat
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
 import { uploadBytes } from '../../attachments';
+import { shownChips } from '../../draft-chips';
 import { namesInPlace, union, type ChatDraft } from '../../drafts';
 import { placeholderOf, rewritten, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
 import {
     chipRanges,
     clipboardChipsOf,
     hasClipboardChips,
+    isTokenEnd,
     namedReferenceRanges,
+    opensToken,
     tokenizeChips,
     writeClipboardChips,
     type ClipboardChips,
@@ -89,17 +92,30 @@ export function withPastedChips(draft: ChatDraft, chips: ClipboardChips, choices
     };
 }
 
+/* Where a paste between `from` and `to` needs a space, so the reference it starts or ends with is a chip beside what stands there. */
+function spacesBeside(state: EditorState, { from, to }: TextRange, { mentions, skills, references }: ClipboardChips): number[] {
+    const text = state.doc.toString();
+    const code = codeRanges(state);
+
+    const chips = shownChips({ text: text.slice(from, to), mentions, skills }, references)
+        .filter(({ kind }) => kind === 'reference')
+        .map((chip) => ({ from: chip.from + from, to: chip.to + from }))
+        .filter((chip) => !code.some((range) => chip.from < range.to && chip.to > range.from));
+
+    return [...(chips[0]?.from === from && !opensToken(text[from - 1], '#') ? [from] : []), ...(chips.at(-1)?.to === to && !isTokenEnd(text[to]) ? [to] : [])];
+}
+
 /*
  * Makes a paste in the editor and says which chips it brings, each reference under the name it got in this
- * draft. The names are part of the paste, so one undo takes both back. `spelled` is every reference the text
- * of the paste spells, where that is more than its chips.
+ * draft. The names and the spaces beside it are part of the paste, so one undo takes it all back. Plain text
+ * gets no spaces, and `spelled` says every reference it holds, also the ones the draft had already.
  */
 export function dispatchPaste(
     view: EditorView,
     paste: TransactionSpec,
     chips: ClipboardChips,
     choices: PasteChoices,
-    spelled: readonly ReferenceToken[] = chips.references
+    spelled?: readonly ReferenceToken[]
 ): ClipboardChips {
     const pasted = view.state.update(paste);
     let from = pasted.newDoc.length;
@@ -111,25 +127,26 @@ export function dispatchPaste(
     });
 
     const { mentions, skills, references } = choices.held;
-
-    const { uploads, refs } = imagesOf(pasted.state);
+    const spaces = spelled === undefined ? spacesBeside(pasted.state, { from, to }, chips) : [];
+    const spaced = spaces.length === 0 ? pasted : view.state.update(pasted, { changes: spaces.map((at) => ({ from: at, insert: ' ' })), sequential: true });
+    const { uploads, refs } = imagesOf(spaced.state);
 
     const { changes, tokens } = namesInPlace(
         {
-            text: pasted.state.doc.toString(),
+            text: spaced.state.doc.toString(),
             attachments: uploads,
             imageRefs: refs,
-            quotes: quotesOf(pasted.state),
+            quotes: quotesOf(spaced.state),
             mentions: choices.mentions ? union(mentions, chips.mentions) : mentions,
             skills: union(skills, chips.skills)
         },
-        { from, to },
+        { from, to: to + spaces.length },
         chips.references,
         references,
         spelled
     );
 
-    view.dispatch(changes.length === 0 ? pasted : view.state.update(pasted, { changes, sequential: true }));
+    view.dispatch(changes.length === 0 ? spaced : view.state.update(spaced, { changes, sequential: true }));
 
     return { ...chips, references: tokens };
 }
