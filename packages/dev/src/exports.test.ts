@@ -3,6 +3,7 @@ import { describePublicApi } from '../../../scripts/public-api.ts';
 await describePublicApi({
     url: import.meta.url,
     entries: {
+        './link': 'link.ts',
         './module-cycles': 'module-cycles.ts'
     }
 });

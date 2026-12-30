@@ -16,6 +16,7 @@ The package has no command of its own. Each entry point is a function, and your 
 
 | Entry point | What it does |
 | --- | --- |
+| [`@adecore/dev/link`](/dev/link) | Switches between npm and a checkout of ADE CORE, and moves to another release |
 | [`@adecore/dev/module-cycles`](/dev/module-cycles) | Refuses import cycles between the modules of a repository |
 
 The names it exports are in the [reference](/dev/reference).

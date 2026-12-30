@@ -70,6 +70,10 @@ jobs:
       - name: 🧪 Test
         run: bun run test --parallel=2 --no-isolate
 
+      # Runs real installs from local tarballs, which the default suite leaves out.
+      - name: 🔗 Test the link command
+        run: bun run test:link
+
   windows:
     runs-on: windows-latest
     name: 🪟 Windows backend checks and tests
@@ -96,6 +100,9 @@ jobs:
           ./packages/service/src ./packages/shell/src
         env:
           ADECORE_TEST_TASK_SCHEDULER: '1'
+
+      - name: 🔗 Test the link command
+        run: bun run test:link
 
   windows-helper:
     runs-on: windows-latest

@@ -414,6 +414,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
     '/dev/': [
         group('Development scripts', [
             ['Overview', '/dev/'],
+            ['Linking a checkout', '/dev/link'],
             ['Module cycles', '/dev/module-cycles']
         ]),
         group('Reference', [['Exports', '/dev/reference']])
