@@ -153,6 +153,19 @@ describe('an error of a turn that is no limit', () => {
     });
 });
 
+test('an error without the mark of a limit keeps its line beside a marked request', () => {
+    const limit = { kind: 'overload' as const };
+    const items = [
+        turn('t1', 100, { state: 'error', limit }),
+        note('n1', 110, { turnId: 't1', text: 'The request failed: overloaded', limit }),
+        note('n2', 120, { turnId: 't1', text: 'Prompt is too long' })
+    ];
+    const rows = deriveTimelineRows(items, { ...options, expandedTurns: new Set(['t1']) });
+
+    expect(rows.flatMap((row) => (row.kind === 'note' ? [row.text] : []))).toEqual(['Prompt is too long']);
+    expect(limitRows(rows)[0]!.failures.map((failure) => failure.turn)).toEqual([undefined]);
+});
+
 describe('refusals in one turn', () => {
     const inTurn = (marked: boolean): ChatThreadItem[] => {
         const [head, ...rest] = refusedTurn('t1', 100, {}, marked);
@@ -233,6 +246,7 @@ test('counts sub-agents only while each of them failed', () => {
     expect(count({ status: 'running' })).toBeNull();
     expect(count({ status: 'done' })).toBeNull();
     expect(count({ status: 'failed', stopped: true })).toBeNull();
+    expect(count({ status: 'failed', startedAt: 9000 })).toBeNull();
 });
 
 describe('the header of a turn a limit stopped at once', () => {
@@ -251,6 +265,45 @@ describe('the header of a turn a limit stopped at once', () => {
         expect(headerOf([...asked, refusedAgent('a2', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
         expect(headerOf([refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
         expect(headerOf([...asked, refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, { origin: 'agent', taskIds: ['one'] })])).toEqual(['t2']);
+    });
+
+    test('comes back once the sub-agent it names no longer shows that it failed', () => {
+        const thread = (extra: Partial<ChatSubagentItem>): ChatThreadItem[] => [
+            turn('t1', 1),
+            agent('a1', 't1', 'Review the parser', extra),
+            refusedAgent('a1', 5000),
+            ...refusedTurn('t2', 5100, FAILED_WAKE)
+        ];
+
+        expect(headerOf(thread({}))).toEqual([]);
+        expect(headerOf(thread({ status: 'running', startedAt: 8000 }))).toEqual(['t2']);
+        expect(headerOf(thread({ status: 'done', startedAt: 8000 }))).toEqual(['t2']);
+        expect(headerOf(thread({ status: 'failed', startedAt: 8000 }))).toEqual(['t2']);
+        expect(headerOf(thread({ status: 'failed', stopped: true }))).toEqual(['t2']);
+
+        const derive = createTimelineDeriver();
+        derive(thread({}), options);
+        expect(kinds(derive(thread({ status: 'done', startedAt: 8000 }), options))).toContain('turn-start');
+    });
+
+    test('leaves the reset in sight where it names a message or a task instead', () => {
+        const limit = { kind: 'overload' as const };
+        const notice = 'Resumed after the usage limit reset';
+
+        for (const wake of [{ messageFrom: ['node'] }, { taskIds: ['one'] }]) {
+            const rows = deriveTimelineRows(
+                [
+                    ...refusedTurn('t1', 100, { origin: 'agent', ...wake }),
+                    turn('t2', 5100, { state: 'error', origin: 'agent', limit, label: 'the usage limit reset', ...wake }),
+                    note('t2-again', 5100, { turnId: 't2', level: 'info', text: notice }),
+                    note('t2-error', 5200, { turnId: 't2', text: 'Overloaded', limit })
+                ],
+                options
+            );
+
+            expect(kinds(rows)).toEqual(['turn-start', 'limit', 'turn-start', 'note', 'limit']);
+            expect(rows[3]).toMatchObject({ text: notice });
+        }
     });
 
     test('stays when a reset took the chat up, before an overload stopped it', () => {

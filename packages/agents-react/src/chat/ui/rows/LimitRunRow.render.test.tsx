@@ -65,6 +65,15 @@ test('counts requests while a sub-agent goes on, and says no more of it than tha
     });
 });
 
+test('gives no duration from a start after the refused request', async () => {
+    const again = failures.with(0, { ...failures[0]!, agent: { ...parser, startedAt: 70_000, status: 'done' } });
+
+    await draw({ failures: again, expanded: true }, (host) => {
+        expect(host.textContent).toContain('Review the parsera request failed');
+        expect(host.textContent).not.toContain('Review the parsera request failed after');
+    });
+});
+
 test('does not call a sub-agent that was stopped a failed one', async () => {
     const stopped = failures.with(0, { ...failures[0]!, agent: { ...parser, stopped: true } });
 

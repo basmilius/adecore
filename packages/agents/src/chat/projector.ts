@@ -632,7 +632,7 @@ export class ThreadProjector {
                 if (event.state === 'error' && event.signIn === true) {
                     events.push(this.signInNote(event.error));
                 } else if (event.error) {
-                    events.push(this.note('error', event.error, event.limit === undefined ? {} : { limit: event.limit }));
+                    events.push(this.note('error', event.error, event.limit === undefined || event.otherError === true ? {} : { limit: event.limit }));
                 }
 
                 this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);

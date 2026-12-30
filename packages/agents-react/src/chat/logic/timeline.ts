@@ -1026,7 +1026,9 @@ function deriveSettledTurn(
     const told = toldBy === 'messages' || (refused && toldBy === 'limit');
     const rows = openingRows(turnId, turn, previousSelection, told);
     rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, trace), options)));
-    const saysRetry = refused && (told || (turn.origin === 'agent' && Boolean(turn.label)));
+    // A turn the host took up again keeps the messages and tasks of the one before it, and its header names those first.
+    const headedByLabel = turn.origin === 'agent' && Boolean(turn.label) && (turn.messageFrom ?? []).length === 0 && (turn.taskIds ?? []).length === 0;
+    const saysRetry = refused && (toldBy === 'limit' || headedByLabel);
     const drawn = saysRetry ? withoutRetryNotices(rest, limited) : { work: rest, limited };
     const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.

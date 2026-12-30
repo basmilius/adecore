@@ -16,7 +16,9 @@ const TO_THE_SECOND: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-
 function useFailureWords(): (failure: LimitFailure) => { name: string; detail: string } {
     const { t } = useTranslation('agent-chat');
 
-    return ({ at, turn, toolUseId, agent }) => {
+    return (failure) => {
+        const { at, turn, toolUseId, agent } = failure;
+
         if (turn !== undefined) {
             const duration = formatElapsedShort((turn.endedAt ?? at) - turn.createdAt);
             const label = agent?.name ?? (turn.taskIds === undefined ? undefined : turn.label);
@@ -27,12 +29,13 @@ function useFailureWords(): (failure: LimitFailure) => { name: string; detail: s
             };
         }
 
-        const requestOnly = toolUseId !== undefined && !agentFailed(agent);
+        const requestOnly = toolUseId !== undefined && !agentFailed(failure);
 
         return {
             name: agent?.name ?? t(toolUseId === undefined ? 'limit.run.request' : 'limit.run.agent'),
             detail:
-                agent === undefined
+                // An agent that was started again since no longer says when this start of it was.
+                agent === undefined || agent.startedAt > at
                     ? t(requestOnly ? 'limit.run.requestFailed' : 'limit.run.failed')
                     : t(requestOnly ? 'limit.run.requestFailedAfter' : 'limit.run.failedAfter', { duration: formatElapsedShort(at - agent.startedAt) })
         };

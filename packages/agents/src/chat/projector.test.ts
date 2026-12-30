@@ -193,6 +193,15 @@ describe('ThreadProjector', () => {
         ]);
     });
 
+    test('an error that is about something else than the limit of its turn is a note without it', () => {
+        const { thread, project } = setup();
+        const limit = { kind: 'usage' as const };
+        project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Prompt is too long', limit, otherError: true });
+
+        expect(thread.list().find((item) => item.kind === 'turn')).toMatchObject({ state: 'error', limit });
+        expect(thread.list().find((item) => item.kind === 'note')).not.toHaveProperty('limit');
+    });
+
     test('an agent that handed its report over in a call says that report, and one without any goes by its name', () => {
         const settle = (...calls: BackendEvent[]) => {
             const { thread, project } = setup();

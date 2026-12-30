@@ -299,6 +299,8 @@ export type BackendEvent =
           code?: string;
           native?: { turnId?: string; lastUuid?: string };
           limit?: ChatTurnLimit;
+          // Set beside `limit` when `error` is no refusal by it, or may not be, so a client keeps that error on a line of its own.
+          otherError?: boolean;
           // The next prompt needs fresh process credentials, once native work and requests have settled.
           replaceProcess?: boolean;
           // The API no longer takes the CLI's login, which a person renews by logging in again.

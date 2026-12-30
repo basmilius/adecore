@@ -251,16 +251,15 @@ const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed
 // A refused key is reported as a failed login too, and logging in again does not replace it.
 const API_KEY_ERROR = /\bapi[- ]key\b/i;
 
-/*
- * The kind of the error a turn ended on as far as a limit goes: by the status the API answered its last request with,
- * and by the error the CLI named last where the result has no status.
- */
-function endingKind(status: unknown, named: string | null): string | null {
-    if (typeof status !== 'number' || status < 400) {
-        return named;
+/* Whether the error a turn ended on is a refusal by a limit, by the last error the CLI named and the status of the API. */
+function endedOnLimit(named: string | null, status: unknown): boolean {
+    const refused = status === 429 || status === 529;
+
+    if (typeof status === 'number' && status >= 400 && !refused) {
+        return false;
     }
 
-    return status === 429 ? 'rate_limit' : status === 529 ? 'overloaded' : null;
+    return named === null ? refused : named === 'rate_limit' || named === 'overloaded';
 }
 
 /* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
@@ -379,6 +378,8 @@ export class ClaudeProtocol {
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
     private apiError: string | null = null;
+    // The same, until the turn goes on after it.
+    private openError: string | null = null;
     // What the CLI said about a refused login, which its result does not always repeat.
     private loginError: string | null = null;
     private readonly refusedWindows = new Map<string, number | null>();
@@ -475,6 +476,7 @@ export class ClaudeProtocol {
 
     private forgetRefusal(): void {
         this.apiError = null;
+        this.openError = null;
         this.loginError = null;
         this.refusedWindows.clear();
     }
@@ -1080,7 +1082,7 @@ export class ClaudeProtocol {
             // A message the CLI asks for again starts over without closing the blocks of the one that broke off.
             this.breakInputs(events);
             this.beginTurn(events);
-            this.apiError = null;
+            this.openError = null;
             const message = isRecord(event.message) ? event.message : {};
             this.noteCache(str(message.id), message.usage, events);
             this.streamMessageId = str(message.id);
@@ -1216,12 +1218,16 @@ export class ClaudeProtocol {
             this.beginTurn(events);
         }
 
-        if (!parentRef) {
-            // An answer without an error means the turn went on after the one before it.
-            this.apiError = str(frame.error);
+        if (!parentRef && typeof frame.error === 'string') {
+            this.apiError = frame.error;
         }
 
         const error = str(frame.error);
+
+        if (!parentRef) {
+            this.openError = error;
+        }
+
         // The end of the turn says this text with what to do about it, so it is neither a reply nor a note here.
         const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
@@ -1318,7 +1324,7 @@ export class ClaudeProtocol {
 
         if (error && !loginRefused) {
             const said = content.map((block) => (isRecord(block) ? (str(block.text) ?? '') : '')).join('\n');
-            const limit = this.limit(error, said);
+            const limit = error === 'rate_limit' || error === 'overloaded' ? this.limit(said, error) : null;
 
             events.push({
                 type: 'note',
@@ -1672,9 +1678,11 @@ export class ClaudeProtocol {
         const errors = Array.isArray(frame.errors) ? frame.errors.filter((error): error is string => typeof error === 'string') : [];
         const lastUuid = this.lastUuid;
         this.lastUuid = null;
-        const limit = failed ? this.limit(endingKind(frame.api_error_status, this.apiError), [str(frame.result), ...errors].join('\n')) : null;
+        const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
         const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
+
+        const otherError = limit !== null && !endedOnLimit(this.openError, frame.api_error_status);
 
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
@@ -1698,6 +1706,7 @@ export class ClaudeProtocol {
             ...(failed ? { error } : {}),
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
+            ...(otherError ? { otherError } : {}),
             ...(replaceProcess ? { replaceProcess: true } : {}),
             ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
         });
@@ -1743,16 +1752,11 @@ export class ClaudeProtocol {
     }
 
     /*
-     * What stopped a failed turn, in the words of Claude Code 2.1.281. Any error but `rate_limit` and `overloaded` is
-     * no limit, also while a window of the plan is spent. A window that refused the request or an explicit spent-plan
-     * message is a usage limit. A bare `rate_limit` (a 429
+     * What stopped a failed turn, in the words of Claude Code 2.1.281: a window of the plan that refused
+     * the request or an explicit spent-plan message is a usage limit. A bare `rate_limit` (a 429
      * the plan did not explain) or `overloaded` is a model too busy to answer.
      */
-    private limit(apiError: string | null, message: string): ChatTurnLimit | null {
-        if (apiError !== 'rate_limit' && apiError !== 'overloaded') {
-            return null;
-        }
-
+    private limit(message: string, apiError = this.apiError): ChatTurnLimit | null {
         if (this.refusedWindows.size > 0) {
             let resetsAt = 0;
 
@@ -1772,7 +1776,11 @@ export class ClaudeProtocol {
             return { kind: 'usage' };
         }
 
-        return { kind: 'overload' };
+        if (apiError === 'rate_limit' || apiError === 'overloaded') {
+            return { kind: 'overload' };
+        }
+
+        return null;
     }
 
     private handleControlRequest(frame: Frame, events: BackendEvent[]): void {

@@ -46,6 +46,11 @@ function requestOf(ending: NoteItem, items: readonly ChatThreadItem[]): NoteItem
         return undefined;
     }
 
+    // A host that marks a refusal leaves the mark off an error that is about something else.
+    if (request.limit !== undefined && ending.limit === undefined) {
+        return undefined;
+    }
+
     // After work of the chat the error can be about a later request than the one of the note.
     const wentOn = items.slice(index + 1, end).some((item) => {
         if (parentOf(item) !== null || item.kind === 'subagent' || repeats(item, ending)) {
@@ -188,11 +193,10 @@ export function wokenByRefusal(
     }
 
     if (turn.taskFailed === true && turn.taskToolUseId !== undefined) {
-        // The line can only name an agent the thread holds.
-        return (
-            failures.some((failure) => failure.toolUseId === turn.taskToolUseId) &&
-            items.some((item) => item.kind === 'subagent' && item.toolUseId === turn.taskToolUseId)
-        );
+        // The line says that the agent failed only as long as its item does.
+        const agents = agentsOf(items);
+
+        return failures.some((failure) => failure.toolUseId === turn.taskToolUseId && agentFailed(withAgent(failure, agents)));
     }
 
     const before = failures.findLast((failure) => failure.turn !== undefined)?.turn;
@@ -200,7 +204,7 @@ export function wokenByRefusal(
     return before?.limit?.kind === 'overload' && turnItems.some((item) => item.kind === 'note' && item.level === 'info' && item.text === TRIED_AGAIN);
 }
 
-/* What to draw of a turn that did nothing before the limit stopped it, without the notice that it is a retry, which its header or the line says too. */
+/* What to draw of a turn that did nothing before the limit stopped it, without the notice that it is a retry, for a turn whose header or line says so. */
 export function withoutRetryNotices(
     work: readonly ChatThreadItem[],
     limited: ReadonlyMap<string, LimitRow | null>
@@ -221,6 +225,10 @@ export function withoutRetryNotices(
 
 function asNotes(row: LimitRow): TimelineRow[] {
     return row.failures.map((failure) => ({ kind: 'note', id: failure.id, level: 'error', text: failure.text }));
+}
+
+function agentsOf(items: readonly ChatThreadItem[]): ReadonlyMap<string, ChatSubagentItem> {
+    return new Map(items.flatMap((item) => (item.kind === 'subagent' ? [[item.toolUseId, item as ChatSubagentItem] as const] : [])));
 }
 
 /* What the thread knows of the sub-agent of a failure, for the line that names it. */
@@ -258,7 +266,7 @@ export function gatherLimits(rows: TimelineRow[], items: readonly ChatThreadItem
         }
     }
 
-    const agents = new Map(items.flatMap((item) => (item.kind === 'subagent' ? [[item.toolUseId, item as ChatSubagentItem] as const] : [])));
+    const agents = agentsOf(items);
 
     return joined.flatMap((row): TimelineRow[] => {
         if (row.kind !== 'limit') {
@@ -306,9 +314,12 @@ export function limitRowsOf(rows: readonly TimelineRow[]): ReadonlyMap<string, s
     return found;
 }
 
-/* A sub-agent somebody stopped did not fail, as the counter of a turn has it too. */
-export function agentFailed(agent: LimitFailure['agent']): boolean {
-    return agent?.status === 'failed' && agent.stopped !== true;
+/*
+ * Whether the sub-agent of a request still shows that it failed over it. One somebody stopped did not fail, as the
+ * counter of a turn has it too, and one that was started again since says nothing about this request.
+ */
+export function agentFailed({ at, agent }: LimitFailure): boolean {
+    return agent?.status === 'failed' && agent.stopped !== true && agent.startedAt <= at;
 }
 
 /*
@@ -318,7 +329,7 @@ export function agentFailed(agent: LimitFailure['agent']): boolean {
 export function agentsRefused(failures: readonly LimitFailure[]): number | null {
     const others = failures.filter((failure) => failure.turn === undefined);
 
-    if (others.length === 0 || others.some((failure) => !agentFailed(failure.agent))) {
+    if (others.length === 0 || others.some((failure) => !agentFailed(failure))) {
         return null;
     }
 
