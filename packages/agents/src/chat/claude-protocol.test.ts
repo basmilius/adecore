@@ -2319,7 +2319,7 @@ describe('goals', () => {
             const events = protocol.handle({ type: 'system', subtype: 'informational', level: 'warning', content });
             expect(events).toEqual([
                 { type: 'goal', goal: expect.objectContaining({ objective: 'tests pass', status: 'paused', checks: sentBack ? 9 : 8 }) },
-                { type: 'note', level: 'warning', text: expect.stringContaining('stopped working toward the goal') }
+                { type: 'note', level: 'warning', text: expect.stringContaining('paused the goal') }
             ]);
 
             const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
