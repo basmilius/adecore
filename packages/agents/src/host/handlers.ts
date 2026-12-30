@@ -112,7 +112,7 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
         }),
         'chat.moveQueued': (payload) => ({ moved: chats.moveQueued(payload.chatId, payload.messageId, payload.after) }),
         'chat.stopQueue': (payload) => {
-            chats.stopQueue(payload.chatId, payload.stops);
+            chats.stopQueue(payload.chatId, payload.stops, payload.seq);
 
             return {};
         },

@@ -98,6 +98,19 @@ function withoutHidden(info: ChatInfo): ChatInfo {
     return rest;
 }
 
+/* What keeps the queue of a chat from going on by itself. */
+function holdOf(info: ChatInfo): readonly unknown[] {
+    return [info.queuePaused === true, info.queueStops === true, info.queueAsked?.turnId ?? null];
+}
+
+/*
+ * The hold as one value to compare. A turn that opens and ends while the queue is held may leave a limit, an error or a
+ * stop as a newer reason under the same flags, so the turn counts, and so does the resume a limit is owed after it.
+ */
+function holdKey(info: ChatInfo): string {
+    return JSON.stringify([...holdOf(info), info.activeTurnId, info.resumeAt ?? null]);
+}
+
 /* A message a person or the agent wrote in the chat's own thread; a subagent's words belong to its row. */
 function isBookmarkable(item: ChatItem): item is BookmarkableItem {
     return item.kind === 'user' || (item.kind === 'assistant' && (item.parentToolUseId ?? null) === null);
@@ -387,6 +400,8 @@ export class ChatCore {
     private readonly spawn: SpawnChatProcess | null;
     // What `chat.status` last said about each chat, so the broadcast is one per change and not one per info event.
     private readonly announced = new Map<string, string>();
+    // What holds the queue of each loaded chat, and the seq of the event that last changed it.
+    private readonly holds = new Map<string, { held: string; seq: number }>();
     private readonly logs = new Map<string, ChatLog>();
     // How big each record was the last time it went to disk, and the writes waiting for a big one.
     private readonly sizes = new Map<string, number>();
@@ -767,7 +782,10 @@ export class ChatCore {
         const nameChat = this.nameChat;
         const titlePolicy = this.titlePolicy;
         const base = this.hooks.envFor ? this.hooks.envFor(payload.chatId, this.env) : this.env;
-        this.logs.set(payload.chatId, await this.readToLoad(() => this.openLog(payload.chatId, stored ?? null)));
+        const log = await this.readToLoad(() => this.openLog(payload.chatId, stored ?? null));
+        this.logs.set(payload.chatId, log);
+        // Which event before the load set the hold is not kept, so only a client that read the chat since then may lift it.
+        this.holds.set(payload.chatId, { held: holdKey(info), seq: log.seq });
         const promptNotes = this.hooks.promptNotesFor?.(payload.chatId);
         const references = this.hooks.referencesFor?.(payload.chatId);
 
@@ -837,6 +855,7 @@ export class ChatCore {
         if (this.closing) {
             this.logs.get(session.id)?.close();
             this.logs.delete(session.id);
+            this.holds.delete(session.id);
         }
 
         this.refuseOnceClosing();
@@ -1689,9 +1708,19 @@ export class ChatCore {
         return this.require(chatId).moveQueued(messageId, after);
     }
 
-    /* A person's own pause of the queue after the task that runs, or its end. */
-    stopQueue(chatId: string, stops: boolean): void {
-        this.require(chatId).stopQueue(stops);
+    /*
+     * A person's own pause of the queue after the task that runs, or its end. With `seq` the end is refused once
+     * something else holds the queue than at that seq, so a late press never lifts a hold the person did not see. A seq
+     * the log did not reach was read before the chat was made again under its id.
+     */
+    stopQueue(chatId: string, stops: boolean, seq?: number): void {
+        const session = this.require(chatId);
+
+        if (!stops && seq !== undefined && (seq < (this.holds.get(chatId)?.seq ?? 0) || seq > (this.logs.get(chatId)?.seq ?? 0))) {
+            throw new ChatError('request-not-found', `What holds the queue of chat ${chatId} is not what it was at ${seq}`);
+        }
+
+        session.stopQueue(stops);
     }
 
     sendNow(chatId: string, messageId: string): void {
@@ -2149,6 +2178,7 @@ export class ChatCore {
         this.chats.delete(chatId);
         this.listChanges.delete(chatId);
         this.announced.delete(chatId);
+        this.holds.delete(chatId);
     }
 
     get(chatId: string): ChatSession | undefined {
@@ -2476,6 +2506,14 @@ export class ChatCore {
         const seq = this.logs.get(chatId)?.append(event, Date.now());
         const payload = seq === undefined ? { chatId, event } : { chatId, event, seq };
 
+        if (seq !== undefined && (event.type === 'info' || event.type === 'reset')) {
+            const held = holdKey(event.info);
+
+            if (this.holds.get(chatId)?.held !== held) {
+                this.holds.set(chatId, { held, seq });
+            }
+        }
+
         for (const sink of this.observers) {
             sink({ event: 'chat.event', payload });
         }
@@ -2513,8 +2551,8 @@ export class ChatCore {
      * rest on connect.
      */
     private announceStatus(chatId: string, info: ChatInfo): void {
-        // An idle chat still shows its limit, failure, resume, subagents, commands and goal, so the status alone misses a change. The request ids
-        // are here because a second request may open or settle while the chat stays at `needs-you`.
+        // An idle chat still shows its limit, failure, resume, subagents, commands, goal and queue, so the status alone misses a change. The request
+        // ids are here because a second request may open or settle while the chat stays at `needs-you`.
         const said = JSON.stringify([
             info.status,
             info.limit ?? null,
@@ -2525,7 +2563,11 @@ export class ChatCore {
             info.subagents ?? [],
             info.background?.map((task) => task.id) ?? [],
             info.requests?.map((request) => request.requestId) ?? [],
-            info.goal === undefined ? null : [info.goal.status, info.goal.objective]
+            info.goal === undefined ? null : [info.goal.status, info.goal.objective],
+            // A turn ends before its question or its error holds the queue, so without these nobody else hears of the hold.
+            ...holdOf(info),
+            info.queueHeld ?? null,
+            info.queue ?? []
         ]);
 
         if (this.announced.get(chatId) === said) {
