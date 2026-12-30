@@ -523,6 +523,15 @@ interface Naming {
      * came in, as they do when they are typed later. Without it every name may change and no word becomes a reference.
      */
     fixed?: Names;
+    /* The draft something came into. */
+    before?: {
+        /* Its names, also those no chip has now: no new one may be one of them. */
+        names: readonly string[];
+        /* Its chips up to where the new text starts, which that text may have joined on to. */
+        chips: readonly ChipRange[];
+        /* What an undo can bring back. Read only for a name that goes on where one of `names` ends. */
+        past(): string;
+    };
     picks: Pick<ChipDraft, 'mentions' | 'skills' | 'attachments'>;
     /* The texts the names go into, whose numbers they pass over. */
     texts: readonly string[];
@@ -537,12 +546,18 @@ interface Naming {
  * save, such as one that now stands in a fence, becomes text for good: a later join would find
  * another view in it.
  */
-function ownNames({ references, wanted, fixed, picks, texts, written }: Naming): { names: Names; asText: ReadonlySet<ChipRange> } {
+function ownNames({ references, wanted, fixed, before, picks, texts, written }: Naming): { names: Names; asText: ReadonlySet<ChipRange> } {
     const names = new Map(fixed);
-    const taken = new Set(names.values());
+    const taken = new Set([...names.values(), ...(before?.names ?? [])]);
     const numbers = new Map<string, number>();
     const asText = new Set<ChipRange>();
     const free = references.filter(({ value }) => fixed?.has(value) !== true);
+
+    // The text of an undo spells an old name with the words behind it, and a new name may not be those together.
+    let past: string | null = null;
+
+    const isPast = (name: string): boolean =>
+        before !== undefined && before.names.some((old) => name !== old && name.startsWith(old)) && (past ??= before.past()).includes(`#${name}`);
 
     const nameAll = (ids: Iterable<string>, texts: readonly string[]): void => {
         const standing = new Map<string, Set<number>>();
@@ -552,13 +567,13 @@ function ownNames({ references, wanted, fixed, picks, texts, written }: Naming):
             let number = (numbers.get(id) ?? 0) + 1;
             let given = number === 1 ? name : `${name} ${number}`;
 
-            if (number > 1 || taken.has(given)) {
+            if (number > 1 || taken.has(given) || isPast(given)) {
                 // A file or a skill may hold the name with a number too, and would take its place.
                 const passed = standing.get(name) ?? numbersBehind(name, [...texts, ...picks.mentions, ...picks.skills]);
                 standing.set(name, passed);
                 number = Math.max(number, 2);
 
-                while (passed.has(number) || taken.has(`${name} ${number}`)) {
+                while (passed.has(number) || taken.has(`${name} ${number}`) || isPast(`${name} ${number}`)) {
                     number += 1;
                 }
 
@@ -586,7 +601,10 @@ function ownNames({ references, wanted, fixed, picks, texts, written }: Naming):
 
         const { body, places } = written(names, asText);
         const shown = shownChips({ ...picks, ...body }, tokensOf(names));
-        const own = new Map(references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value]])));
+        const own = new Map([
+            ...(before?.chips ?? []).map(({ from, value }) => [from, value] as const),
+            ...references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value] as const]))
+        ]);
         const again = new Set<string>();
         const lost: ChipRange[] = [];
         let next = 0;
@@ -692,26 +710,31 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; nam
 /*
  * The names for references that came into a draft at `place`, by a pick or a paste, by the same rule as a
  * join. Only what came in is written anew: an undo brings the text around it back as it was, and that has to
- * find its names. For that reason the name of a pick whose chip was deleted counts as well. `held` is what the
- * draft pointed at before, `after` the draft with `came` in it.
+ * find its names. For that reason a pick whose chip was deleted keeps its name as well. `held` is what
+ * `before` pointed at, `after` the draft with `came` in it, and `past` every text an undo can bring back.
  */
 export function namesInPlace(
+    before: ChipDraft,
     after: ChipDraft,
     place: TextRange,
     came: readonly ReferenceToken[],
-    held: readonly ReferenceToken[]
+    held: readonly ReferenceToken[],
+    past: () => string
 ): { changes: Array<TextRange & { insert: string }>; tokens: ReferenceToken[] } {
     if (came.length === 0) {
         return { changes: [], tokens: [] };
     }
 
-    const around = shownChips(after, held).filter(({ kind, from, to }) => kind === 'reference' && (to <= place.from || from >= place.to));
-    const inside = shownChips(after, came).filter(({ kind, from, to }) => kind === 'reference' && from >= place.from && to <= place.to);
-    const references = [...around, ...inside].sort((a, b) => a.from - b.from);
-    const fixed = new Map(
-        held.filter(({ id }) => around.some(({ value }) => value === id) || !came.some((token) => token.id === id)).map(({ id, name }) => [id, name])
+    const isReference = ({ kind }: ChipRange): boolean => kind === 'reference';
+    const around = shownChips(after, held).filter((chip) => isReference(chip) && (chip.to <= place.from || chip.from >= place.to));
+    // The words behind the paste may make another name of the last one, which still is what came in.
+    const starts = new Set(
+        shownChips(after, [...held, ...came])
+            .filter(isReference)
+            .map(({ from }) => from)
     );
-    const wanted = new Map(inside.filter(({ value }) => !fixed.has(value)).map(({ value, from, to }) => [value, after.text.slice(from + 1, to)]));
+    const inside = shownChips(after, came, place.to).filter((chip) => isReference(chip) && chip.from >= place.from && starts.has(chip.from));
+    const references = [...around, ...inside].sort((a, b) => a.from - b.from);
 
     const written: Naming['written'] = (given, words) => {
         const { text, at } = rewritten(after.text, references, (index) => spelling(after.text, references[index]!, given, words));
@@ -720,27 +743,55 @@ export function namesInPlace(
         return { body: { text, imageRefs: after.imageRefs?.map(moved), quotes: after.quotes?.map(moved) }, places: references.map(moved) };
     };
 
-    const { names, asText: words } = ownNames({ references, wanted, fixed, picks: after, texts: [after.text], written });
-    const asText = new Set(words);
-    const { body, places } = written(names, asText);
-    const read = new Map(shownChips({ ...after, ...body }, tokensOf(names)).map((chip) => [chip.from, chip.value]));
+    const stood = {
+        names: held.map(({ name }) => name),
+        chips: shownChips(before, held).filter((chip) => isReference(chip) && chip.to <= place.from),
+        past
+    };
 
-    // A view that is here already keeps its name, which with the words behind the paste may be that of another.
-    references
-        .filter((reference, index) => inside.includes(reference) && fixed.has(reference.value) && read.get(places[index]!.from) !== reference.value)
-        .forEach((reference) => asText.add(reference));
+    /* The names while these stay, and which of what came in then reads as another view because of the words behind it. */
+    const namedWith = (fixed: Names): { names: Names; asText: ReadonlySet<ChipRange>; misread: ChipRange[] } => {
+        const wanted = new Map(inside.filter(({ value }) => !fixed.has(value)).map(({ value, from, to }) => [value, after.text.slice(from + 1, to)]));
+        const { names, asText } = ownNames({ references, wanted, fixed, before: stood, picks: after, texts: [after.text], written });
+        const { body, places } = written(names, asText);
+        const read = new Map(shownChips({ ...after, ...body }, tokensOf(names)).map((chip) => [chip.from, chip.value]));
+        const misread = references.filter(
+            (reference, index) => inside.includes(reference) && fixed.has(reference.value) && read.get(places[index]!.from) !== reference.value
+        );
+
+        return { names, asText, misread };
+    };
+
+    const fixed = new Map(held.map(({ id, name }) => [id, name]));
+    const first = namedWith(fixed);
+
+    // Whether an undo would bring this name back for the view that has the start of it.
+    const isShared = (name: string): boolean => stood.names.some((other) => name !== other && name.startsWith(other)) && past().includes(`#${name}`);
+
+    // One without a chip elsewhere gives up its old name for a new one, so an undo that brings that chip back finds words.
+    const renamed = first.misread.filter(({ value }) => !around.some((reference) => reference.value === value) && !isShared(fixed.get(value)!));
+    renamed.forEach(({ value }) => fixed.delete(value));
+    const { names, asText: words, misread } = renamed.length === 0 ? first : namedWith(fixed);
+    const asText = new Set([...words, ...misread]);
 
     const changes = inside
         .map((reference) => ({ from: reference.from, to: reference.to, insert: spelling(after.text, reference, names, asText) }))
         .filter(({ from, to, insert }) => insert !== after.text.slice(from, to));
 
-    const spelled = new Set(names.values());
+    const spelled = [...names.values(), ...stood.names];
+    const { body } = written(names, asText);
+    // What came in without a chip of its own, such as in code, comes along only while its name finds nothing else, now or after an undo.
+    const loose = came.filter(({ id, name }) => !names.has(id) && !spelled.some((other) => name.startsWith(other)));
+    const found = new Set(shownChips({ ...after, ...body }, [...tokensOf(names), ...loose]).map(({ value }) => value));
 
-    const tokens = came.flatMap(({ id, name }) => {
-        const given = names.get(id);
+    const tokens = came.flatMap((token) => {
+        const name = names.get(token.id);
 
-        // One that stands in code has no chip to number, and under the name of another it would only find that one.
-        return given === undefined && spelled.has(name) ? [] : [{ id, name: given ?? name }];
+        if (name !== undefined) {
+            return [{ id: token.id, name }];
+        }
+
+        return loose.includes(token) && !found.has(token.id) ? [token] : [];
     });
 
     return { changes, tokens };

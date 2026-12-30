@@ -17,7 +17,7 @@ import {
     type TextRange
 } from '../../mentions';
 import { movedQuotes, quotesAsMarkdown, type DraftQuote } from '../../quote';
-import { codeRanges } from './editor';
+import { codeRanges, pastTexts } from './editor';
 import { addImages, changeImages, checkDraftRoom, imagesOf, pillsOf } from './image-field';
 import { quotesOf, replaceWithPoints } from './quote-field';
 
@@ -104,20 +104,25 @@ export function dispatchPaste(view: EditorView, paste: TransactionSpec, chips: C
     });
 
     const { mentions, skills, references } = choices.held;
-    const { uploads, refs } = imagesOf(pasted.state);
+
+    const bodyOf = (state: EditorState) => ({
+        text: state.doc.toString(),
+        attachments: imagesOf(state).uploads,
+        imageRefs: imagesOf(state).refs,
+        quotes: quotesOf(state)
+    });
 
     const { changes, tokens } = namesInPlace(
+        { ...bodyOf(view.state), mentions, skills },
         {
-            text: pasted.newDoc.toString(),
+            ...bodyOf(pasted.state),
             mentions: choices.mentions ? union(mentions, chips.mentions) : mentions,
-            skills: union(skills, chips.skills),
-            attachments: uploads,
-            imageRefs: refs,
-            quotes: quotesOf(pasted.state)
+            skills: union(skills, chips.skills)
         },
         { from, to },
         chips.references,
-        references
+        references,
+        () => pastTexts(view.state)
     );
 
     view.dispatch(changes.length === 0 ? pasted : view.state.update(pasted, { changes, sequential: true }));

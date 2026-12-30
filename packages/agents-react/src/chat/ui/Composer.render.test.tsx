@@ -13,7 +13,7 @@ import type {
 } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Menu } from '@adecore/ui';
-import { redo, undo } from '@codemirror/commands';
+import { isolateHistory, redo, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { GitBranch, Server } from 'lucide-react';
 import { Activity, act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
@@ -996,6 +996,48 @@ describe('# references', () => {
             await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
             await paste(composer, ' in #Plan 2 weeks', { id: 'view-canvas', name: 'Plan' });
             expect(composer.text()).toBe('#Plan #Plan 2 in Plan 2 weeks');
+        });
+
+        test('words right behind a paste take nothing out of it', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks');
+            await composer.caret('#Plan'.length);
+            await paste(composer, ' #Plan 2  #Plan', { id: 'view-canvas', name: 'Plan 2' }, { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan  #Plan 3 2 weeks');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
+        test('a paste over a chip keeps the name its view had, so an undo finds every view again', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks, #Pl');
+            await composer.press('Enter');
+            const text = composer.text();
+            await act(async () => composer.view().dispatch({ selection: { anchor: '#Plan '.length, head: text.length } }));
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 3');
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe(text);
+            await composer.press('Enter');
+
+            expect(composer.sent[0]?.extras).toMatchObject({
+                references: ['view-canvas'],
+                referenceNames: { 'view-canvas': 'Plan', 'chat-plan': 'Plan 3' }
+            });
+        });
+
+        test('a new name passes over the words an earlier undo step still holds', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks');
+            const text = composer.text();
+            await act(async () => composer.view().dispatch({ changes: { from: 0, to: text.length }, annotations: isolateHistory.of('full') }));
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan 3');
+            await act(async () => void undo(composer.view()));
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe(text);
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: [], references: ['view-canvas'] });
         });
 
         test('a copy pasted in code stays as it was and points at nothing', async () => {

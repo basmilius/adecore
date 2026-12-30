@@ -1,4 +1,4 @@
-import { history, historyKeymap, standardKeymap } from '@codemirror/commands';
+import { history, historyKeymap, standardKeymap, undo } from '@codemirror/commands';
 import { Language, defineLanguageFacet, indentUnit, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { Compartment, Transaction, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
@@ -101,6 +101,18 @@ export function restartHistory(view: EditorView): void {
 
     view.dispatch({ effects: historyOf.reconfigure([]), annotations: quiet });
     view.dispatch({ effects: historyOf.reconfigure(history()), annotations: quiet });
+}
+
+/* Every text the undo history can bring back, the one that stands included. */
+export function pastTexts(state: EditorState): string {
+    const texts = [state.doc.toString()];
+    let at = state;
+
+    while (undo({ state: at, dispatch: (tr) => void (at = tr.state) })) {
+        texts.push(at.doc.toString());
+    }
+
+    return texts.join('\n');
 }
 
 /*

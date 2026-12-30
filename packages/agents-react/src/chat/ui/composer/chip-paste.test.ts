@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, type Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { uploadBytes } from '../../attachments';
-import { EMPTY_DRAFT } from '../../drafts';
+import { EMPTY_DRAFT, outgoingMessage } from '../../drafts';
 import { uploadKey } from '../../image-refs';
 import { CHIPS_CLIPBOARD_TYPE } from '../../mentions';
 import {
     copiedFromEditor,
     copyWithChipsFromEditor,
+    dispatchPaste,
     IMAGE_PILLS_CLIPBOARD_TYPE,
     mayHoldChips,
     pastedChipsIn,
@@ -21,6 +22,7 @@ import {
 import { Draft, upload } from './image-draft.fixture.test';
 import { addImages, roomTaken } from './image-field';
 import { insertAtPlaceHeld, reservePlace } from './insert';
+import { quotesOf, setQuotes } from './quote-field';
 
 const choices: PasteChoices = {
     skills: ['review'],
@@ -90,6 +92,56 @@ describe('withPastedChips', () => {
     test('a CLI that does not read @path keeps the paths as text', () => {
         const next = withPastedChips(EMPTY_DRAFT, { text: '', mentions: ['a.ts'], skills: [], references: [] }, { ...choices, mentions: false });
         expect(next.mentions).toEqual([]);
+    });
+});
+
+describe('a paste of quotes whose names change', () => {
+    test.each([
+        ['longer, before the quote', 'see #Plan\n', '', 'Plan', { 'view-a': 'Plan' }, 'Plan 2'],
+        ['longer, in the answer', '', 'use #Plan', 'Plan', { 'view-a': 'Plan' }, 'Plan 2'],
+        ['shorter, before the quote', 'see #Roadmap for the year\n', '', 'Roadmap for the year', { 'view-b': 'Plan' }, 'Plan'],
+        ['shorter, in the answer', '', 'use #Roadmap for the year', 'Roadmap for the year', { 'view-b': 'Plan' }, 'Plan']
+    ])('%s', (_name, lead, reply, name, held, given) => {
+        const question = 'Which port?';
+        const answer = reply === '' ? 'yes' : reply;
+        const text = `${lead}${question}\n${answer}`;
+        const from = lead.length;
+        const to = from + question.length;
+        const source = new Draft(text, {}).apply({ effects: setQuotes.of([{ from, to, answer: { from: to + 1, to: text.length } }]) });
+        source.apply({ selection: EditorSelection.single(0, text.length) });
+        const copied = copiedFromEditor(source.state, { mentions: [], skills: [] }, [{ id: 'view-b', name }])!;
+
+        const draft = new Draft('on', {});
+        draft.apply({ selection: { anchor: 2 } });
+        const references = Object.entries(held).map(([id, spelled]) => ({ id, name: spelled }));
+
+        const view = {
+            get state() {
+                return draft.state;
+            },
+            dispatch: (tr: Transaction) => void (draft.state = tr.state)
+        } as unknown as EditorView;
+
+        const chips = dispatchPaste(view, pastePills(draft.state, copied.pills)!, copied.chips, {
+            ...choices,
+            held: { mentions: [], skills: [], references }
+        });
+
+        const parts = () => quotesOf(draft.state).map((quote) => [quote, quote.answer].map((part) => draft.state.sliceDoc(part.from, part.to)));
+        const expected = [[question, answer.replace(name, given)]];
+        expect(chips.references).toEqual([{ id: 'view-b', name: given }]);
+        expect(parts()).toEqual(expected);
+
+        const sent = outgoingMessage({ ...EMPTY_DRAFT, text: draft.state.doc.toString(), quotes: [...quotesOf(draft.state)] });
+        expect(sent.text).toBe(`on\n${lead === '' ? '' : `see #${given}\n`}\n> ${question}\n\n${expected[0]![1]}`);
+
+        const pasted = draft.state.doc.toString();
+        expect(draft.undo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe('on');
+        expect(parts()).toEqual([]);
+        expect(draft.redo()).toBe(true);
+        expect(draft.state.doc.toString()).toBe(pasted);
+        expect(parts()).toEqual(expected);
     });
 });
 
