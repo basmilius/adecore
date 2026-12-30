@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { listenForTools, type ToolListener } from './listener.ts';
 
 const LIST = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
@@ -40,6 +41,21 @@ function send({ path = '/mcp', method = 'POST', headers = {}, body = LIST }: Sen
     });
 }
 
+/* Over a bare socket, since an HTTP client merges or refuses a repeated header. Answers the status line. */
+function sendRaw(headers: readonly string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const socket = connect(Number(new URL(listener.url).port), '127.0.0.1');
+        const lines = ['POST /mcp HTTP/1.1', ...headers, 'Accept: application/json, text/event-stream', 'Content-Type: application/json'];
+
+        socket.on('error', reject);
+        socket.once('data', (part: Buffer) => {
+            resolve(part.toString().split('\r\n')[0]!);
+            socket.destroy();
+        });
+        socket.write([...lines, `Content-Length: ${LIST.length}`, '', LIST].join('\r\n'));
+    });
+}
+
 beforeEach(async () => {
     asked = [];
     listener = await listenForTools({
@@ -48,7 +64,7 @@ beforeEach(async () => {
         callerFor: (token) => {
             asked.push(token);
 
-            return token === 'token' ? 'lead' : null;
+            return token === 'token' || token === 'other-token' ? 'lead' : null;
         },
         toolsFor: () => [{ name: 'note_read', description: 'Reads a note.', inputSchema: { type: 'object', properties: {} }, run: async () => [] }]
     });
@@ -84,6 +100,38 @@ describe('the listener', () => {
     ])('%p is refused before its token is read', async (headers) => {
         expect(await send({ headers })).toEqual({ status: 403, text: 'Unknown host or origin' });
         expect(asked).toEqual([]);
+    });
+
+    // Node keeps the first of a repeated header, so the rest would pass unseen.
+    describe('a repeated header', () => {
+        const token = 'Authorization: Bearer token';
+
+        test('sent once, each is served', async () => {
+            const { host, origin } = new URL(listener.url);
+
+            expect(await sendRaw([`Host: ${host}`, `Origin: ${origin}`, token])).toContain(' 200 ');
+        });
+
+        test.each([[token], ['authorization: Bearer other-token'], ['Authorization: Bearer stranger']])(
+            'a second token (%p) gets 401 before any is looked up',
+            async (second) => {
+                expect(await sendRaw([`Host: ${new URL(listener.url).host}`, token, second])).toContain(' 401 ');
+                expect(asked).toEqual([]);
+            }
+        );
+
+        test.each([
+            ['Host', 'evil.example'],
+            ['Host', null],
+            ['Origin', 'https://evil.example'],
+            ['Origin', null]
+        ])('a second %s (%p, or the same again) is refused before the token is read', async (name, second) => {
+            const { host, origin } = new URL(listener.url);
+            const own = name === 'Host' ? host : origin;
+
+            expect(await sendRaw([`Host: ${host}`, `Origin: ${origin}`, `${name}: ${second ?? own}`, token])).toContain(' 403 ');
+            expect(asked).toEqual([]);
+        });
     });
 
     test('an unknown token gets nothing, whatever it sends', async () => {

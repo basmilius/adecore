@@ -134,7 +134,7 @@ const listener = await listenForTools(options);
 await listener.close();
 ```
 
-The `ToolListener` accepts connections on `127.0.0.1` only. A request whose `Host` is not this address or `localhost` with its port, or whose `Origin` is another site, gets status 403 before its token is read. That keeps out a web page whose domain points at this computer. A body may hold 1 MB. `close()` ends open connections too.
+The `ToolListener` accepts connections on `127.0.0.1` only. A request whose `Host` is not this address or `localhost` with its port, or whose `Origin` is another site, gets status 403 before its token is read. So does one that sends either header twice, and a repeated `Authorization` gets 401. That keeps out a web page whose domain points at this computer. A body may hold 1 MB. `close()` ends open connections too.
 
 `toolHandler` makes none of these checks. Do them in your own server before you hand a request over.
 

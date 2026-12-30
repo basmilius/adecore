@@ -38,10 +38,12 @@ async function bodyOf(request: IncomingMessage): Promise<Uint8Array<ArrayBuffer>
 
 async function answer<Caller extends NonNullable<unknown>>(options: ToolServerOptions<Caller>, request: IncomingMessage, port: number): Promise<Response> {
     const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-    const { host, origin, authorization } = request.headers;
+    // `headers` keeps only the first of a repeated header, so a second host, origin or token would pass unseen there.
+    const { host: [host, ...otherHosts] = [], origin: origins = [], authorization: authorizations = [] } = request.headersDistinct;
+    const isOwnOrigin = origins.length === 0 || (origins.length === 1 && hosts.some((own) => origins[0] === `http://${own}`));
 
     // A page whose name was pointed at this computer reaches the port too, and only these two headers tell it apart.
-    if (host === undefined || !hosts.includes(host) || (origin !== undefined && !hosts.some((own) => origin === `http://${own}`))) {
+    if (host === undefined || otherHosts.length > 0 || !hosts.includes(host) || !isOwnOrigin) {
         return new Response('Unknown host or origin', { status: 403 });
     }
 
@@ -49,7 +51,7 @@ async function answer<Caller extends NonNullable<unknown>>(options: ToolServerOp
         return new Response('Unknown address', { status: 404 });
     }
 
-    const caller = await callerOf(options, authorization);
+    const caller = authorizations.length === 1 ? await callerOf(options, authorizations[0]) : null;
 
     if (caller === null) {
         return unknownToken();
