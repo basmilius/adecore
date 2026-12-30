@@ -294,6 +294,7 @@
         "@adecore/editor": "workspace:*",
         "@adecore/lsp": "workspace:*",
         "@adecore/merge": "workspace:*",
+        "@adecore/utils": "workspace:*",
         "emmet": "^2.4.11",
         "lucide-react": "^1.96.0",
         "react-markdown": "^10.1.0",

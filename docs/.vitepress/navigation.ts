@@ -212,6 +212,7 @@ const desktopShell: DefaultTheme.SidebarItem[] = [
         ['App scheme', '/shell/app-scheme'],
         ['Navigation and links', '/shell/navigation'],
         ['IPC and senders', '/shell/ipc'],
+        ['Login path', '/shell/login-path'],
         ['Bridge', '/shell/bridge']
     ]),
     group('Reference', [['Options and exports', '/shell/reference']])

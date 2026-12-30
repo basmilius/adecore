@@ -23,7 +23,7 @@ The package registers no IPC handler and listens to no app-wide Electron event. 
 
 | Import | What it holds |
 |---|---|
-| `@adecore/shell` | For the main process: `createWindows`, `createWindowState`, `createUpdater`, `createTheme`, `menuTemplateOf`, `staticMenuTemplate`, `createMenuCommands`, `createPageKeys`, `createAppScheme`, `createGestureGate` and the web guards |
+| `@adecore/shell` | For the main process: `createWindows`, `createWindowState`, `createUpdater`, `createTheme`, `menuTemplateOf`, `staticMenuTemplate`, `createMenuCommands`, `createPageKeys`, `createAppScheme`, `loadLoginPath`, `createGestureGate` and the web guards |
 | `@adecore/shell/bridge` | The shapes that cross IPC: `MenuSpec`, `MenuNode`, `MENU_ROLES`, `UpdateState`, `ThemeState` and `compareVersions`, and `ipcSubscriber` for a preload. It imports nothing from Electron, so a preload and the page read it too. |
 
 ## Documentation
@@ -38,6 +38,7 @@ The package registers no IPC handler and listens to no app-wide Electron event. 
 | [Secrets](https://adecore.dev/shell/secrets) | Tokens and passwords in files encrypted with `safeStorage` |
 | [Web guards](https://adecore.dev/shell/web-guards) | Where the app's page may go, and who may speak for it |
 | [App scheme](https://adecore.dev/shell/app-scheme) | The app's page served from a scheme of its own, with the guards bound to it |
+| [Login path](https://adecore.dev/shell/login-path) | The `PATH` of the login shell, for an app opened from the Dock |
 | [Bridge](https://adecore.dev/shell/bridge) | The shapes that cross IPC |
 
 ## License

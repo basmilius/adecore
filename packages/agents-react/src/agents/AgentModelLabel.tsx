@@ -19,11 +19,11 @@ interface AgentModelLabelProps {
 }
 
 /* A CLI's mark: the provider's own logo where there is one, its icon otherwise. */
-export function CliMark({ kind, size = 14, className }: { kind: AgentKind; size?: number; className?: string }) {
+export function CliMark({ kind, size = 14, className, decorative }: { kind: AgentKind; size?: number; className?: string; decorative?: boolean }) {
     return hasProviderLogo(kind) ? (
         <ProviderLogo provider={kind} size={size} className={className} />
     ) : (
-        <AgentIcon kind={kind} size={size} className={clsx('shrink-0', className)} />
+        <AgentIcon kind={kind} size={size} className={clsx('shrink-0', className)} decorative={decorative} />
     );
 }
 
@@ -40,7 +40,7 @@ export function AgentModelLabel({ provider, model, scopeId, size = 14, className
 
     return (
         <span className={clsx('flex min-w-0 items-center gap-1.5', className)}>
-            <CliMark kind={provider} size={size} />
+            <CliMark kind={provider} size={size} decorative={model === undefined} />
             <span className="truncate">{name}</span>
         </span>
     );

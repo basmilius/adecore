@@ -68,7 +68,7 @@ export function CliDetail({ provider, entries, defaults, login, onAddAccount, on
     return (
         <>
             <DetailHeader
-                mark={<CliTile kind={provider.kind} />}
+                mark={<CliTile kind={provider.kind} decorative />}
                 title={provider.name}
                 subtitle={`${provider.version ? `${t('abilities.version', { version: provider.version })} ` : ''}${providerAbilities(provider)}`}
                 actions={

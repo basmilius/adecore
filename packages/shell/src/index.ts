@@ -2,6 +2,8 @@ export { createAppIpc } from './app-ipc.ts';
 export type { AppIpc } from './app-ipc.ts';
 export { createAppScheme, segmentsOf } from './app-scheme.ts';
 export type { AppScheme, AppSchemeOptions, SchemeFolder, SchemeResolver } from './app-scheme.ts';
+export { loadLoginPath } from './login-path.ts';
+export type { LoginPathOptions } from './login-path.ts';
 export { createMenuCommands, devToolsAccelerator, menuTemplateOf, staticMenuTemplate } from './menu.ts';
 export type { MenuCommandOptions, MenuTemplateOptions, MenuWindow, StaticMenuOptions } from './menu.ts';
 export { createPageKeys } from './page-keys.ts';

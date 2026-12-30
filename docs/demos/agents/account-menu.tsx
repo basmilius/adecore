@@ -15,7 +15,7 @@ export default function AccountMenuDemo() {
                         <AccountMenuItem kind="claude" account="claude-work" mark={<AccountDot color="amber" />} name="Work" />
                     </Menu.Group>
                     <Menu.Separator />
-                    <AccountMenuItem kind="codex" mark={<AgentIcon kind="codex" />} name="Codex" />
+                    <AccountMenuItem kind="codex" mark={<AgentIcon kind="codex" decorative />} name="Codex" />
                 </Menu.Popup>
             </Menu.Root>
         </AgentDemo>

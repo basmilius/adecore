@@ -24,10 +24,10 @@ jobs:
           consumer=$(printf '%s\n' "$BODY" | awk '/^### Which app is this for\?/ { found = 1; next } found && NF { print; exit }')
           case "$consumer" in
               Ruimte) gh issue edit "$NUMBER" --add-label Ruimte ;;
-              AfterMotion) gh issue edit "$NUMBER" --add-label AfterMotion ;;
-              "Command Center") gh issue edit "$NUMBER" --add-label "Command Center" ;;
               Zegel) gh issue edit "$NUMBER" --add-label Zegel ;;
               Observatory) gh issue edit "$NUMBER" --add-label Observatory ;;
+              "House Studio") gh issue edit "$NUMBER" --add-label "House Studio" ;;
+              "Meteocons Studio") gh issue edit "$NUMBER" --add-label "Meteocons Studio" ;;
               *) echo "No consumer label for '$consumer'." ;;
           esac
           package=$(printf '%s\n' "$BODY" | awk '/^### Which package\?/ { found = 1; next } found && NF { print; exit }')

@@ -17,7 +17,8 @@ const CONTROLS = 'input, textarea, select, button, a, [contenteditable=""], [con
 /* Without this margin, a bar right at the fold point would fold and unfold on every pixel of a splitter drag. */
 const UNFOLD_MARGIN = 24;
 
-/* How long a bar has to stand still before it unfolds within that margin, or because what it holds got narrower. */
+/* How long a bar has to stand still before it unfolds within that margin, or because what it holds got narrower.
+   Also how long controls that portal into the actions get to arrive, before an empty slot counts as empty. */
 const REST_MS = 200;
 
 /* Two controls and an overflow menu stand at the end of a strip of tabs; more get a bar of their own under it. */
@@ -39,30 +40,46 @@ function countControls(element: HTMLElement): number {
 function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, container: HTMLElement | null, hasMenu: boolean, menuOpen: boolean): boolean {
     const [beside, setBeside] = useState(true);
     const counted = useRef<HTMLElement | null>(null);
+    const wasOpen = useRef(false);
 
     useLayoutEffect(() => {
         const element = part.current;
         const moved = counted.current !== null && counted.current !== element;
+        const closed = wasOpen.current && !menuOpen;
 
         counted.current = element;
+        wasOpen.current = menuOpen;
 
         // The open popover holds the actions, so what is left in the part says nothing about how many there are.
         if (!enabled || menuOpen || element === null || typeof MutationObserver === 'undefined') {
             return;
         }
 
-        const measure = (): void => setBeside(countControls(element) <= CONTROLS_BESIDE_TABS);
+        let rest: ReturnType<typeof setTimeout> | undefined;
+
+        const measure = (): void => {
+            clearTimeout(rest);
+            setBeside(countControls(element) <= CONTROLS_BESIDE_TABS);
+        };
+
         const observer = new MutationObserver(measure);
 
         observer.observe(element, { childList: true, subtree: true });
 
         /* A part that just moved holds what it was counted with, except controls that portal into a slot of
-           it: those arrive a render later, and counting the empty slot would send the part back forever. */
-        if (!moved) {
+           it: those arrive a render later, and counting the empty slot would send the part back forever.
+           The slot is empty as well when the popover just closed, but the actions may have changed in it,
+           so that count only waits. */
+        if (closed) {
+            rest = setTimeout(measure, REST_MS);
+        } else if (!moved) {
             measure();
         }
 
-        return () => observer.disconnect();
+        return () => {
+            clearTimeout(rest);
+            observer.disconnect();
+        };
         // Again on every move: the part is a new element in its new place.
     }, [part, enabled, beside, container, hasMenu, menuOpen]);
 
@@ -152,8 +169,17 @@ function useFolded(
                 return;
             }
 
-            // Controls that portal into the copy arrive a render after it, and an empty copy says nothing.
-            copied.current = part?.offsetWidth || copied.current;
+            // Controls that portal into the copy arrive a render after it, so an empty copy counts only once it stays empty.
+            if (part?.offsetWidth === 0 && copied.current > 0) {
+                rest = setTimeout(() => {
+                    copied.current = 0;
+                    measure();
+                }, REST_MS);
+
+                return;
+            }
+
+            copied.current = part?.offsetWidth ?? copied.current;
 
             const grown = row ? totalWidth(others) - fold.others : 0;
             // The open popover holds the actions, so nobody knows whether they still fit the room the others give up.

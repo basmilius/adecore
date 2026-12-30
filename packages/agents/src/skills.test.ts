@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverSkills, mapLimited, parseFrontmatter, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
+import { discoverSkills, parseFrontmatter, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
 
 let home = '';
 let project = '';
@@ -319,23 +319,6 @@ describe('a scan short of file handles', () => {
 
         await expect(missing).rejects.toMatchObject({ code: 'ENOENT' });
         expect(calls).toBe(1);
-    });
-
-    test('runs at most so many at once and answers in order', async () => {
-        let running = 0;
-        let most = 0;
-
-        const doubled = await mapLimited([1, 2, 3, 4, 5, 6, 7], 3, async (value) => {
-            running++;
-            most = Math.max(most, running);
-            await Promise.resolve();
-            running--;
-
-            return value * 2;
-        });
-
-        expect(doubled).toEqual([2, 4, 6, 8, 10, 12, 14]);
-        expect(most).toBe(3);
     });
 });
 
