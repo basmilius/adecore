@@ -934,24 +934,15 @@ describe('# references', () => {
         });
     });
 
-    test('the send leaves out a mention and a skill that stand in code alone', async () => {
-        const text = 'run @src/b.ts:\n\n```\n#Admin @src/a.ts $review\n```';
+    test('the send carries a file and a skill whose chip a longer name or code hides', async () => {
+        const text = 'read @Makefile (old) and `run @src/a.ts $review now`';
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] });
 
-        writeDraft(CHAT, {
-            ...EMPTY_DRAFT,
-            text,
-            mentions: ['src/a.ts', 'src/b.ts'],
-            skills: ['review'],
-            references: ['view-admin'],
-            referenceNames: { 'view-admin': 'Admin' }
-        });
-
-        const composer = await mount({ host: { useReferables: () => referables }, skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        const composer = await mount({ skills: [{ name: 'review', description: '' }] as ChatSkill[] });
         await settle();
         await composer.press('Enter');
 
-        expect(composer.sent[0]).toMatchObject({ text, extras: { mentions: ['src/b.ts'], skills: [], chats: [] } });
-        expect(composer.sent[0]!.extras.references).toBeUndefined();
+        expect(composer.sent[0]).toMatchObject({ text, extras: { mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] } });
     });
 
     describe('a reference that is read late', () => {
@@ -2239,13 +2230,12 @@ describe('the queue', () => {
     });
 
     test('Edit takes a queued message back into the draft, above what was typed', async () => {
-        const info = { ...queued, queue: queued.queue!.map((message) => ({ ...message, text: 'Later @src/app.ts' })) };
-        const composer = await mount({ info });
+        const composer = await mount({ info: queued });
         await composer.type('Typed');
         await composer.click(composer.byLabel('Edit task 1')!);
         await settle();
         expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
-        expect(composer.text()).toBe('Later @src/app.ts\n\nTyped');
+        expect(composer.text()).toBe('Later\n\nTyped');
         expect(readDraft(CHAT).mentions).toEqual(['src/app.ts']);
     });
 

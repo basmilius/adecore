@@ -178,9 +178,9 @@ describe('a draft that goes elsewhere as JSON', () => {
 });
 
 test('two drafts of one chat join with the first above the second, picks of both included', () => {
-    const joined = joinDrafts({ ...typed('here @a.ts'), mentions: ['a.ts'] }, { ...typed('there @b.ts'), mentions: ['b.ts'] });
+    const joined = joinDrafts({ ...typed('here'), mentions: ['a.ts'] }, { ...typed('there'), mentions: ['b.ts'] });
 
     expect(joined.rejected).toEqual([]);
-    expect(joined.draft.text).toBe('here @a.ts\n\nthere @b.ts');
+    expect(joined.draft.text).toBe('here\n\nthere');
     expect(joined.draft.mentions).toEqual(['a.ts', 'b.ts']);
 });

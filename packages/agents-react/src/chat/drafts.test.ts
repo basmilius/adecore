@@ -26,6 +26,7 @@ import {
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
 import { composerMarkdown } from './label-pills';
 import { chipRanges, presentReferences } from './mentions';
+import { promptPicks } from './ui/composer/prompt-picks';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -69,7 +70,7 @@ describe('a queued message taken back to edit', () => {
 
     test('fills an empty composer as it was queued', () => {
         const taken = {
-            text: '$review see @src/a.ts',
+            text: 'see @src/a.ts',
             mentions: ['src/a.ts'],
             skills: ['review'],
             chats: ['chat-a'],
@@ -91,7 +92,7 @@ describe('a queued message taken back to edit', () => {
         };
 
         const taken = {
-            text: '$review see @src/a.ts\n',
+            text: 'see @src/a.ts\n',
             mentions: ['src/a.ts'],
             skills: ['review'],
             chats: ['chat-a'],
@@ -100,7 +101,7 @@ describe('a queued message taken back to edit', () => {
         };
 
         expect(takeBackIntoDraft(current, taken).draft).toEqual({
-            text: '$review see @src/a.ts\n\nand @src/b.ts',
+            text: 'see @src/a.ts\n\nand @src/b.ts',
             mentions: ['src/a.ts', 'src/b.ts'],
             skills: ['review'],
             chats: ['chat-a', 'chat-b'],
@@ -308,21 +309,31 @@ describe('a queued message taken back to edit', () => {
         expect(shownIn(joinDrafts(two, plan('c', 'see #Plan')).draft)).toEqual(['a', 'b', 'c']);
     });
 
+    test('joins and sends every file and skill of both, also one whose chip is hidden in the joined text', () => {
+        const picksIn = (draft: ChatDraft) => promptPicks(draft, { items: [], chatsOnly: false });
+        const above = { ...EMPTY_DRAFT, text: 'read @Makefile (old)', mentions: ['Makefile'] };
+        const files = joinDrafts(above, { ...above, mentions: ['Makefile (old)'] }).draft;
+        expect(picksIn(files).mentions?.toSorted()).toEqual(['Makefile', 'Makefile (old)']);
+
+        // Under a list the indent is the item's, so what was drawn in it is a code span now.
+        const code = { ...EMPTY_DRAFT, text: '    `run @src/a.ts $review now`', mentions: ['src/a.ts'], skills: ['review'] };
+        const list = joinDrafts({ ...EMPTY_DRAFT, text: '- item' }, code).draft;
+        expect(picksIn(list)).toMatchObject({ mentions: ['src/a.ts'], skills: ['review'] });
+    });
+
     test('gives a pick that was deleted no part in the join', () => {
         const above = {
             ...EMPTY_DRAFT,
             text: 'see #Plan',
-            mentions: ['docs #Plan.md'],
             references: ['a', 'b'],
             referenceNames: { b: 'Plan', a: 'Plan' }
         };
 
-        const below = { ...EMPTY_DRAFT, text: 'and #Plan in @docs #Plan.md', mentions: ['docs'], references: ['b'], referenceNames: { b: 'Plan' } };
+        const below = { ...EMPTY_DRAFT, text: 'and #Plan', references: ['b'], referenceNames: { b: 'Plan' } };
         const { draft } = joinDrafts(above, below);
 
-        expect(draft.text).toBe('see #Plan\n\nand #Plan 2 in @docs #Plan 2.md');
-        expect(shownIn(draft)).toEqual(['a', 'b', 'b']);
-        expect(draft.mentions).toEqual(['docs']);
+        expect(draft.text).toBe('see #Plan\n\nand #Plan 2');
+        expect(shownIn(draft)).toEqual(['a', 'b']);
 
         const gone = joinDrafts({ ...above, references: ['c'], referenceNames: { c: 'Plan' }, text: 'nothing' }, below).draft;
         expect(gone.references).toEqual(['b']);

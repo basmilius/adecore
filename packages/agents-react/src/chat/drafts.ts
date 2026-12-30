@@ -464,29 +464,19 @@ function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
 
 type Names = ReadonlyMap<string, string>;
 
-/* The picks a draft draws as a chip, and where its references stand. A pick a person deleted again has no part in a join. */
-interface DrawnPicks {
-    mentions: string[];
-    skills: string[];
-    references: ChipRange[];
-}
-
-/* Read as the editor and a send do: of two picks with one name the first is the one drawn. One picked before names were kept goes by the name the other draft has for it. */
-function drawnPicks(draft: ChatDraft, other: ChatDraft): DrawnPicks {
+/*
+ * The references a draft draws, as the editor and a send read it: of two picks with one name the first is
+ * the one drawn, and one a person deleted again has no part in a join. One picked before names were kept
+ * goes by the name the other draft has for it.
+ */
+function drawnReferences(draft: ChatDraft, other: ChatDraft): ChipRange[] {
     const tokens = [...draft.chats, ...draft.references].flatMap((id) => {
         const name = draft.referenceNames?.[id] ?? other.referenceNames?.[id];
 
         return name === undefined ? [] : [{ id, name }];
     });
 
-    const chips = shownChips(draft, tokens);
-    const isDrawn = (kind: ChipRange['kind']) => (value: string) => chips.some((chip) => chip.kind === kind && chip.value === value);
-
-    return {
-        mentions: draft.mentions.filter(isDrawn('mention')),
-        skills: draft.skills.filter(isDrawn('skill')),
-        references: chips.filter(({ kind }) => kind === 'reference')
-    };
+    return shownChips(draft, tokens).filter(({ kind }) => kind === 'reference');
 }
 
 /* The draft with its references under these names, and where each then stands. One in `asText` keeps its words without the `#` in front. */
@@ -534,11 +524,9 @@ const JOIN_READINGS = 12;
  * so a long list of them costs no reading each. A reference no name can save, such as one that now
  * stands in a fence, becomes text for good: a later join would find another view in it.
  */
-function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; mentions: string[]; skills: string[]; names: Names } {
-    const first = drawnPicks(above, below);
-    const second = drawnPicks(below, above);
-    const { references: inAbove } = first;
-    const { references: inBelow } = second;
+function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names } {
+    const inAbove = drawnReferences(above, below);
+    const inBelow = drawnReferences(below, above);
     const references = [...inAbove, ...inBelow];
     const wanted = new Map<string, string>();
 
@@ -552,8 +540,8 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; men
     inBelow.forEach(({ value, from, to }) => want(value, below.text.slice(from + 1, to)));
 
     const picks = {
-        mentions: union(first.mentions, second.mentions),
-        skills: union(first.skills, second.skills),
+        mentions: union(above.mentions, below.mentions),
+        skills: union(above.skills, below.skills),
         attachments: [...above.attachments, ...below.attachments]
     };
 
@@ -659,7 +647,7 @@ function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; men
         );
     }
 
-    return { body: written().body, mentions: picks.mentions, skills: picks.skills, names: references.length > asText.size ? names : new Map() };
+    return { body: written().body, names: references.length > asText.size ? names : new Map() };
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
@@ -696,7 +684,7 @@ export function takeBackIntoDraft(
         return { draft: current, rejected: checked.rejected };
     }
 
-    const { body, mentions, skills, names } = joinedAlike(taken, current);
+    const { body, names } = joinedAlike(taken, current);
     const attachments = [...taken.attachments, ...current.attachments];
     const { text, imageRefs: refs = [], quotes = [] } = body;
     // One without a name in either draft goes by the name it has now, which only the host knows.
@@ -706,8 +694,8 @@ export function takeBackIntoDraft(
     return {
         draft: {
             text,
-            mentions,
-            skills,
+            mentions: union(taken.mentions, current.mentions),
+            skills: union(taken.skills, current.skills),
             chats: union(taken.chats, current.chats).filter(isKept),
             attachments,
             references: union(taken.references, current.references).filter(isKept),

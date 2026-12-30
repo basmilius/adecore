@@ -317,6 +317,30 @@ function findToken(text: string, sigil: string, value: string, from: number): nu
     return -1;
 }
 
+function present(text: string, sigil: string, chosen: string[]): string[] {
+    const found: Array<{ index: number; value: string }> = [];
+
+    for (const value of new Set(chosen)) {
+        const index = findToken(text, sigil, value, 0);
+
+        if (index >= 0) {
+            found.push({ index, value });
+        }
+    }
+
+    return found.sort((a, b) => a.index - b.index).map((entry) => entry.value);
+}
+
+/* The chosen mentions that still sit in the text as a whole `@path` token, in text order and without doubles. */
+export function presentMentions(text: string, chosen: string[]): string[] {
+    return present(text, '@', chosen);
+}
+
+/* The chosen skills that still sit in the text as a whole `$name` token, in text order and without doubles. */
+export function presentSkills(text: string, chosen: string[]): string[] {
+    return present(text, '$', chosen);
+}
+
 /* The ids among `ids` whose `#name` still sits in the text as a whole token, in text order and without doubles. */
 export function presentReferences(text: string, ids: readonly string[], tokens: readonly ReferenceToken[]): string[] {
     const wanted = new Set(ids);

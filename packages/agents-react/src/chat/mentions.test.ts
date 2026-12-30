@@ -24,7 +24,9 @@ import {
     namedChipRanges,
     NO_MENTION_SEARCH,
     pastedMentions,
+    presentMentions,
     presentReferences,
+    presentSkills,
     spellReferenceLinks,
     tokenizeChips,
     withoutRanges,
@@ -209,26 +211,18 @@ describe('references in the text', () => {
     });
 });
 
-function mentionsIn(text: string, mentions: string[]): string[] {
-    return chipRanges(text, mentions).map(({ value }) => value);
-}
-
-function skillsIn(text: string, skills: string[]): string[] {
-    return chipRanges(text, [], skills).map(({ value }) => value);
-}
-
-describe('mentions found in a text', () => {
+describe('presentMentions', () => {
     test('keeps only chosen paths that still sit whole in the text, in text order', () => {
-        expect(mentionsIn('fix @b.ts then @a.ts', ['a.ts', 'b.ts', 'gone.ts'])).toEqual(['b.ts', 'a.ts']);
-        expect(mentionsIn('@a.tsx', ['a.ts'])).toEqual([]);
+        expect(presentMentions('fix @b.ts then @a.ts', ['a.ts', 'b.ts', 'gone.ts'])).toEqual(['b.ts', 'a.ts']);
+        expect(presentMentions('@a.tsx', ['a.ts'])).toEqual([]);
     });
 
     test('a path that goes on behind a dot is another file, and a dot that ends a sentence is not', () => {
-        expect(mentionsIn('open @a.ts.bak please', ['a.ts'])).toEqual([]);
-        expect(mentionsIn('open @a.ts.', ['a.ts'])).toEqual(['a.ts']);
-        expect(mentionsIn('open @a.ts... and @a.ts:12', ['a.ts'])).toEqual(['a.ts', 'a.ts']);
-        expect(mentionsIn('@a.ts:12', ['a.ts'])).toEqual(['a.ts']);
-        expect(mentionsIn('@a.ts.bak and @a.ts', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('open @a.ts.bak please', ['a.ts'])).toEqual([]);
+        expect(presentMentions('open @a.ts.', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('open @a.ts... and @a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts.bak and @a.ts', ['a.ts'])).toEqual(['a.ts']);
     });
 });
 
@@ -271,14 +265,14 @@ describe('insertSkill', () => {
     });
 });
 
-describe('skills found in a text', () => {
+describe('presentSkills', () => {
     test('keeps only chosen names that still sit whole in the text', () => {
-        expect(skillsIn('first $lint then $unslop', ['unslop', 'lint', 'gone'])).toEqual(['lint', 'unslop']);
+        expect(presentSkills('first $lint then $unslop', ['unslop', 'lint', 'gone'])).toEqual(['lint', 'unslop']);
     });
 
     test('keeps a name in bold or italics', () => {
-        expect(skillsIn('**$review** the *$lint* output', ['lint', 'review'])).toEqual(['review', 'lint']);
-        expect(mentionsIn('**@src/a.ts**', ['src/a.ts'])).toEqual([]);
+        expect(presentSkills('**$review** the *$lint* output', ['lint', 'review'])).toEqual(['review', 'lint']);
+        expect(presentMentions('**@src/a.ts**', ['src/a.ts'])).toEqual([]);
     });
 });
 
