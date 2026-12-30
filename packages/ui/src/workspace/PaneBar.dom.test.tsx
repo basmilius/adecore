@@ -133,7 +133,8 @@ describe('PaneBar that folds', () => {
     const TABS_MIN = 96;
     const CLOSE = 30;
     const OVERFLOW_BUTTON = 28;
-    const AROUND_PART = 17;
+    /* The separator before the close button. The gaps and the padding are in the style sheet, which these tests lack. */
+    const AROUND_PART = 1;
 
     const controlsWidth = (): number => document.querySelectorAll('[data-control]').length * controlWidth!;
     const isBeside = (): boolean => document.querySelector('[data-pane-bar] [data-pane-part]') !== null;
@@ -149,6 +150,10 @@ describe('PaneBar that folds', () => {
 
         if (element === more()) {
             return OVERFLOW_BUTTON;
+        }
+
+        if (element.getAttribute('aria-label') === 'Close cell') {
+            return CLOSE;
         }
 
         return element.querySelector('[data-control]') === null ? 0 : controlsWidth();
@@ -222,7 +227,7 @@ describe('PaneBar that folds', () => {
             }
 
             disconnect(): void {
-                observers.delete(this);
+                observers.get(this)!.observed.clear();
             }
         };
     });
@@ -248,7 +253,7 @@ describe('PaneBar that folds', () => {
 
         await act(async () => {
             for (const { observed, report } of [...observers.values()]) {
-                if ([...observed].some((element) => element.isConnected && element.hasAttribute('data-pane-bar'))) {
+                if ([...observed].some((element) => element.isConnected && element.matches('[data-pane-bar], [data-pane-actions]'))) {
                     report();
                 }
             }
@@ -407,20 +412,17 @@ describe('PaneBar that folds', () => {
         expect(document.querySelector('[data-pane-actions]')).toBe(under);
     });
 
-    const tabbed = (count: number): ReactNode => (
-        <>
-            <style>{`[data-pane-title] { min-width: ${TABS_MIN}px; }`}</style>
-            <PaneBar
-                title="Tabs"
-                tabs
-                actions={Array.from({ length: count }, (_, index) => (
-                    <button key={index} type="button" data-control="" />
-                ))}
-                onClose={() => undefined}
-                closeLabel="Close cell"
-                moreActionsLabel="More"
-            />
-        </>
+    const tabbed = (count: number, closes = true): ReactNode => (
+        <PaneBar
+            title="Tabs"
+            tabs
+            actions={Array.from({ length: count }, (_, index) => (
+                <button key={index} type="button" data-control="" />
+            ))}
+            onClose={closes ? () => undefined : undefined}
+            closeLabel="Close cell"
+            moreActionsLabel="More"
+        />
     );
 
     test('keeps three wide controls under the tabs of a bar without room for them, also at rest', async () => {
@@ -453,28 +455,87 @@ describe('PaneBar that folds', () => {
         }
     });
 
-    test('moves with the width of the bar, and waits at the point where the controls just fit', async () => {
+    test('gives the same answer at one width, however the bar got there', async () => {
         const fits = TABS_MIN + CLOSE + AROUND_PART + 3 * 80;
 
         controlWidth = 80;
         width = 600;
         await show(tabbed(3));
+
+        for (const next of [fits, fits - 1, fits, 600, fits - 1, 200, fits]) {
+            await resize(next);
+            expect(isBeside()).toBe(next >= fits);
+        }
+    });
+
+    test('makes room for a close button that comes later', async () => {
+        controlWidth = 28;
+        width = TABS_MIN + 3 * 28;
+        await show(tabbed(3, false));
         expect(isBeside()).toBe(true);
 
-        await resize(fits - 2);
+        await show(tabbed(3, true));
         expect(isBeside()).toBe(false);
 
-        for (const next of [fits + 2, fits - 1, fits + 1]) {
+        await show(tabbed(3, false));
+        expect(isBeside()).toBe(true);
+    });
+
+    test('goes beside the tabs once its controls got narrower in a bar that kept its width', async () => {
+        controlWidth = 80;
+        width = 260;
+        await show(tabbed(3));
+        expect(isBeside()).toBe(false);
+
+        controlWidth = 28;
+        await act(async () => {
+            const control = document.querySelector('[data-control]')!;
+
+            for (const { observed, report } of observers.values()) {
+                if (observed.has(control)) {
+                    report();
+                }
+            }
+        });
+        expect(isBeside()).toBe(true);
+    });
+
+    test('keeps a slot mounted while it moves, folds and unfolds', async () => {
+        const mounted: string[] = [];
+        const mount = (element: HTMLElement | null): (() => void) | undefined => {
+            if (element === null) {
+                return undefined;
+            }
+
+            mounted.push('mount');
+            element.append(
+                ...Array.from({ length: 3 }, () => {
+                    const control = document.createElement('button');
+
+                    control.dataset.control = '';
+
+                    return control;
+                })
+            );
+
+            return () => void mounted.push('unmount');
+        };
+        const slotted = <PaneBar title="Tabs" tabs actions={<span ref={mount} />} onClose={() => undefined} closeLabel="Close cell" moreActionsLabel="More" />;
+
+        controlWidth = 80;
+        width = 600;
+        await show(slotted);
+
+        const places: string[] = [];
+
+        for (const next of [300, 200, 300, 600]) {
             await resize(next);
-            expect(isBeside()).toBe(false);
+            await rest();
+            places.push(`${isBeside() ? 'beside' : 'under'}${more() === null ? '' : ' folded'}`);
         }
 
-        await rest();
-        expect(isBeside()).toBe(true);
-
-        await resize(fits - 2);
-        await resize(600);
-        expect(isBeside()).toBe(true);
+        expect(places).toEqual(['under', 'under folded', 'under', 'beside']);
+        expect(mounted).toEqual(['mount']);
     });
 
     test('goes beside the tabs once its popover closes with fewer controls than it opened with', async () => {

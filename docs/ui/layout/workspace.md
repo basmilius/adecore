@@ -33,7 +33,7 @@ An app shell puts three parts around the content: a top row with the project, a 
 | Prop | Type | |
 | --- | --- | --- |
 | `title` | `ReactNode` | Required. A glyph and a name, or a `TabStrip` with `tabs`. |
-| `tabs` | `boolean` | The title is a strip of tabs, which takes the bar's room. `accessory`, `actions` and `trailing` stand at the end of the strip while they hold at most three controls (two and an overflow menu) and the bar has room for them, with the strip at its narrowest of 96 pixels. Otherwise they get a bar of their own under it. |
+| `tabs` | `boolean` | The title is a strip of tabs, which takes the bar's room. `accessory`, `actions` and `trailing` stand at the end of the strip while they hold at most three controls (two and an overflow menu) and leave the strip 96 pixels. Otherwise they get a bar of their own under it. |
 | `actions` | `ReactNode` | The pane's own controls. Once the title has shrunk to its glyph and they still do not fit, they fold into a "More actions" popover. |
 | `separated` | `boolean` | A separator between the title and the actions. |
 | `accessory`, `trailing` | `ReactNode` | Before and after the actions. |

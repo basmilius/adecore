@@ -1,6 +1,17 @@
 import clsx from 'clsx';
 import { MoreHorizontal } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react';
+import {
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+    type ComponentProps,
+    type DragEvent,
+    type MouseEvent,
+    type ReactNode,
+    type RefObject
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { CloseButton } from '../CloseButton.tsx';
@@ -24,8 +35,8 @@ const REST_MS = 200;
 /* Two controls and an overflow menu stand at the end of a strip of tabs; more get a bar of their own under it. */
 const CONTROLS_BESIDE_TABS = 3;
 
-/* What the bar adds around a part beside the tabs: a gap, the separator before the close button and its gap. */
-const AROUND_PART = 17;
+/* What the tabs keep before the controls beside them go to a bar of their own, in pixels. */
+const TABS_WIDTH = 96;
 
 /* The controls a person can reach, not counting one inside another, such as the button of a field, nor the
    button the bar folds its actions into, which goes once they stand beside the tabs. */
@@ -56,29 +67,35 @@ function naturalWidth(element: HTMLElement): number {
     return natural;
 }
 
-/* The pixels a bar has left with the part beside its tabs and the tabs at their narrowest, below zero when it does not fit. */
-function roomBesideTabs(bar: HTMLElement, part: HTMLElement): number {
-    const title = bar.querySelector<HTMLElement>(':scope > [data-pane-title]');
-    const spacer = bar.querySelector<HTMLElement>(':scope > [data-pane-fold]');
-    const narrowest = title === null ? 0 : parseFloat(getComputedStyle(title).minWidth) || 0;
-    const need = bar.scrollWidth - (title?.offsetWidth ?? 0) - (spacer?.offsetWidth ?? 0) + narrowest;
+/*
+ * Whether a bar has room for a part beside its tabs. It reads only what is the same wherever the part stands,
+ * so moving the part never changes the answer.
+ */
+function fitsBesideTabs(bar: HTMLElement, part: HTMLElement): boolean {
+    const copy = part.querySelector<HTMLElement>(':scope > [data-pane-fold][aria-hidden] > span');
+    const overflow = part.querySelector<HTMLElement>(':scope > button[data-pane-fold]');
+    // A folded part holds the overflow button in place of its actions.
+    const width = naturalWidth(part) + (copy === null ? 0 : naturalWidth(copy) - (overflow?.offsetWidth ?? 0));
 
-    if (bar.contains(part)) {
-        return bar.clientWidth - need;
+    // A hidden bar has no width, which says nothing about the room it has once it shows.
+    if (width === 0 || bar.clientWidth === 0) {
+        return true;
     }
 
-    // A folded part holds the overflow button in place of the actions, and a hidden copy of them.
-    const copy = part.querySelector<HTMLElement>(':scope > [data-pane-fold][aria-hidden] > span');
-    const button = part.querySelector<HTMLElement>(':scope > button[data-pane-fold]');
-    const unfolded = copy === null ? 0 : naturalWidth(copy) - (button?.offsetWidth ?? 0);
+    const style = getComputedStyle(bar);
+    const gap = parseFloat(style.columnGap) || 0;
+    const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const close = bar.querySelector<HTMLElement>(':scope > button');
+    const spacer = bar.querySelector(':scope > [data-pane-fold]');
+    // The close button comes with a separator of one pixel.
+    const others = (close === null ? 0 : close.offsetWidth + 1 + 2 * gap) + (spacer === null ? 0 : gap);
 
-    return bar.clientWidth - need - naturalWidth(part) - unfolded - AROUND_PART;
+    return padding + TABS_WIDTH + gap + width + others <= bar.clientWidth;
 }
 
 /*
  * Whether what a pane with tabs brings goes beside its tabs: at most three controls, in a bar with room for
- * them. Measured again whenever the part or the bar changes, as when the tab in front portals other controls
- * in, wherever the part stands at the time.
+ * them. Measured again whenever the part, a control in it or the bar changes.
  */
 function useBesideTabs(
     bar: RefObject<HTMLElement | null>,
@@ -89,18 +106,15 @@ function useBesideTabs(
     menuOpen: boolean
 ): boolean {
     const [beside, setBeside] = useState(true);
-    const counted = useRef<HTMLElement | null>(null);
     const wasOpen = useRef(false);
-    /* What the part last went beside the tabs for. When it comes back, trying the same once more changes nothing. */
-    const tried = useRef<string | null>(null);
 
     useLayoutEffect(() => {
         const element = part.current;
         const header = bar.current;
-        const moved = counted.current !== null && counted.current !== element;
-        const closed = wasOpen.current && !menuOpen;
+        /* Controls that portal into the actions arrive after the popover gave them back, and the empty slot
+           would send the part up and take the focus from the overflow button. */
+        let waiting = wasOpen.current && !menuOpen;
 
-        counted.current = element;
         wasOpen.current = menuOpen;
 
         // The open popover holds the actions, so what is left in the part says nothing about how many there are.
@@ -108,87 +122,77 @@ function useBesideTabs(
             return;
         }
 
-        let rest: ReturnType<typeof setTimeout> | undefined;
-
-        const measure = (rested: boolean): void => {
-            clearTimeout(rest);
-
-            if (countControls(element) > CONTROLS_BESIDE_TABS) {
-                tried.current = null;
-                setBeside(false);
-
-                return;
-            }
-
-            // A hidden bar has no width, which says nothing about the room it has once it shows.
-            const room = header.clientWidth === 0 ? Infinity : roomBesideTabs(header, element);
-
-            if (beside) {
-                if (room < -1) {
-                    setBeside(false);
-                } else {
-                    tried.current = null;
-                }
-
-                return;
-            }
-
-            const attempt = `${header.clientWidth} ${room}`;
-
-            if (room < 0 || tried.current === attempt) {
-                return;
-            }
-
-            if (rested || room >= UNFOLD_MARGIN) {
-                tried.current = attempt;
-                setBeside(true);
-            } else {
-                rest = setTimeout(() => measure(true), REST_MS);
+        const measure = (): void => {
+            if (!waiting) {
+                setBeside(countControls(element) <= CONTROLS_BESIDE_TABS && fitsBesideTabs(header, element));
             }
         };
 
-        const observer = new MutationObserver(() => measure(false));
+        const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
 
-        observer.observe(element, { childList: true, subtree: true });
+        const watch = (): void => {
+            resizes?.disconnect();
 
-        const sizes = (): string => `${header.clientWidth} ${element.offsetWidth}`;
-        let measured = sizes();
+            // The part stretches in a bar of its own, so a control in it that changes size does not show in the part.
+            for (const target of [header, element, ...element.querySelectorAll(CONTROLS)]) {
+                resizes?.observe(target);
+            }
 
-        // It reports once as soon as it observes, when controls that portal in may not have arrived.
-        const resizes =
-            typeof ResizeObserver === 'undefined'
-                ? null
-                : new ResizeObserver(() => {
-                      const next = sizes();
+            measure();
+        };
 
-                      if (next !== measured) {
-                          measured = next;
-                          measure(false);
-                      }
-                  });
+        const mutations = new MutationObserver(() => {
+            waiting = false;
+            watch();
+        });
 
-        resizes?.observe(header);
-        resizes?.observe(element);
+        const rest = setTimeout(() => {
+            waiting = false;
+            measure();
+        }, REST_MS);
 
-        /* A part that just moved holds what it was counted with, except controls that portal into a slot of
-           it: those arrive a render later, and counting the empty slot would send the part back forever.
-           The slot is empty as well when the popover just closed, but the actions may have changed in it,
-           so that count only waits. So does the check that a part really fits where it went, beside the tabs. */
-        if (closed || (moved && beside)) {
-            rest = setTimeout(() => measure(true), REST_MS);
-        } else if (!moved) {
-            measure(false);
-        }
+        mutations.observe(element, { childList: true, characterData: true, subtree: true });
+        // The close button comes and goes without a change of width.
+        mutations.observe(header, { childList: true });
+        watch();
 
         return () => {
             clearTimeout(rest);
-            observer.disconnect();
+            mutations.disconnect();
             resizes?.disconnect();
         };
-        // Again on every move: the part is a new element in its new place.
-    }, [bar, part, enabled, beside, container, hasMenu, menuOpen]);
+        // Again when the bar is a new element: in another container, or with a context menu around it.
+    }, [bar, part, enabled, container, hasMenu, menuOpen]);
 
     return beside;
+}
+
+const subscribeNever = (): (() => void) => () => undefined;
+
+/*
+ * An element that holds the part of a pane with tabs and moves between its two places, so what is in it stays
+ * mounted: a slot that mounts again is empty until its controls arrive, which measures as another width. CSS
+ * alone cannot move the part, since a bar in a container is not in the pane. Null on a server.
+ */
+function useMovingHost(): HTMLElement | null {
+    const inPage = useSyncExternalStore(
+        subscribeNever,
+        () => true,
+        () => false
+    );
+    const [host] = useState(() => {
+        if (typeof document === 'undefined') {
+            return null;
+        }
+
+        const element = document.createElement('span');
+
+        element.style.display = 'contents';
+
+        return element;
+    });
+
+    return inPage ? host : null;
 }
 
 /* The bar at the moment its actions no longer fit, in pixels. */
@@ -422,6 +426,7 @@ export function PaneBar({
     // Beside the tabs nothing folds: what does not fit there has a bar of its own.
     const folded = useFolded(tabs ? actionsBar : bar, actionsRef, copyRef, hasActions && !(tabs && beside), container, hasMenu, menuOpen);
     const inContainer = container !== null;
+    const host = useMovingHost();
     const draggable = onDragStart !== undefined;
 
     // An unfolded bar takes the popover away without closing it, and the next fold would open it again.
@@ -431,18 +436,10 @@ export function PaneBar({
 
     const actionsPart = hasActions && (
         <>
-            {!folded && (
-                <>
-                    {!tabs && separated && (
-                        <span data-pane-fold="" className="contents">
-                            <Separator />
-                        </span>
-                    )}
-                    {/* The controls keep their minimum width so overflow can trigger folding. */}
-                    <span ref={actionsRef} data-pane-fold="" className="flex min-w-min grow items-center">
-                        {actions}
-                    </span>
-                </>
+            {!folded && !tabs && separated && (
+                <span data-pane-fold="" className="contents">
+                    <Separator />
+                </span>
             )}
             {folded && (
                 <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -460,11 +457,17 @@ export function PaneBar({
                     </Popover.Popup>
                 </Popover.Root>
             )}
-            {/* Still mounted while folded, so what portals into the actions keeps its place to go. Laid out as
-                narrow as it gets, unseen and without room of its own, to tell when it fits again. */}
-            {folded && !menuOpen && (
-                <span data-pane-fold="" aria-hidden="true" className="pointer-events-none invisible absolute size-0 overflow-hidden">
-                    <span ref={copyRef} className="flex w-min items-center">
+            {/* The same element folded or not, so what portals into the actions keeps its place to go. Folded it is
+                laid out as narrow as it gets, unseen and without room of its own, to tell when it fits again.
+                Unfolded the controls keep their minimum width, so overflow can trigger folding. */}
+            {!(folded && menuOpen) && (
+                <span
+                    ref={actionsRef}
+                    data-pane-fold=""
+                    aria-hidden={folded || undefined}
+                    className={folded ? 'pointer-events-none invisible absolute size-0 overflow-hidden' : 'flex min-w-min grow items-center'}
+                >
+                    <span ref={copyRef} className={folded ? 'flex w-min items-center' : 'contents'}>
                         {actions}
                     </span>
                 </span>
@@ -486,6 +489,21 @@ export function PaneBar({
             {accessory}
             {actionsPart}
             {trailing}
+        </span>
+    );
+
+    /* Where the host stands. A new place takes it over from the old one, and drawing again leaves it alone. */
+    const place = (
+        <span
+            data-pane-place=""
+            className="contents"
+            ref={(element) => {
+                if (host !== null && element !== null && host.parentNode !== element) {
+                    element.append(host);
+                }
+            }}
+        >
+            {host === null && part}
         </span>
     );
 
@@ -516,15 +534,27 @@ export function PaneBar({
                 setGrabbable(true);
                 props.onPointerUp?.(event);
             }}
-            onDragStart={onDragStart}
+            // The part stays in the header's React tree in a bar of its own, where a drag or a right click is not the header's.
+            onDragStart={(event) => {
+                if (event.currentTarget.contains(event.target as Node)) {
+                    onDragStart?.(event);
+                }
+            }}
             onDragEnd={onDragEnd}
+            onContextMenu={(event: MouseEvent<HTMLElement> & { preventBaseUIHandler?(): void }) => {
+                props.onContextMenu?.(event);
+
+                if (!event.currentTarget.contains(event.target as Node)) {
+                    event.preventBaseUIHandler?.();
+                }
+            }}
         >
             {/* The title gives way first, down to its glyph. With tabs, the strip takes its place. */}
             <span
                 data-pane-title=""
                 className={clsx(
                     'ade-pane-title flex items-center gap-2',
-                    tabs ? 'min-w-24 self-stretch' : 'min-w-5',
+                    tabs ? 'min-w-0 self-stretch' : 'min-w-5',
                     /* In a container the first text stands as far after the separator as the text before it
                        stands before it: 16 pixels, of which the gap brings 8 and a tab 12 of its own. */
                     inContainer ? (tabs ? '-ml-1' : 'pl-2') : !tabs && 'pl-1',
@@ -545,9 +575,10 @@ export function PaneBar({
             {/* The room the title leaves in a container, which the window drags by. */}
             {inContainer && (tabs || folded || !hasActions) && <span data-pane-fold="" aria-hidden="true" className="grow self-stretch" />}
             {!tabs && trailing}
-            {beside && part}
+            {beside && part && place}
+            {part && host !== null && createPortal(part, host)}
             {/* Sets the close button of the pane apart from what the tab in front brings; gone with a part that draws nothing. */}
-            {beside && part && onClose && <Separator className="[[data-pane-part]:empty+&]:hidden" />}
+            {beside && part && onClose && <Separator className="[[data-pane-place]:has([data-pane-part]:empty)+&]:hidden" />}
             {onClose && (
                 <CloseButton label={closeLabel ?? t('workspace.closePane')} kbd={closeShortcut} size="sm" className="cursor-default" onClick={onClose} />
             )}
@@ -584,7 +615,7 @@ export function PaneBar({
                         focused ? 'bg-surface text-text' : 'bg-surface-idle text-text-muted'
                     )}
                 >
-                    {part}
+                    {place}
                 </div>
             )}
         </>
