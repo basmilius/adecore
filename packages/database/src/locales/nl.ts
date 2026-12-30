@@ -249,6 +249,7 @@ export default {
             sql: 'SQL INSERT-statements',
             list: 'Waarden met komma’s'
         },
+        selectionActionFailed: 'Kon de selectie niet gebruiken',
         copyPreviews: {
             title_one: 'Een waarde is afgekapt gekopieerd',
             title_other: '{{formatted}} waarden zijn afgekapt gekopieerd',
@@ -279,6 +280,7 @@ export default {
         dismiss: 'Sluiten',
         changed: 'De tabel is gewijzigd. Laad opnieuw om dit te zien.',
         unapplied: 'Pas de tekst in het geopende veld eerst toe of draai die terug.',
+        duplicateTooLarge: 'Deze rijen zijn samen te groot om te dupliceren. Kies minder rijen.',
         outside: {
             table: '{{name}} heeft deze tabel gewijzigd.',
             database: '{{name}} heeft deze database gewijzigd.',

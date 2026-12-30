@@ -32,10 +32,10 @@ import {
 import { DatabaseRequestError, type Connection, type SchemaChange } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
-import { isPreview } from '../grid/display.ts';
 import type { GridSort } from '../grid/sort.ts';
-import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext, GridRow } from '../grid/types.ts';
+import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext } from '../grid/types.ts';
 import { ValueDock } from '../grid/ValueDock.tsx';
+import { loadWholeCells } from '../grid/whole-cells.ts';
 import { valueOfCell, type EditValue, type RowChange, type TableStructure, type Value } from '../protocol/index.ts';
 import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
@@ -641,25 +641,28 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     // Tied to its page, since a selection the app holds on to names its rows by their place in the page it was made on.
-    const loadValue = useCallback(
+    const readCell = useCallback(
         async (rowKey: string, column: number): Promise<Value | undefined> => {
             const row = parseRowKey(rowKey);
             const name = loaded?.columns[column]?.name;
             const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
 
-            if (key === null || name === undefined) {
-                return undefined;
-            }
+            return key === null || name === undefined ? undefined : await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+        },
+        [loaded, structure, session, schema, table]
+    );
 
+    const loadValue = useCallback(
+        async (rowKey: string, column: number): Promise<Value | undefined> => {
             try {
-                return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+                return await readCell(rowKey, column);
             } catch (error) {
                 setFailure(messageOf(error));
 
                 return undefined;
             }
         },
-        [loaded, structure, session, schema, table]
+        [readCell]
     );
 
     const refsOf = (keys: Iterable<string>): RowSelectionRefs => {
@@ -711,11 +714,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const deleteSelected = (): void => deleteRows(selected);
 
-    const addCopies = useStableCallback((from: TablePage | null, copies: readonly Record<string, EditValue>[]): void => {
-        if (editable && from === page) {
-            setPending((now) => copies.reduce(addInsertWith, now));
-        }
-    });
+    /* Whether copies of rows of this page are still wanted: no other page came, and nobody reverted since. */
+    const takesCopies = useStableCallback((from: TablePage | null, before: number): boolean => editable && from === page && before === reverts.current);
 
     /* A cell the page only has a preview of is read first, since a copy without it would hold another value than its row. */
     const cloneRows = async (keys: readonly string[]): Promise<void> => {
@@ -725,29 +725,37 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         const wanted = new Set(keys);
         const copied = rows.filter((row) => wanted.has(row.key));
-        const isCut = (row: GridRow, column: number): boolean => isPreview(row.cells[column] ?? null) && isCopied(columns[column]!);
+        const indexes = columns.flatMap((column, index) => (isCopied(column) ? [index] : []));
+        const before = reverts.current;
+        const failures: string[] = [];
 
-        if (!copied.some((row) => columns.some((_, column) => isCut(row, column)))) {
-            addCopies(
-                page,
-                copied.map((row) => cloneValues(columns, row.cells))
-            );
+        const whole = await loadWholeCells(
+            copied.map((row) => indexes.map((index) => row.cells[index] ?? null)),
+            async (row, column) => {
+                // No copy is better than half of one, so the first failure ends the reading, and so does a revert.
+                if (failures.length > 0 || !takesCopies(page, before)) {
+                    return undefined;
+                }
 
+                try {
+                    return await readCell(copied[row]!.key, indexes[column]!);
+                } catch (error) {
+                    failures.push(messageOf(error));
+
+                    return undefined;
+                }
+            }
+        );
+
+        if (!takesCopies(page, before)) {
             return;
         }
 
-        const before = reverts.current;
-
-        const whole = await Promise.all(
-            copied.map((row) => Promise.all(columns.map((_, column) => (isCut(row, column) ? loadValue(row.key, column) : (row.cells[column] ?? null)))))
-        );
-
-        // One that could not be read said why, and no copy is better than half of one.
-        if (before === reverts.current && whole.every((cells) => cells.every((cell) => cell !== undefined))) {
-            addCopies(
-                page,
-                whole.map((cells) => cloneValues(columns, cells as GridRow['cells']))
-            );
+        if (whole.tooLarge || failures[0] !== undefined) {
+            setFailure(failures[0] ?? t('table.duplicateTooLarge'));
+        } else if (whole.previews === 0) {
+            const copiedColumns = indexes.map((index) => columns[index]!);
+            setPending((now) => whole.rows.map((cells) => cloneValues(copiedColumns, cells)).reduce(addInsertWith, now));
         }
     };
 

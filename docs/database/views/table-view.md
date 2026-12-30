@@ -59,7 +59,7 @@ An edit is pending until Submit:
 
 - Add row appends an empty row. Untouched columns take their default.
 - Delete marks the selected rows. An unsubmitted new row is removed at once.
-- Cmd or Ctrl+D duplicates the selected or focused rows as new rows. Revert row drops the selected rows' edits.
+- Cmd or Ctrl+D duplicates the selected or focused rows as new rows. It fetches whole values for previews first, up to 16 MiB together, and duplicates nothing when that fails. Revert row drops the selected rows' edits.
 - Submit sends every pending change in one `apply`, all or none. Revert drops them all.
 - An edit back to the original value removes itself.
 

@@ -284,6 +284,45 @@ describe('the page of a table', () => {
         expect(cells()).toContain('Grace');
     });
 
+    test('says nothing of a copy that fails after a person reverted', async () => {
+        await showRows(pageOf([[1, { kind: 'longText', preview: 'cut', length: 9000 }]]));
+        const gate = Promise.withResolvers<{ value: string }>();
+        recorded.respond('cell', () => gate.promise as never);
+        await contextMenu(cellWith('1'));
+        await click(byText('[role=menuitem]', /^Duplicate row/));
+        await click(byLabel('Add row'));
+        await revertAll();
+        await perform(() => gate.reject(new Error('The value failed.')));
+        expect(text()).not.toContain('The value failed.');
+    });
+
+    test('reads four cut off cells of the rows it copies at a time, and none when together they are too large', async () => {
+        const cutRows = (length: number) => pageOf(Array.from({ length: 6 }, (_, index) => [index + 1, { kind: 'longText' as const, preview: 'cut', length }]));
+
+        const duplicateAll = async (): Promise<void> => {
+            await click(findAll('[role=rowheader]')[0]!);
+            await click(findAll('[role=rowheader]')[5]!, { shiftKey: true });
+            await contextMenu(findAll('[role=rowheader]')[0]!);
+            await click(byText('[role=menuitem]', /^Duplicate 6 rows/));
+        };
+
+        await showRows(cutRows(9000));
+        recorded.respond('cell', () => ({ value: 'cut whole' }));
+        const release = hold('cell');
+        await duplicateAll();
+        expect(recorded.of('cell')).toHaveLength(4);
+        await release();
+        await waitFor(() => expect(cells()).toHaveLength(24));
+        expect(recorded.of('cell')).toHaveLength(6);
+
+        await revertAll();
+        await showRows(cutRows(5_000_000));
+        await duplicateAll();
+        expect(text()).toContain('too large to duplicate');
+        expect(cells()).toHaveLength(12);
+        expect(recorded.of('cell')).toHaveLength(6);
+    });
+
     test('sends its changes once for two clicks in the same moment', async () => {
         await edit('Ada', 'mine');
         recorded.respond('cell', () => ({ value: 'Ada' }));

@@ -249,6 +249,7 @@ export default {
             sql: 'SQL INSERT statements',
             list: 'Comma-separated values'
         },
+        selectionActionFailed: 'Could not use the selection',
         copyPreviews: {
             title_one: 'Copied a cut-off value',
             title_other: 'Copied {{formatted}} cut-off values',
@@ -279,6 +280,7 @@ export default {
         dismiss: 'Dismiss',
         changed: 'The table changed. Reload to see it.',
         unapplied: 'Apply or revert the text in the opened field first.',
+        duplicateTooLarge: 'These rows are too large to duplicate together. Pick fewer rows.',
         outside: {
             table: '{{name}} changed this table.',
             database: '{{name}} changed this database.',

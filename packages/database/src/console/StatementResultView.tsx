@@ -12,6 +12,7 @@ import { previewValueOf } from '../grid/focused-value.ts';
 import type { FocusedCell, GridMenuContext, GridRow } from '../grid/types.ts';
 import { ValueDock } from '../grid/ValueDock.tsx';
 import type { Engine, FileFormat, StatementResult } from '../protocol/index.ts';
+import { runSelectionAction } from '../run-selection-action.ts';
 import type { SqlTarget } from '../sql.ts';
 import type { Reference } from '../table/references.ts';
 import { ValuePanel } from '../value/ValuePanel.tsx';
@@ -49,7 +50,7 @@ interface StatementResultViewProps {
     keys?: ResultKeys | null;
     /* Offers Go to referenced row on a cell of a foreign key, as the table view does. */
     onFollowReference?(reference: Reference): void;
-    /* A copy from the grid that kept some values cut off. */
+    /* A copy from the grid that kept some values cut off, or an app's action on a selection that failed. */
     onNotice?(notice: DatabaseNotice): void;
 }
 
@@ -119,7 +120,13 @@ export function StatementResultView({
                     }
                 >
                     {selectionAction !== undefined && failed !== null && (
-                        <Button size="xs" onClick={(event) => selectionAction.run(failed, event.currentTarget)}>
+                        <Button
+                            size="xs"
+                            onClick={(event) => {
+                                const anchor = event.currentTarget;
+                                void runSelectionAction(() => selectionAction.run(failed, anchor), onNotice, t);
+                            }}
+                        >
                             {selectionAction.icon !== undefined && <Icon icon={selectionAction.icon} size={12} />}
                             {selectionAction.label(failed)}
                         </Button>
