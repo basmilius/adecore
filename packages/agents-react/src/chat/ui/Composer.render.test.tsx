@@ -13,7 +13,7 @@ import type {
 } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Menu } from '@adecore/ui';
-import { isolateHistory, redo, undo } from '@codemirror/commands';
+import { redo, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { GitBranch, Server } from 'lucide-react';
 import { Activity, act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
@@ -1024,20 +1024,6 @@ describe('# references', () => {
                 references: ['view-canvas'],
                 referenceNames: { 'view-canvas': 'Plan', 'chat-plan': 'Plan 3' }
             });
-        });
-
-        test('a new name passes over the words an earlier undo step still holds', async () => {
-            const composer = await withFirst();
-            await composer.type('2 weeks');
-            const text = composer.text();
-            await act(async () => composer.view().dispatch({ changes: { from: 0, to: text.length }, annotations: isolateHistory.of('full') }));
-            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
-            expect(composer.text()).toBe('#Plan 3');
-            await act(async () => void undo(composer.view()));
-            await act(async () => void undo(composer.view()));
-            expect(composer.text()).toBe(text);
-            await composer.press('Enter');
-            expect(composer.sent[0]?.extras).toMatchObject({ chats: [], references: ['view-canvas'] });
         });
 
         test('a copy pasted in code stays as it was and points at nothing', async () => {

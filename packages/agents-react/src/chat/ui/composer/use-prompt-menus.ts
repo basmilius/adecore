@@ -39,7 +39,6 @@ import {
 import { accountSuggestions, modelSuggestions } from '../../tag-suggestions';
 import type { ComposerInputHandle } from '../ComposerInput';
 import { useNamedChipLookup, type NamedChipHome } from '../named-chip-look';
-import { pastTexts } from './editor';
 import { inCode } from './keys';
 import { clampMenuIndex, composerMenuAria } from './menu-aria';
 import { pointAt } from './quote-field';
@@ -429,10 +428,7 @@ export function usePromptMenus<D extends PromptDraft>({
         const { start } = referenceQuery;
         const { at } = rewritten(text, [{ from: start, to: start + 1 + referenceQuery.query.length }], () => `#${item.name} `);
 
-        const editor = inputRef.current?.state() ?? null;
-
         const { tokens } = namesInPlace(
-            { text, mentions: draft.mentions, skills: pickedSkills, quotes },
             {
                 text: result.text,
                 mentions: draft.mentions,
@@ -441,8 +437,7 @@ export function usePromptMenus<D extends PromptDraft>({
             },
             { from: start, to: start + 1 + item.name.length },
             [{ id: item.id, name: item.name }],
-            referenceChips,
-            () => (editor === null ? text : pastTexts(editor))
+            referenceChips
         );
 
         const name = tokens[0]?.name ?? item.name;

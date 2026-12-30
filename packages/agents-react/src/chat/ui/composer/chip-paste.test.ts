@@ -5,7 +5,7 @@ import type { EditorView } from '@codemirror/view';
 import { uploadBytes } from '../../attachments';
 import { EMPTY_DRAFT, outgoingMessage } from '../../drafts';
 import { uploadKey } from '../../image-refs';
-import { CHIPS_CLIPBOARD_TYPE } from '../../mentions';
+import { CHIPS_CLIPBOARD_TYPE, type ReferenceToken } from '../../mentions';
 import {
     copiedFromEditor,
     copyWithChipsFromEditor,
@@ -14,6 +14,7 @@ import {
     mayHoldChips,
     pastedChipsIn,
     pastePills,
+    pasteWithChips,
     readClipboardPills,
     withPastedChips,
     writeClipboardPills,
@@ -95,6 +96,61 @@ describe('withPastedChips', () => {
     });
 });
 
+/* A view over a draft, for a paste that dispatches one transaction. */
+const viewOf = (draft: Draft) =>
+    ({
+        get state() {
+            return draft.state;
+        },
+        dispatch: (tr: Transaction) => void (draft.state = tr.state)
+    }) as unknown as EditorView;
+
+describe('the names a paste gets beside the ones the draft holds', () => {
+    const referables: PasteChoices['referables'] = [
+        { id: 'view-a', name: 'Plan', kind: 'canvas', group: 'views' },
+        { id: 'view-b', name: 'Plan B', kind: 'canvas', group: 'views' }
+    ];
+
+    const pasteInto = (text: string, held: ReferenceToken[], clip: string, copied: ReferenceToken[] | null, behind = '') => {
+        const draft = new Draft(text + behind, {});
+        draft.apply({ selection: { anchor: text.length } });
+        const chips = copied === null ? null : { text: clip, mentions: [], skills: [], references: copied };
+        const pasted = pasteWithChips(viewOf(draft), clip, chips, { ...choices, referables, held: { mentions: [], skills: [], references: held } });
+
+        return { text: draft.state.doc.toString(), references: pasted?.references };
+    };
+
+    test.each([
+        ['a longer name first', '#Plan B and #Plan', [{ id: 'view-b', name: 'Plan B' }], '#Plan B and #Plan', { id: 'view-a', name: 'Plan' }],
+        ['a longer name last', '#Plan and #Plan B', [{ id: 'view-b', name: 'Plan B' }], '#Plan and #Plan B', { id: 'view-a', name: 'Plan' }],
+        ['one view under both its names', '#Plan 2 and #Plan', [{ id: 'view-a', name: 'Plan 2' }], '#Plan 2 and #Plan 2', { id: 'view-a', name: 'Plan 2' }]
+    ])('plain text keeps what it spells: %s', (_name, clip, held, text, reference) => {
+        expect(pasteInto('', held, clip, null)).toEqual({ text, references: [reference] });
+    });
+
+    test('a name in plain text that the words behind it change becomes words', () => {
+        const held = [
+            { id: 'view-c', name: 'Old' },
+            { id: 'view-d', name: 'Old 2' }
+        ];
+
+        expect(pasteInto('', held, '#Plan #Old', null, ' 2 weeks')).toEqual({
+            text: '#Plan Old 2 weeks',
+            references: [{ id: 'view-a', name: 'Plan' }]
+        });
+    });
+
+    test('a paste that joins on to the chip before it does not take its place', () => {
+        const pasted = pasteInto('#Plan', [{ id: 'view-a', name: 'Plan' }], 'ning and #Planning', [{ id: 'view-c', name: 'Planning' }]);
+        expect(pasted).toEqual({ text: '#Planning and #Planning 2', references: [{ id: 'view-c', name: 'Planning 2' }] });
+    });
+
+    test('a paste that runs into a longer name brings no chip that would read as part of it', () => {
+        const pasted = pasteInto('#Plan 2', [{ id: 'view-a', name: 'Plan 2' }], '#Plan', [{ id: 'view-c', name: 'Plan' }]);
+        expect(pasted).toEqual({ text: '#Plan 2#Plan', references: [] });
+    });
+});
+
 describe('a paste of quotes whose names change', () => {
     test.each([
         ['longer, before the quote', 'see #Plan\n', '', 'Plan', { 'view-a': 'Plan' }, 'Plan 2'],
@@ -115,14 +171,7 @@ describe('a paste of quotes whose names change', () => {
         draft.apply({ selection: { anchor: 2 } });
         const references = Object.entries(held).map(([id, spelled]) => ({ id, name: spelled }));
 
-        const view = {
-            get state() {
-                return draft.state;
-            },
-            dispatch: (tr: Transaction) => void (draft.state = tr.state)
-        } as unknown as EditorView;
-
-        const chips = dispatchPaste(view, pastePills(draft.state, copied.pills)!, copied.chips, {
+        const chips = dispatchPaste(viewOf(draft), pastePills(draft.state, copied.pills)!, copied.chips, {
             ...choices,
             held: { mentions: [], skills: [], references }
         });

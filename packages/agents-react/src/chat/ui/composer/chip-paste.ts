@@ -17,7 +17,7 @@ import {
     type TextRange
 } from '../../mentions';
 import { movedQuotes, quotesAsMarkdown, type DraftQuote } from '../../quote';
-import { codeRanges, pastTexts } from './editor';
+import { codeRanges } from './editor';
 import { addImages, changeImages, checkDraftRoom, imagesOf, pillsOf } from './image-field';
 import { quotesOf, replaceWithPoints } from './quote-field';
 
@@ -91,9 +91,16 @@ export function withPastedChips(draft: ChatDraft, chips: ClipboardChips, choices
 
 /*
  * Makes a paste in the editor and says which chips it brings, each reference under the name it got in this
- * draft. The names are part of the paste, so one undo takes both back.
+ * draft. The names are part of the paste, so one undo takes both back. `spelled` is every reference the text
+ * of the paste spells, where that is more than its chips.
  */
-export function dispatchPaste(view: EditorView, paste: TransactionSpec, chips: ClipboardChips, choices: PasteChoices): ClipboardChips {
+export function dispatchPaste(
+    view: EditorView,
+    paste: TransactionSpec,
+    chips: ClipboardChips,
+    choices: PasteChoices,
+    spelled: readonly ReferenceToken[] = chips.references
+): ClipboardChips {
     const pasted = view.state.update(paste);
     let from = pasted.newDoc.length;
     let to = 0;
@@ -105,24 +112,21 @@ export function dispatchPaste(view: EditorView, paste: TransactionSpec, chips: C
 
     const { mentions, skills, references } = choices.held;
 
-    const bodyOf = (state: EditorState) => ({
-        text: state.doc.toString(),
-        attachments: imagesOf(state).uploads,
-        imageRefs: imagesOf(state).refs,
-        quotes: quotesOf(state)
-    });
+    const { uploads, refs } = imagesOf(pasted.state);
 
     const { changes, tokens } = namesInPlace(
-        { ...bodyOf(view.state), mentions, skills },
         {
-            ...bodyOf(pasted.state),
+            text: pasted.state.doc.toString(),
+            attachments: uploads,
+            imageRefs: refs,
+            quotes: quotesOf(pasted.state),
             mentions: choices.mentions ? union(mentions, chips.mentions) : mentions,
             skills: union(skills, chips.skills)
         },
         { from, to },
         chips.references,
         references,
-        () => pastTexts(view.state)
+        spelled
     );
 
     view.dispatch(changes.length === 0 ? pasted : view.state.update(pasted, { changes, sequential: true }));
@@ -153,7 +157,10 @@ export function pasteWithChips(view: EditorView, clip: string, copied: Clipboard
         return null;
     }
 
-    return dispatchPaste(view, { ...inserted, scrollIntoView: true, userEvent: 'input.paste' }, found, choices);
+    // The text was read beside the names the draft holds, so those are in it as well.
+    const spelled = [...choices.held.references, ...found.references];
+
+    return dispatchPaste(view, { ...inserted, scrollIntoView: true, userEvent: 'input.paste' }, found, choices, spelled);
 }
 
 /* Beside the plain text of a copy from a composer: the files its pills name, for a paste into the same draft. */
