@@ -1,8 +1,6 @@
-const compiled = new Map<string, RegExp | null>();
+import { escapeRegExp } from '@adecore/utils/text';
 
-function escapeRegex(char: string): string {
-    return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const compiled = new Map<string, RegExp | null>();
 
 function compileGlob(pattern: string): RegExp | null {
     let expression = '';
@@ -45,7 +43,7 @@ function compileGlob(pattern: string): RegExp | null {
         } else if (char === ',' && depth > 0) {
             expression += '|';
         } else {
-            expression += escapeRegex(char);
+            expression += escapeRegExp(char);
         }
     }
 

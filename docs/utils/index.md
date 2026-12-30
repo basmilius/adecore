@@ -16,7 +16,7 @@ Every entry point is a subpath, and there is no root import. A page never loads 
 | [`@adecore/utils/errors`](/utils/errors) | a page or Node | reading a thrown value |
 | [`@adecore/utils/geometry`](/utils/geometry) | a page or Node | points and boxes: union, center, overlap, rotation |
 | [`@adecore/utils/record`](/utils/record) | a page or Node | the guard for an object that is not an array |
-| [`@adecore/utils/text`](/utils/text) | a page or Node | the halves of a UTF-16 surrogate pair |
+| [`@adecore/utils/text`](/utils/text) | a page or Node | literal text in a pattern and the halves of a UTF-16 surrogate pair |
 | [`@adecore/utils/fs`](/utils/fs) | Node or Bun | atomic writes and small file checks |
 | [`@adecore/utils/path`](/utils/path) | Node or Bun | whether a path lies inside a folder |
 
@@ -25,6 +25,8 @@ Every entry point is a subpath, and there is no root import. A page never loads 
 | You want to | Use |
 | --- | --- |
 | Give up on a promise after a while | [`withTimeout`](/utils/async#deadlines) |
+| Read many files without opening them all at once | [`mapLimited`](/utils/async#a-few-at-a-time) |
+| Search for exactly what a person typed | [`escapeRegExp`](/utils/text#literal-text-in-a-pattern) |
 | Run writes to one file one after another | [`Serializer`](/utils/async#one-at-a-time) |
 | Load the same thing once when many callers ask at the same time | [`SingleFlight`](/utils/async#once-per-key) |
 | Ignore a file that does not exist | [`isNotFound`](/utils/errors) |
