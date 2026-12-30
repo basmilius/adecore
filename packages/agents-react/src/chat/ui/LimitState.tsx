@@ -104,29 +104,32 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
     const age = reading === null ? null : oldAge(reading, now);
     const label = t('limit.continueOnAria', { account: name });
 
+    // A `Button` keeps its width in a row, so the grid is what shrinks and the account's name truncates in it.
     const suggestion = (
-        <Tooltip
-            label={
-                <>
-                    {t('limit.continueOnTip', { account: name })}
-                    {reading !== null && age !== null && <LimitProvenance entry={reading} now={now} />}
-                </>
-            }
-        >
-            <Button
-                variant="secondary"
-                size="sm"
-                className={clsx('min-w-0 gap-1.5 whitespace-nowrap', split && 'rounded-r-none')}
-                disabled={busy}
-                aria-label={age === null ? label : `${label}, ${age}`}
-                onClick={() => go(target)}
+        <span className="grid min-w-0 grid-cols-[minmax(0,auto)]">
+            <Tooltip
+                label={
+                    <>
+                        {t('limit.continueOnTip', { account: name })}
+                        {reading !== null && age !== null && <LimitProvenance entry={reading} now={now} />}
+                    </>
+                }
             >
-                <span className="shrink-0">{t('limit.continueOn')}</span>
-                <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
-                <span className="truncate">{name}</span>
-                {reading !== null && <OldAge entry={reading} now={now} />}
-            </Button>
-        </Tooltip>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    className={clsx('min-w-0 gap-1.5 whitespace-nowrap', split && 'rounded-r-none')}
+                    disabled={busy}
+                    aria-label={age === null ? label : `${label}, ${age}`}
+                    onClick={() => go(target)}
+                >
+                    <span className="shrink-0">{t('limit.continueOn')}</span>
+                    <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
+                    <span className="max-w-40 truncate @max-md/composer:max-w-20">{name}</span>
+                    {reading !== null && <OldAge entry={reading} now={now} />}
+                </Button>
+            </Tooltip>
+        </span>
     );
 
     if (!split) {
@@ -204,19 +207,19 @@ export function LimitDock({ chatId, info }: { chatId: string; info: ChatThreadIn
     const detail = account === null ? view.detail : view.detail === null ? account : `${account} · ${view.detail}`;
 
     /*
-     * The title keeps room to name the limit. Narrower, the account name truncates and the switch drops its
-     * words, which its tooltip and label still say; only a composer too narrow for even that wraps the actions.
+     * The title is always whole, since it names the limit, and the detail under it takes the width it gets. The actions
+     * go to a line of their own once they do not fit beside it, and in the narrowest composer the switch goes under the button.
      */
     return (
-        <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5 @max-md/composer:flex-wrap">
-            <span className="flex min-w-40 grow basis-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
+            <span className="flex grow basis-0 items-center gap-2">
                 <Icon icon={Hourglass} size={16} className="shrink-0 text-text-faint" />
-                <span className="flex min-w-0 grow flex-col">
-                    <span className="truncate text-sm text-text">{view.title}</span>
-                    {detail !== null && <span className="truncate text-xs tabular-nums text-text-faint">{detail}</span>}
+                <span className="flex grow flex-col">
+                    <span className="text-sm whitespace-nowrap text-text">{view.title}</span>
+                    {detail !== null && <span className="w-0 min-w-full truncate text-xs tabular-nums text-text-faint">{detail}</span>}
                 </span>
             </span>
-            <span className="ml-auto flex max-w-full min-w-0 items-center gap-2">
+            <span className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
                 {choice !== null && info.limit?.kind === 'usage' && <ContinueOn chatId={chatId} info={info} choice={choice} now={now} />}
                 <span className="shrink-0 text-xs text-text-muted @max-lg/composer:hidden">{t('limit.toggle')}</span>
                 <ResumeAtResetToggle chatId={chatId} info={info} />
