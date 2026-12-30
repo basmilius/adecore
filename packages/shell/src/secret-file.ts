@@ -8,7 +8,15 @@ import type { SafeStorage } from 'electron';
 /* The part of Electron's `safeStorage` a secret file uses. */
 export type SecretCipher = Pick<SafeStorage, 'isEncryptionAvailable' | 'encryptString' | 'decryptString'>;
 
-/* One encrypted file. Make one object per file and keep it, since a secret the system cannot encrypt lives in it. */
+/*
+ * One encrypted file. Make one object per file and keep it, since a secret the system cannot encrypt lives in it.
+ *
+ * A `write` or `update` that rejects left the file as it was. One that resolves put the change in place. When the
+ * folder could not be flushed after that, a power cut can still undo the change, which is a warning in the console.
+ *
+ * No error carries the secret. One from code that saw it, such as the `change` of an update, is replaced by an
+ * error without its message.
+ */
 export interface SecretFile<Content> {
     /*
      * Null when nothing is stored. Rejects with an `UnreadableSecretError` when something is stored that cannot
@@ -39,6 +47,36 @@ interface SecretFormat<Content> {
 // One queue per path, shared by every object on it.
 const queues = new KeyedSerializer();
 
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+    return typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function';
+}
+
+/* Runs code that sees the secret. Its error can quote what it saw, so not even the cause is passed on. */
+function guarded<T>(work: () => T, failure: () => Error): T {
+    let result: T;
+
+    try {
+        result = work();
+    } catch {
+        throw failure();
+    }
+
+    if (isPromiseLike(result)) {
+        // Its rejection can quote the secret as well, and nobody waits for it.
+        Promise.resolve(result).catch(() => undefined);
+
+        throw failure();
+    }
+
+    return result;
+}
+
+function warnUnflushed(path: string, error: unknown): void {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : 'unknown';
+
+    console.warn(`${path} was changed, but its folder could not be flushed to disk (${code})`);
+}
+
 async function removeSecret(path: string): Promise<void> {
     await removeFile(path);
 
@@ -47,8 +85,25 @@ async function removeSecret(path: string): Promise<void> {
         await syncDirectory(dirname(path));
     } catch (error) {
         if (!isNotFound(error)) {
+            warnUnflushed(path, error);
+        }
+    }
+}
+
+async function replaceSecret(path: string, encrypted: Buffer): Promise<void> {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+
+    try {
+        await writeAtomic(path, encrypted, 0o600, { durable: true });
+    } catch (error) {
+        // The write flushes the folder after the rename, so an error does not tell which secret the file holds.
+        const stored = await readFile(path).catch(() => null);
+
+        if (stored === null || !stored.equals(encrypted)) {
             throw error;
         }
+
+        warnUnflushed(path, error);
     }
 }
 
@@ -91,16 +146,36 @@ function secretFileOf<Content>(path: string, cipher: SecretCipher, format: Secre
             return null;
         }
 
-        try {
-            return format.parse(text);
-        } catch {
-            // The error of a parser can quote the text, so it is not passed on as the cause.
-            throw new UnreadableSecretError(`The content of ${path} is not what the app expects`);
+        const unexpected = (): Error => new UnreadableSecretError(`The content of ${path} is not what the app expects`);
+        const content = guarded(() => format.parse(text), unexpected);
+
+        // Null means that nothing is stored, so a parser cannot answer it for a file that is there.
+        if (content === null || content === undefined) {
+            throw unexpected();
         }
+
+        return content;
+    };
+
+    const serialize = (content: Content): string => {
+        const text = isPromiseLike(content) ? undefined : format.serialize(content);
+
+        // `JSON.stringify` answers undefined for a function, for example.
+        if (typeof text !== 'string') {
+            throw new TypeError('Not a value to store');
+        }
+
+        return text;
     };
 
     const write = async (content: Content | null): Promise<void> => {
-        const text = content === null ? null : format.serialize(content);
+        const text =
+            content === null
+                ? null
+                : guarded(
+                      () => serialize(content),
+                      () => new Error(`The new content of ${path} cannot be stored`)
+                  );
 
         if (text === null || !cipher.isEncryptionAvailable()) {
             // Also for a secret that stays in memory, or the next start would read the one it replaced.
@@ -110,17 +185,29 @@ function secretFileOf<Content>(path: string, cipher: SecretCipher, format: Secre
             return;
         }
 
-        const encrypted = cipher.encryptString(text);
+        const encrypted = guarded(
+            () => cipher.encryptString(text),
+            () => new Error(`The system cannot encrypt the secret for ${path}`)
+        );
 
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-        await writeAtomic(path, encrypted, 0o600, { durable: true });
+        await replaceSecret(path, encrypted);
         held = null;
     };
 
     return {
         read: () => queues.run(path, read),
         write: (content) => queues.run(path, () => write(content)),
-        update: (change) => queues.run(path, async () => write(change(await read())))
+        update: (change) =>
+            queues.run(path, async () => {
+                const content = await read();
+
+                await write(
+                    guarded(
+                        () => change(content),
+                        () => new Error(`The change of ${path} failed`)
+                    )
+                );
+            })
     };
 }
 
@@ -134,8 +221,12 @@ export function createSecretFile(path: string, cipher: SecretCipher): SecretFile
 
 /*
  * The same for JSON, such as a session or several secrets by name. `parse` checks what the file held and throws
- * when it is something else, which makes the file unreadable.
+ * when it is something else, which makes the file unreadable. It answers at once, never with null or a promise.
  */
-export function createJsonSecretFile<Content>(path: string, cipher: SecretCipher, parse: (value: unknown) => Content): SecretFile<Content> {
+export function createJsonSecretFile<Content extends NonNullable<unknown>>(
+    path: string,
+    cipher: SecretCipher,
+    parse: (value: unknown) => Content
+): SecretFile<Content> {
     return secretFileOf(path, cipher, { parse: (text) => parse(JSON.parse(text)), serialize: (content) => JSON.stringify(content) });
 }

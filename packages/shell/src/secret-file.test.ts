@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inspect } from 'node:util';
@@ -122,6 +122,57 @@ describe('createSecretFile', () => {
     });
 });
 
+/* A folder nobody may list still takes a file, but cannot be opened to flush it. Root may open anything. */
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder that cannot be flushed', () => {
+    let warn: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+        warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        chmodSync(dirname(path), 0o700);
+        warn.mockRestore();
+    });
+
+    test('a write counts once the new secret is in place', async () => {
+        const file = createSecretFile(path, fakeCipher());
+        await file.write('sk-old');
+        chmodSync(dirname(path), 0o300);
+
+        await file.write('sk-new');
+        expect(await file.read()).toBe('sk-new');
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(inspect(warn.mock.calls)).not.toContain('sk-');
+    });
+
+    test('a removal counts once the file is gone, and a secret for memory is kept', async () => {
+        const cipher = fakeCipher();
+        const file = createSecretFile(path, cipher);
+        await file.write('sk-old');
+        chmodSync(dirname(path), 0o300);
+
+        await file.write(null);
+        expect(await file.read()).toBeNull();
+
+        await file.write('sk-old');
+        cipher.available = false;
+        await file.write('sk-new');
+        expect(await file.read()).toBe('sk-new');
+        expect(existsSync(path)).toBe(false);
+    });
+
+    test('a write that never replaced the file still rejects', async () => {
+        const file = createSecretFile(path, fakeCipher());
+        await file.write('sk-old');
+        chmodSync(dirname(path), 0o500);
+
+        expect(await rejection(file.write('sk-new'))).toHaveProperty('code');
+        expect(await rejection(file.write(null))).toHaveProperty('code');
+        expect(await file.read()).toBe('sk-old');
+    });
+});
+
 describe('without encryption', () => {
     test('a secret stays in memory and never reaches the disk', async () => {
         const cipher = fakeCipher();
@@ -187,6 +238,57 @@ describe('createJsonSecretFile', () => {
             const file = createJsonSecretFile(path, fakeCipher(), namesOf);
             expect(await rejection(file.update((names) => ({ ...names, second: 'two' })))).toBeInstanceOf(UnreadableSecretError);
             expect(readFileSync(path)).toEqual(bytes);
+        }
+    });
+
+    test('no error of a write quotes the secret', async () => {
+        const cipher = fakeCipher();
+        const file = createJsonSecretFile<object>(path, cipher, namesOf);
+        await file.write({ first: 'one' });
+
+        const fail = (): never => {
+            throw new Error('sk-secret');
+        };
+
+        const errors = [
+            await rejection(file.write({ toJSON: fail })),
+            await rejection(file.write(() => 'sk-secret')),
+            await rejection(file.update(fail)),
+            await rejection(file.update(async () => fail())),
+            await rejection(file.write(Promise.resolve('sk-secret')))
+        ];
+
+        cipher.encryptString = fail;
+        errors.push(await rejection(file.write({ first: 'sk-secret' })));
+
+        for (const error of errors) {
+            expect(error).toBeInstanceOf(Error);
+            expect(inspect(error, { depth: null, showHidden: true })).not.toContain('sk-secret');
+        }
+
+        expect(await file.read()).toEqual({ first: 'one' });
+    });
+
+    test('a parser that answers later makes the file unreadable', async () => {
+        await createSecretFile(path, fakeCipher()).write('"sk-secret"');
+
+        const file = createJsonSecretFile(path, fakeCipher(), async (value) => {
+            throw new Error(String(value));
+        });
+
+        const error = await rejection(file.read());
+        expect(error).toBeInstanceOf(UnreadableSecretError);
+        expect(inspect(error, { depth: null, showHidden: true })).not.toContain('sk-secret');
+    });
+
+    test('content that the parser takes for nothing is unreadable, not missing', async () => {
+        for (const nothing of [null, undefined]) {
+            await createSecretFile(path, fakeCipher()).write('null');
+
+            const file = createJsonSecretFile(path, fakeCipher(), () => nothing as unknown as Names);
+            expect(await rejection(file.read())).toBeInstanceOf(UnreadableSecretError);
+            expect(await rejection(file.update((names) => names))).toBeInstanceOf(UnreadableSecretError);
+            expect(existsSync(path)).toBe(true);
         }
     });
 
