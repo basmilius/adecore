@@ -163,6 +163,47 @@ describe('a page of a table the byte limit cut short', () => {
         await client.dispose();
     });
 
+    test('goes back from the page on screen, past one that never loaded', async () => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        const rowsAt = (offset: number) => ({
+            columns: [{ name: 'id', type: 'INTEGER', kind: 'integer' as const }],
+            rows: [[offset + 1], [offset + 2]],
+            hasMore: true,
+            elapsedMs: 0
+        });
+
+        const go = async (label: string): Promise<void> => {
+            const before = offsets().length;
+            await click(byLabel(label));
+            await waitFor(() => expect(offsets()).toHaveLength(before + 1));
+        };
+
+        const failAt = (failing: number | null): void =>
+            recorded.respond('rows', ({ offset }) => {
+                if (offset === failing) {
+                    throw new Error('The page failed.');
+                }
+
+                return rowsAt(offset);
+            });
+
+        await go('Next page');
+        failAt(4);
+        await go('Next page');
+        await go('Previous page');
+        expect(offsets()).toEqual([0, 2, 4, 0]);
+
+        failAt(null);
+        await go('Next page');
+        await go('Next page');
+        failAt(2);
+        await go('Previous page');
+        failAt(null);
+        await go('Previous page');
+        expect(offsets().slice(4)).toEqual([2, 4, 2, 2]);
+    });
+
     test('goes on after the rows that came, not a whole page further', async () => {
         await click(byLabel('Next page'));
         await waitFor(() => expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2]));

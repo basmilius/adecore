@@ -294,6 +294,8 @@ export default {
             moreColumns_other: 'nog {{formatted}} kolommen',
             useTheirs: 'Hun waarde gebruiken',
             keepMine: 'Mijn waarde houden',
+            unchecked: 'Er is niets opgeslagen. De tabel blijft veranderen.',
+            overwrite: 'Overschrijven',
             compare: 'Vergelijken',
             compareTitle: 'Rij {{row}}',
             compareMore: 'Meer tonen',

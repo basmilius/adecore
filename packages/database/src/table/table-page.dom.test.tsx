@@ -323,6 +323,33 @@ describe('the page of a table', () => {
         expect(recorded.of('cell')).toHaveLength(6);
     });
 
+    test('copies no row at all when its values turn out larger than the page said', async () => {
+        await showRows(pageOf(Array.from({ length: 4 }, (_, index) => [index + 1, { kind: 'longText', preview: 'cut', length: 2000 }])));
+        const grown = 'x'.repeat(4_500_000);
+        recorded.respond('cell', () => ({ value: grown }));
+        await click(findAll('[role=rowheader]')[0]!);
+        await click(findAll('[role=rowheader]')[3]!, { shiftKey: true });
+        await contextMenu(findAll('[role=rowheader]')[0]!);
+        await click(byText('[role=menuitem]', /^Duplicate 4 rows/));
+        await waitFor(() => expect(text()).toContain('too large to duplicate'));
+        expect(cells()).toHaveLength(8);
+    });
+
+    test('starts a Shift click on a row number over once another set of columns is there', async () => {
+        const rowsOf = (name: string) =>
+            pageOf(
+                Array.from({ length: 4 }, (_, index) => [index + 1, `row ${index + 1}`]),
+                name
+            );
+
+        const picked = (): string[] => findAll('[role=row][aria-selected=true]').map((row) => row.getAttribute('aria-rowindex')!);
+        await showRows(rowsOf('name'));
+        await click(findAll('[role=rowheader]')[0]!);
+        await showRows(rowsOf('address'));
+        await click(findAll('[role=rowheader]')[3]!, { shiftKey: true });
+        expect(picked()).toEqual(['5']);
+    });
+
     test('sends its changes once for two clicks in the same moment', async () => {
         await edit('Ada', 'mine');
         recorded.respond('cell', () => ({ value: 'Ada' }));

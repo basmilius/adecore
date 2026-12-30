@@ -294,6 +294,8 @@ export default {
             moreColumns_other: '{{formatted}} more columns',
             useTheirs: 'Use theirs',
             keepMine: 'Keep mine',
+            unchecked: 'Nothing was saved. The table keeps changing.',
+            overwrite: 'Overwrite',
             compare: 'Compare',
             compareTitle: 'Row {{row}}',
             compareMore: 'Show more',

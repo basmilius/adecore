@@ -232,8 +232,8 @@ export function DataGrid({
     const { t } = useTranslation('database');
     const gridId = useId();
     const scroller = useRef<HTMLDivElement | null>(null);
-    // The selected keys live in `selection`, which a caller may own; this keeps only where the next ⇧-click extends from.
-    const rowPick = useRef<Pick<ListSelection, 'anchor' | 'range'>>(NO_LIST_SELECTION);
+    // The selected keys live in `selection`, which a caller may own; this keeps only where the next ⇧-click extends from, and in which page: rows of another one may have the same keys.
+    const rowPick = useRef<Pick<ListSelection, 'anchor' | 'range'> & { readonly page: string }>({ ...NO_LIST_SELECTION, page: '' });
     const pressedInPopup = usePopupPress();
     const notation = useNumberNotation();
     // Set once an edit commits or cancels, so the blur that follows the input's removal does not commit it again.
@@ -765,9 +765,11 @@ export function DataGrid({
         }
 
         const keys = rows.map((row) => row.key);
-        const result = selectInList(keys, { keys: [...selection], ...rowPick.current }, key, gesture);
+        const pageKey = `${pageVersion}:${signature}`;
+        const { anchor, range: picked } = rowPick.current.page === pageKey ? rowPick.current : NO_LIST_SELECTION;
+        const result = selectInList(keys, { keys: [...selection], anchor, range: picked }, key, gesture);
 
-        rowPick.current = { anchor: result.anchor, range: result.range };
+        rowPick.current = { anchor: result.anchor, range: result.range, page: pageKey };
         setSelection(new Set(result.keys));
         setRowsPicked(true);
         setColumnSelection(NO_COLUMN_SELECTION);

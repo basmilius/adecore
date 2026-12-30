@@ -522,25 +522,55 @@ describe('a table that changes outside the view', () => {
             expect(applied()).toEqual([]);
         });
 
-        test('is saved after three checks of a table that never stops changing', async () => {
+        describe('of a table that never stops changing', () => {
             let checks = 0;
-            await rowsChanged();
 
-            recorded.respond('cell', ({ key }) => {
-                // Each check reads both rows, and the table changes again during every one of them.
-                checks += key.id === 1 ? 1 : 0;
-                client.notifyRowsChange({ ...here, by });
+            beforeEach(async () => {
+                checks = 0;
+                await rowsChanged();
 
-                if (checks > 10) {
-                    throw new Error('The check never ends.');
-                }
+                recorded.respond('cell', ({ key }) => {
+                    // Each check reads both rows, and the table changes again during every one of them.
+                    checks += key.id === 1 ? 1 : 0;
+                    client.notifyRowsChange({ ...here, by });
 
-                return { value: key.id === 1 ? 'Ada' : 'Linus' };
+                    if (checks > 10) {
+                        throw new Error('The check never ends.');
+                    }
+
+                    return { value: key.id === 1 ? 'Ada' : 'Linus' };
+                });
+
+                await submit();
+                await waitFor(() => expect(byText('button', 'Overwrite')).toBeDefined());
             });
 
-            await submit();
-            await waitFor(() => expect(applied()).toHaveLength(1));
-            expect(checks).toBe(3);
+            test('is kept after three checks, and nothing is sent', () => {
+                expect(checks).toBe(3);
+                expect(applied()).toEqual([]);
+                expect(page()).toContain('Nothing was saved. The table keeps changing.');
+                expect(cellWith('Mine')).toBeDefined();
+                expect(cellWith('Also mine')).toBeDefined();
+            });
+
+            test('is checked again on Try again, which finds what somebody else put there', async () => {
+                theirs('Theirs');
+                await click(byText('button', 'Try again'));
+                await waitFor(() => expect(page()).toContain("name = 'Theirs'."));
+                expect(applied()).toEqual([]);
+            });
+
+            test('is sent without a check on Overwrite', async () => {
+                await click(byText('button', 'Overwrite'));
+                await waitFor(() => expect(applied()).toHaveLength(1));
+                expect(applied()[0]).toHaveLength(2);
+                expect(checks).toBe(3);
+            });
+
+            test('is asked about no more once the edits are other ones', async () => {
+                await edit('Mine', 'Changed again');
+                expect(findAll('button').some((button) => button.textContent === 'Overwrite')).toBe(false);
+            });
         });
 
         test('reads no cell again when nobody said the table changed', async () => {

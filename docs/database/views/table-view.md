@@ -37,7 +37,7 @@ A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort b
 
 ## Paging and counting
 
-The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts, and stays on the page when the table changed meanwhile. When the table changes while it asks, it counts again. After a filter that fails, the old page stays without a total. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown, and Previous page goes back to where the page before it started.
+The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts, and stays on the page when the table changed meanwhile. When the table changes while it asks, it counts again. After a filter that fails, the old page stays without a total. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown, and Previous page goes back to where the page that was on screen before it started.
 
 ## Selecting and copying
 
@@ -45,7 +45,7 @@ Click a header to select a column, and Shift or Cmd or Ctrl+click to add more. S
 
 Cmd or Ctrl+C copies one value, or a block as tab separated text. Copy as in a cell's menu writes TSV, CSV, JSON, SQL `INSERT` statements or comma-separated values. The last are SQL literals ready to paste into `IN (…)`, with a tuple per row when the block has several columns.
 
-A copy fetches whole values for previews first, up to 16 MiB. A value it cannot fetch, or a larger selection, is copied as its preview, with a notice.
+A copy fetches whole values for previews first, up to 16 MiB as they arrive. A value it cannot fetch, or a larger selection, is copied as its preview, with a notice.
 
 Drag a header edge to resize a column, or double click it to fit. The header menu hides, pins, copies the name and shows hidden columns.
 
@@ -78,7 +78,7 @@ The app tells the client about [changes from outside](/database/api/client#chang
 
 Reload asks before it drops edits. The rows and the structure load as one page. When that fails, the old page stays readable with Try again above it, and takes no edits until a new page is there. A change of another table is ignored.
 
-Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. The banner names three columns at most. When it leaves out more of them, or one of the two values is too long for it, Compare shows both from where they part, with Show more for the rest of a very long one. NULL and DEFAULT are faint there, as in the grid. After the last choice the view reads the cells once more and submits what is left. A change during the check starts it again, up to three reads. After the third, Submit goes by that one, so a table that keeps changing can still be saved. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
+Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. The banner names three columns at most. When it leaves out more of them, or one of the two values is too long for it, Compare shows both from where they part, with Show more for the rest of a very long one. NULL and DEFAULT are faint there, as in the grid. After the last choice the view reads the cells once more and submits what is left. A change during the check starts it again, up to three reads. When the table changed during the third as well, nothing is saved, and a banner offers Try again and Overwrite. Overwrite sends the edits without a check, over whatever the cells hold by then. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
 
 The view finds rows by the row key: the primary key, else the first unique index over non-null columns. Generated columns are read only.
 

@@ -132,6 +132,27 @@ export function ConflictBanner({ conflict, mine, onUseTheirs, onKeepMine }: Conf
     );
 }
 
+interface UncheckedBannerProps {
+    onRetry(): void;
+    onOverwrite(): void;
+}
+
+/* The table changed during every check, so nobody knows whether the edited cells still hold what the page showed. */
+export function UncheckedBanner({ onRetry, onOverwrite }: UncheckedBannerProps) {
+    const { t } = useTranslation('database');
+
+    return (
+        <Banner icon={CircleAlert} tone="error" message={t('table.outside.unchecked')} className="shrink-0 pt-2">
+            <Button size="xs" onClick={onRetry}>
+                {t('table.retry')}
+            </Button>
+            <Button size="xs" onClick={onOverwrite}>
+                {t('table.outside.overwrite')}
+            </Button>
+        </Banner>
+    );
+}
+
 interface ComparisonProps {
     column: string;
     theirs: EditValue;

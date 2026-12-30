@@ -99,4 +99,21 @@ describe('loadWholeCells', () => {
         expect(whole).toEqual({ rows, previews: 1, tooLarge: true });
         expect(asked).toBe(0);
     });
+
+    test.each([
+        ['characters of several bytes', '😀'.repeat(1_200_000), 1_200_000],
+        ['text that grew since the page was read', 'x'.repeat(4_500_000), 2000]
+    ])('goes by the bytes that arrive for %s, and stops there', async (_, text, length) => {
+        let asked = 0;
+        const rows: Shown[][] = Array.from({ length: 12 }, () => [{ kind: 'longText', preview: text.slice(0, 1024), length }]);
+
+        const whole = await loadWholeCells(rows, async () => {
+            asked += 1;
+
+            return text;
+        });
+
+        expect(whole).toEqual({ rows, previews: 12, tooLarge: true });
+        expect(asked).toBeLessThan(12);
+    });
 });

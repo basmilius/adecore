@@ -63,7 +63,7 @@ import { importableColumns } from './import-mapping.ts';
 import { ImportDialog } from './ImportDialog.tsx';
 import { layoutStorageKey } from './layout-store.ts';
 import { addOutsideChange, type OutsideChange } from './outside-change.ts';
-import { ConflictBanner, OutsideBanner } from './OutsideBanners.tsx';
+import { ConflictBanner, OutsideBanner, UncheckedBanner } from './OutsideBanners.tsx';
 import { DEFAULT_PAGE_SIZE, lastPageOffset, pageBounds } from './paging.ts';
 import {
     addInsertWith,
@@ -148,7 +148,7 @@ const MENU_VALUE_LENGTH = 40;
 
 const DUPLICATE_ROWS = shortcut('Mod+D');
 
-/* How often a submit reads the edited cells while the table changes under it. After that the last read counts, or a table that never rests could not be submitted to. */
+/* How often a submit reads the edited cells while the table changes under it. After that a person chooses, since a write goes by the row key alone and would replace what nobody read. */
 const MAX_CONFLICT_CHECKS = 3;
 
 /*
@@ -212,7 +212,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const [offset, setOffset] = useState(0);
-    // Where the pages before this one start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
+    // Where the pages that were on screen before this one start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
     const [walked, setWalked] = useState<readonly number[]>([]);
     const [pageSize, setPageSize] = useState(stored?.pageSize ?? DEFAULT_PAGE_SIZE);
     const [pending, setPending] = useState<PendingChanges>(emptyPending);
@@ -229,7 +229,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [newShape, setNewShape] = useState<Pick<SchemaChange, 'by'> | null>(null);
     // Who changed the shape the next page shows. It says so only once that page is there, since the reload may fail.
     const [reloadedFor, setReloadedFor] = useState<{ name: string; at: number } | null>(null);
-    // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
+    // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old. Without rows, the table changed during every check.
     const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; settled: readonly EditConflict[]; pending: PendingChanges } | null>(null);
     const [discard, setDiscard] = useState<{ reloads: boolean; run(): void } | null>(null);
     const [focus, setFocus] = useState<FocusedCell | null>(null);
@@ -469,7 +469,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     const showPageAt = (nextOffset: number, before: readonly number[] = []): void => {
-        setOffset(Math.max(0, nextOffset));
+        const start = Math.max(0, nextOffset);
+
+        // Asking again for the page that failed changes nothing in the query, so it would not load by itself.
+        if (start === offset && start !== page?.offset && !tablePage.loading) {
+            tablePage.reload();
+        }
+
+        setOffset(start);
         setWalked(before);
         // A person asked for this page, so it is not the answer to a change of the shape.
         setReloadedFor(null);
@@ -554,8 +561,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     const goToPrevious = (): void => {
-        const before = walked.filter((start) => start < offset);
-        guard(() => showPageAt(before.at(-1) ?? offset - pageSize, before.slice(0, -1)));
+        // From the page on screen, since one that failed to load was never there to go back from.
+        const before = walked.filter((start) => start < loadedOffset);
+        guard(() => showPageAt(before.at(-1) ?? loadedOffset - pageSize, before));
     };
 
     const changePageSize = (size: number): void => {
@@ -906,8 +914,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return t('table.conflict', { number: formatNumber(error.change + 1), row: describeKey(change.key) });
     };
 
-    /* `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may have changed meanwhile. */
-    const submit = async (submitted: PendingChanges, settled: readonly EditConflict[]): Promise<void> => {
+    /*
+     * `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may
+     * have changed meanwhile. With `overwrite` it does not run, because a person chose to go without it.
+     */
+    const submit = async (submitted: PendingChanges, settled: readonly EditConflict[], overwrite = false): Promise<void> => {
         if (page === null || structure === null || loaded === null || !editable || underWay.current || refuseForDrafts()) {
             return;
         }
@@ -922,7 +933,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         try {
             // The page knows what it was read after. What is on screen may lag behind a change that came in just now.
-            if (page.outsideChanges !== outsideChanges.current) {
+            if (!overwrite && page.outsideChanges !== outsideChanges.current) {
                 const edited = { schema, table, structure, loaded, pending: submitted };
                 let checked: number;
                 let found: EditConflict[];
@@ -940,7 +951,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
                 const open = found.filter((conflict) => !isSettled(conflict, settled));
 
-                if (open.length > 0) {
+                if (open.length > 0 || checked !== outsideChanges.current) {
                     setConflicts({ rows: open, settled, pending: submitted });
 
                     return;
@@ -991,7 +1002,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
-    const conflict = conflicts !== null && conflicts.pending === pending ? conflicts.rows[0] : undefined;
+    const asked = conflicts !== null && conflicts.pending === pending ? conflicts : null;
+    const conflict = asked?.rows[0];
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         // A dialog opened from here is a portal, so its events reach this handler through React, not through the DOM.
@@ -1071,7 +1083,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     onKeepMine={() => settleConflict(pending)}
                 />
             )}
-            {outside !== null && conflict === undefined && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
+            {asked !== null && conflict === undefined && (
+                <UncheckedBanner onRetry={() => void submit(pending, asked.settled)} onOverwrite={() => void submit(pending, asked.settled, true)} />
+            )}
+            {outside !== null && asked === null && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}
             {loaded === null ? (
                 <PanelEmpty busy={notice === null}>{notice === null ? t('table.loading') : t('table.notLoaded')}</PanelEmpty>
