@@ -33,7 +33,7 @@ The app hands in the chats and keeps where their titles and the archive are stor
 | `chats`               | The chats, in any order. See below.                                                                      |
 | `currentId`           | The chat on screen beside the list, which gets the selected ground.                                      |
 | `onOpen(chat)`        | A person picked a chat. It gets the object you handed in, with any fields of your own.                   |
-| `menu(chat)`          | The `Menu` items of a chat, for the button on its row and for a right-click. Without it a row has no menu. |
+| `menu(chat)`          | The `Menu` items of a chat, for the button on its row and for a right-click. Every chat has actions then, so it returns an element and never `null`. Without `menu` no row has a menu. |
 | `archiveOpen`, `onArchiveOpenChange` | Holds the fold of the archive yourself, to keep it across a reload or to open it during a search. |
 | `empty`               | What stands in the list while no chat is open, such as first tasks. A sentence says so by default, and `null` leaves it out. |
 | `className`, `ref`    | Go on the `<nav>`. The list has no padding and does not scroll: put it in a `ScrollArea`.                |
@@ -56,7 +56,7 @@ A chat stands under Today, Yesterday, This week (the six days before today) or E
 
 ## Many chats
 
-A row draws again only when its chat is another object, so keep the objects of the chats that did not change. `menu` runs when a menu opens, so it and `onOpen` may be new on every render.
+A row draws again when its chat is another object, when it is selected or no longer selected, and when the day, the time zone or the language changes. Keep the objects of the chats that did not change, or every row draws again with them. `menu` runs when a menu opens, so it and `onOpen` may be new on every render.
 
 ## Search
 

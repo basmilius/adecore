@@ -2,7 +2,7 @@ import { Button, ContextMenu, Icon, IconButton, ListRow, Menu, SectionLabel } fr
 import { formatClock, formatDay, formatDayWithYear, formatNumber, localTimeZone, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronDown, ChevronRight, Ellipsis } from 'lucide-react';
-import { createContext, memo, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { chatsByDay, dayNumber, yearOf } from '../logic/chat-days';
 import type { ChatState } from '../logic/chat-state';
@@ -36,8 +36,8 @@ export interface ChatListProps<T extends ChatListEntry> {
 
     onOpen(chat: T): void;
 
-    /* The `Menu` items of a chat, behind its button and at the pointer. Without it a row has no menu. */
-    menu?: (chat: T) => ReactNode;
+    /* The `Menu` items of a chat, behind its button and at the pointer. Every chat has some; without `menu` no row has a menu. */
+    menu?: (chat: T) => ReactElement;
 
     archiveOpen?: boolean;
     onArchiveOpenChange?: (open: boolean) => void;
@@ -94,7 +94,7 @@ function useCalendar(): Calendar {
 /* What the app hands in for every row. As methods, so a list of its own chats fits a row that knows only an entry. */
 interface RowHandlers {
     onOpen(chat: ChatListEntry): void;
-    menu?(chat: ChatListEntry): ReactNode;
+    menu?(chat: ChatListEntry): ReactElement;
 }
 
 /* An app writes `menu` in its render, so it is new each time. Only an open menu reads it here, and the rows stay as they are. */

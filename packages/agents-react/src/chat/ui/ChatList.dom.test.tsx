@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import { Menu } from '@adecore/ui';
-import { act, type ComponentProps, type ReactNode } from 'react';
+import { act, type ComponentProps, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatList, type ChatListEntry } from './ChatList';
 
@@ -148,7 +148,7 @@ describe('ChatList', () => {
     });
 
     test('keeps the focus on the button of the menu, and brings it into view', async () => {
-        const menu = (): ReactNode => <Menu.Item>Rename</Menu.Item>;
+        const menu = (): ReactElement => <Menu.Item>Rename</Menu.Item>;
         const actions = (): HTMLElement => host.querySelector<HTMLElement>('[aria-label="Actions for Chat one"]')!;
         await draw({ chats: [chat('one', '2026-06-10T09:00')], menu });
         await act(async () => actions().focus());
