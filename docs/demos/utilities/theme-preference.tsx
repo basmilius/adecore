@@ -1,16 +1,14 @@
-import { createThemeStore, Segmented, type ThemePreference } from '@adecore/ui';
+import { Segmented, type ThemePreference } from '@adecore/ui';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useEffect } from 'react';
-import { SITE_THEME } from '../shared/site-theme.ts';
+import { startTheme, useTheme } from '../shared/site-theme.ts';
 
-// An app writes `createThemeStore({ key: 'my-app.theme' })`. This one shares the setting of the site.
-const useTheme = createThemeStore(SITE_THEME);
-
+// An app writes `createThemeStore({ key: 'my-app.theme' })`. This store shares the setting of the site.
 export default function ThemePreferenceDemo() {
     const { preference, resolved, setPreference } = useTheme();
 
-    // An app starts the store before its first render instead.
-    useEffect(() => useTheme.getState().start(), []);
+    // An app calls the store's `start` before its first render instead.
+    useEffect(startTheme, []);
 
     return (
         <div className="flex flex-col items-center gap-3">

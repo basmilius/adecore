@@ -1,11 +1,13 @@
-import type { ThemeStoreOptions } from '@adecore/ui';
+import { createThemeStore } from '@adecore/ui';
+
+const KEY = 'vitepress-theme-appearance';
 
 /*
  * This site keeps its own light and dark switch, which writes `auto` where the store writes `system`.
- * It hears a change from this window only as an event, so the switch and the demo stay in step.
+ * Both tell of a change in this window with a storage event, so the switch and the demo stay in step.
  */
-export const SITE_THEME: ThemeStoreOptions = {
-    key: 'vitepress-theme-appearance',
+export const useTheme = createThemeStore({
+    key: KEY,
     storage: {
         getItem: (key) => localStorage.getItem(key),
         setItem(key, preference) {
@@ -15,4 +17,22 @@ export const SITE_THEME: ThemeStoreOptions = {
             window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
         }
     }
-};
+});
+
+export function startTheme(): () => void {
+    const { reload, start } = useTheme.getState();
+
+    const onStorage = (event: StorageEvent): void => {
+        if (event.storageArea === localStorage && (event.key === KEY || event.key === null)) {
+            reload();
+        }
+    };
+
+    const stop = start();
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+        stop();
+        window.removeEventListener('storage', onStorage);
+    };
+}

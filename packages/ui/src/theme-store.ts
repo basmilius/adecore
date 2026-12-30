@@ -13,7 +13,7 @@ export interface ThemeStore {
     /* Stores the preference and draws the page in it. */
     setPreference(preference: ThemePreference): void;
 
-    /* Reads the stored preference again, for a storage that tells of a change itself. */
+    /* Reads the stored preference again, for a storage of the app's own. A read that fails changes nothing. */
     reload(): void;
 
     /*
@@ -23,26 +23,35 @@ export interface ThemeStore {
     start(): () => void;
 }
 
-export type ThemeStoreHook = UseBoundStore<StoreApi<ThemeStore>>;
+/* Without `setState`, which would skip the storage and the page. */
+export type ThemeStoreHook = UseBoundStore<Pick<StoreApi<ThemeStore>, 'getState' | 'getInitialState' | 'subscribe'>>;
 
 export interface ThemeStoreOptions {
     /* The key the preference is stored under. */
     key: string;
 
-    /* Where the preference is kept, `localStorage` unless the app hands over its own. */
+    /* Where the preference is kept, `localStorage` unless the app hands over its own and calls `reload` when that changed. */
     storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }
 
 /* The person's choice of light, dark or system. The page stays as it is until `start` or `setPreference`. */
 export function createThemeStore({ key, storage }: ThemeStoreOptions): ThemeStoreHook {
-    const stored = (): ThemePreference => {
+    const storedOr = (fallback: ThemePreference): ThemePreference => {
         try {
             const value = (storage ?? localStorage).getItem(key);
 
             return value === 'light' || value === 'dark' ? value : 'system';
         } catch {
             // A browser may refuse storage, and a server has none.
-            return 'system';
+            return fallback;
+        }
+    };
+
+    const isKeptIn = (area: Storage | null): boolean => {
+        try {
+            return area === (storage ?? localStorage);
+        } catch {
+            return false;
         }
     };
 
@@ -59,7 +68,7 @@ export function createThemeStore({ key, storage }: ThemeStoreOptions): ThemeStor
             }
         };
 
-        const initial = stored();
+        const initial = storedOr('system');
 
         return {
             preference: initial,
@@ -74,7 +83,7 @@ export function createThemeStore({ key, storage }: ThemeStoreOptions): ThemeStor
                 show(preference);
             },
             reload() {
-                show(stored());
+                show(storedOr(get().preference));
             },
             start() {
                 const query = systemDark();
@@ -82,7 +91,7 @@ export function createThemeStore({ key, storage }: ThemeStoreOptions): ThemeStor
 
                 const onStorage = (event: StorageEvent): void => {
                     // The key is null once the whole storage is cleared.
-                    if (event.key === key || event.key === null) {
+                    if ((event.key === key || event.key === null) && isKeptIn(event.storageArea)) {
                         get().reload();
                     }
                 };

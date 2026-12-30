@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { createThemeStore, type ThemePreference } from './theme-store.ts';
+import { createThemeStore, type ThemePreference, type ThemeStoreHook } from './theme-store.ts';
 
 const KEY = 'app.theme';
 const root = document.documentElement;
@@ -59,7 +59,11 @@ function otherWindowStores(value: string | null): void {
         localStorage.setItem(KEY, value);
     }
 
-    window.dispatchEvent(new StorageEvent('storage', { key: value === null ? null : KEY, newValue: value }));
+    tellOfStorage(localStorage, value === null ? null : KEY);
+}
+
+function tellOfStorage(storageArea: Storage, key: string | null): void {
+    window.dispatchEvent(new StorageEvent('storage', { key, storageArea }));
 }
 
 function started() {
@@ -186,6 +190,81 @@ describe('a theme store', () => {
 
         expect(useTheme.getState().preference).toBe('dark');
         expect(root.dataset.theme).toBe('dark');
+    });
+
+    test('hears nothing of another storage area, also with the same key', () => {
+        const useTheme = started();
+
+        // Written past the store, so only a reload would find it.
+        localStorage.setItem(KEY, 'dark');
+        tellOfStorage(sessionStorage, KEY);
+        tellOfStorage(sessionStorage, null);
+        expect(useTheme.getState().preference).toBe('system');
+
+        tellOfStorage(localStorage, KEY);
+        expect(useTheme.getState().preference).toBe('dark');
+    });
+
+    test('leaves a storage of its own to reload, so a refused write outlives what other storages do', () => {
+        const useTheme = createThemeStore({
+            key: KEY,
+            storage: {
+                getItem: () => null,
+                setItem() {
+                    throw new Error('denied');
+                }
+            }
+        });
+
+        restore.push(useTheme.getState().start());
+        useTheme.getState().setPreference('dark');
+
+        for (const area of [sessionStorage, localStorage]) {
+            tellOfStorage(area, KEY);
+            tellOfStorage(area, null);
+        }
+
+        expect(useTheme.getState().preference).toBe('dark');
+        expect(root.dataset.theme).toBe('dark');
+
+        useTheme.getState().reload();
+        expect(useTheme.getState().preference).toBe('system');
+    });
+
+    test('keeps the preference when a read fails, and follows the system when nothing is stored', () => {
+        let broken = false;
+        let value: string | null = 'dark';
+
+        const useTheme = createThemeStore({
+            key: KEY,
+            storage: {
+                getItem() {
+                    if (broken) {
+                        throw new Error('denied');
+                    }
+
+                    return value;
+                },
+                setItem() {}
+            }
+        });
+
+        restore.push(useTheme.getState().start());
+        broken = true;
+        useTheme.getState().reload();
+        expect(useTheme.getState().preference).toBe('dark');
+
+        broken = false;
+        value = null;
+        useTheme.getState().reload();
+        expect(useTheme.getState().preference).toBe('system');
+    });
+
+    test('offers no way around setPreference', () => {
+        // The type is the check: a state set from outside would skip the storage and the page.
+        const exposed: 'setState' extends keyof ThemeStoreHook ? true : false = false;
+
+        expect(exposed).toBe(false);
     });
 
     test('holds every transition until the second frame after the last change', () => {

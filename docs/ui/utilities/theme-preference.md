@@ -26,7 +26,7 @@ createRoot(root).render(<App />);
 
 ## Let a person pick
 
-The store is a zustand hook. `preference` is what the person picked and `resolved` is the side the page draws in:
+The store is a zustand hook without `setState`, so `setPreference` is the one way to change it. `preference` is what the person picked and `resolved` is the side the page draws in:
 
 ```tsx
 const preference = useTheme((state) => state.preference);
@@ -62,7 +62,7 @@ useTheme.subscribe(reportTheme);
 
 ## A storage of your own
 
-The preference is stored in `localStorage` as `light`, `dark` or `system`. Nothing stored, or any other value, reads as `system`, and reading never writes. If the browser refuses storage, a pick lasts until the page reloads.
+The preference is stored in `localStorage` as `light`, `dark` or `system`. Nothing stored, or any other value, reads as `system`, and reading never writes. If the browser refuses storage, a pick lasts until the page reloads. A `getItem` that throws leaves the preference as it is.
 
 Pass `storage` to keep it elsewhere. It takes a `getItem` and a `setItem`, both synchronous:
 
@@ -89,7 +89,17 @@ storage: {
 
 ## Other windows
 
-After `start`, a pick in another window of the same origin arrives through the `storage` event of `localStorage`. A storage of your own has no such event, so call `reload` when it changed. It reads the preference again and writes nothing.
+After `start`, a pick in another window of the same origin arrives through the `storage` event of `localStorage`. Clearing `localStorage` there sets this window to `system`.
+
+The store does not listen for a storage of your own, also when that writes to `localStorage` underneath. Call `reload` when it changed. It reads the preference again and writes nothing:
+
+```ts
+window.addEventListener('storage', (event) => {
+    if (event.storageArea === localStorage && event.key === 'my-app.theme') {
+        useTheme.getState().reload();
+    }
+});
+```
 
 ## Before the script loads
 
@@ -139,7 +149,7 @@ Its state (`ThemeStore`) is:
 | `preference` | `ThemePreference`: `'light'`, `'dark'` or `'system'`. |
 | `resolved` | `ThemeSide`: `'light'` or `'dark'`, the side the page draws in. |
 | `setPreference(preference)` | Stores the preference and draws the page in it. |
-| `reload()` | Reads the stored preference again. |
-| `start()` | Draws the page in the stored preference and follows the system and other windows. Returns a function that stops the following. |
+| `reload()` | Reads the stored preference again. A read that throws changes nothing. |
+| `start()` | Draws the page in the stored preference and follows the system, and other windows when the preference is in `localStorage`. Returns a function that stops the following. |
 
 A part of the page that keeps a side of its own is a [`ThemeScope`](/ui/layout/theme-scope).
