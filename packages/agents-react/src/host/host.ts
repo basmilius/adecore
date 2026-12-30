@@ -414,9 +414,9 @@ export interface CommandLook {
 export interface ToolLookMatch {
     /* Drawn where the tool name is, after the brand; empty draws the brand alone. */
     label: string;
-    /* Words before the input, such as what the tool does. */
+    /* What the tool does, drawn after the label in the same type. */
     lead?: string;
-    /* The fields of the input drawn after the lead as `field=value`, in this order; left out, every field in the input's own order. */
+    /* The fields of the input shown while the line is hovered or focused, as `field=value`, in this order; left out, every field in the input's own order. */
     fields?: readonly string[];
     /* Calls with the same key read as one sentence in a group or a folded turn. */
     group?: { key: string; sentence(count: number): string };

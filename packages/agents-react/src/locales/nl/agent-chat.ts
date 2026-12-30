@@ -312,6 +312,19 @@ export default {
         }
     },
     work: {
+        tools: {
+            agent: 'Agent',
+            command: 'Commando',
+            edit: 'Bewerken',
+            fetch: 'Ophalen',
+            plan: 'Plan',
+            read: 'Lezen',
+            search: 'Zoeken',
+            skill: 'Skill',
+            webSearch: 'Zoeken op het web',
+            workflow: 'Workflow',
+            write: 'Schrijven'
+        },
         moreCharacters_one: '[nog {{count}} teken]',
         moreCharacters_other: '[nog {{count}} tekens]',
         diffLabel: 'Wijzigingen in {{path}}',

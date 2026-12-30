@@ -4,7 +4,7 @@ Every component follows these design rules, and a lint script checks most of the
 
 ## Type
 
-Interface text comes in four sizes: `text-xs`, `text-sm`, `text-base` and `text-lg`. Most of the interface is `xs`, and the steps above it are small. The scale also has `text-4xl` for a large figure and `text-code`, a fixed 13px that matches a terminal.
+Interface text comes in four sizes: `text-xs`, `text-sm`, `text-base` and `text-lg`. Most of the interface is `xs`, and the steps above it are small. The scale also has `text-4xl` for a large figure and `text-code`, a fixed 13px that matches a terminal. `text-code-sm` is a fixed 12px, for code that stays behind the words beside it.
 
 No size in brackets (`text-[13px]`) and nothing below 12px. Every size is a `rem` rounded to a whole pixel, so text scales with the layout when an app changes the root font size. Labels are sentence case, never `uppercase`.
 

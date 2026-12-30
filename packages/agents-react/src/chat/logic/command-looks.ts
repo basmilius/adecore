@@ -25,6 +25,8 @@ export interface LookRun {
     readonly group?: { key: string; sentence(count: number): string };
     /* What follows the label: the source from the detail word on, or the fields of an MCP call, with long values shortened. */
     readonly detail: string;
+    /* Where the lead of an MCP call ends in the detail, which stays in sight while its fields wait for a hover; 0 for a shell line. */
+    readonly leadEnd: number;
     /* Whether the detail is shell source, drawn in the colors of the code theme. */
     readonly shell: boolean;
     /* The values the match names a language for, as offsets into the detail. */
@@ -200,6 +202,7 @@ function read(command: string, looks: readonly CommandLook[]): CommandLookRun | 
         look: found.look,
         match: found.match,
         label: found.match.label,
+        leadEnd: 0,
         group: found.match.group,
         shell: true,
         ...detailOf(command, found.command, found.match),

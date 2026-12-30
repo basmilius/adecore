@@ -184,6 +184,7 @@ function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | nul
         call,
         openedTasks: openedTasksOf(item, look, call),
         label: match.label,
+        leadEnd: match.lead?.length ?? 0,
         group: match.group,
         ...detailOf(match, call.input),
         code: [],
