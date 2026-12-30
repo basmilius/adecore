@@ -35,6 +35,7 @@ The package registers no IPC handler and listens to no app-wide Electron event. 
 | [Windows](https://adecore.dev/shell/windows) | A set of windows, one per key, restored at the next start |
 | [Window state](https://adecore.dev/shell/window-state) | Each window opens where it was left |
 | [Theme](https://adecore.dev/shell/theme) | The page's theme on the window, its controls and Chromium |
+| [Secrets](https://adecore.dev/shell/secrets) | Tokens and passwords in files encrypted with `safeStorage` |
 | [Web guards](https://adecore.dev/shell/web-guards) | Where the app's page may go, and who may speak for it |
 | [App scheme](https://adecore.dev/shell/app-scheme) | The app's page served from a scheme of its own, with the guards bound to it |
 | [Login path](https://adecore.dev/shell/login-path) | The `PATH` of the login shell, for an app opened from the Dock |

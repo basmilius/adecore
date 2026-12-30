@@ -2,12 +2,15 @@
 
 exports[`the public API . exports these names 1`] = `
 [
+  "UnreadableSecretError",
   "appWindowNavigation",
   "createAppIpc",
   "createAppScheme",
   "createGestureGate",
+  "createJsonSecretFile",
   "createMenuCommands",
   "createPageKeys",
+  "createSecretFile",
   "createTheme",
   "createUpdater",
   "createWindowState",
@@ -40,6 +43,8 @@ exports[`the public API . exports these names 1`] = `
   "type SavedWindow",
   "type SchemeFolder",
   "type SchemeResolver",
+  "type SecretCipher",
+  "type SecretFile",
   "type SenderFrame",
   "type StateWindow",
   "type StaticMenuOptions",

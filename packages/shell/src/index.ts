@@ -8,6 +8,8 @@ export { createMenuCommands, devToolsAccelerator, menuTemplateOf, staticMenuTemp
 export type { MenuCommandOptions, MenuTemplateOptions, MenuWindow, StaticMenuOptions } from './menu.ts';
 export { createPageKeys } from './page-keys.ts';
 export type { PageKey, PageKeys } from './page-keys.ts';
+export { createJsonSecretFile, createSecretFile, UnreadableSecretError } from './secret-file.ts';
+export type { SecretCipher, SecretFile } from './secret-file.ts';
 export { createUpdater } from './updater.ts';
 export type { Updater, UpdaterOptions } from './updater.ts';
 export { appWindowNavigation, createGestureGate, isAppSender, isAppUrl, isExternalLink, isWebLink, originOf } from './web-guards.ts';
