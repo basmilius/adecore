@@ -151,6 +151,8 @@ export default {
             request: 'Een aanvraag',
             failed: 'mislukt',
             failedAfter: 'mislukt na {{duration}}',
+            requestFailed: 'een aanvraag mislukt',
+            requestFailedAfter: 'een aanvraag mislukt na {{duration}}',
             wentOnFor: 'ging verder voor "{{label}}", mislukt na {{duration}}'
         },
         toggle: 'Verder na reset',

@@ -102,7 +102,13 @@ describe('ClaudeProtocol', () => {
                 { type: 'compaction', preTokens: 1000 }
             ]);
             expect(
-                protocol.handle({ type: 'result', subtype: 'error_during_execution', is_error: true, user_message_uuids: ['compact-prompt'] })
+                protocol.handle({
+                    type: 'result',
+                    subtype: 'error_during_execution',
+                    is_error: true,
+                    api_error_status: 429,
+                    user_message_uuids: ['compact-prompt']
+                })
             ).toContainEqual(expect.objectContaining({ type: 'turn.done', promptId: 'compact-prompt', limit: { kind: 'usage', resetsAt: 500000 } }));
         }
     );
@@ -1489,6 +1495,30 @@ describe('ClaudeProtocol', () => {
             }
         });
     }
+
+    for (const error of ['authentication_failed', 'invalid_request']) {
+        test(`a spent window of the plan makes no limit of another error: ${error}`, () => {
+            const protocol = new ClaudeProtocol(null, () => 0);
+            protocol.handle({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 900 } });
+            const done = refused(protocol, error, 'Refused for a reason of its own')[0];
+
+            expect(done).toMatchObject({ state: 'error', error: 'Refused for a reason of its own' });
+            expect(done).not.toHaveProperty('limit');
+        });
+    }
+
+    test('a refusal only the result tells of is known by its status', () => {
+        const resultOf = (status: number | null): unknown => {
+            const protocol = new ClaudeProtocol(null, () => 0);
+            protocol.handle({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 900 } });
+
+            return protocol.handle({ type: 'result', is_error: true, api_error_status: status, result: 'Refused' })[0];
+        };
+
+        expect(resultOf(429)).toMatchObject({ limit: { kind: 'usage', resetsAt: 900_000 } });
+        expect(resultOf(400)).not.toHaveProperty('limit');
+        expect(resultOf(null)).not.toHaveProperty('limit');
+    });
 
     test('a login the API turned away ends the turn as one to sign in for, and says so once', () => {
         const protocol = new ClaudeProtocol();

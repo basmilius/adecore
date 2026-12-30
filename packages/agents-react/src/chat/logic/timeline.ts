@@ -9,7 +9,7 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
-import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, type LimitRow } from './limit-run';
+import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, withoutRetryNotices, type LimitRow } from './limit-run';
 import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
@@ -1023,7 +1023,8 @@ function deriveSettledTurn(
     // The line about the limit says what woke a turn it stopped at once.
     const rows = openingRows(turnId, turn, previousSelection, underMessages || refused);
     rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, trace), options)));
-    const work = rowsForItems(refused ? rest.filter((item) => limited.has(item.id)) : rest, todos, options, children, limited, trace);
+    const drawn = refused ? withoutRetryNotices(rest, limited) : { work: rest, limited };
+    const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -1038,12 +1039,14 @@ function deriveSettledTurn(
     // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
     // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
     const visible = (row: TimelineRow): boolean =>
+        // Such a turn has no header to open.
+        refused ||
         kept.includes(row) ||
         trailing.has(row) ||
         row === failure ||
         (row.kind === 'note' && row.stays === true) ||
         // A turn the limit stopped shows so, also when it had said something before.
-        (row.kind === 'limit' && turn.limit !== undefined && row === work.at(-1)) ||
+        (row.kind === 'limit' && row.failures.some((failure) => failure.turn !== undefined)) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
         row.kind === 'todos' ||

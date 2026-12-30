@@ -111,6 +111,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "jumpToTimelineItem",
   "jumpToTimelineTurn",
   "lastSettledTurn",
+  "limitRowsOf",
   "limitView",
   "listenDrafts",
   "liveWorkflowPhase",

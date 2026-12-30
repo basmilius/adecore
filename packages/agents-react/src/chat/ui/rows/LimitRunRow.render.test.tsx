@@ -16,7 +16,7 @@ async function draw(row: Partial<LimitRow>, look: (host: HTMLElement) => void | 
         await act(async () =>
             root.render(
                 <LimitRunRow
-                    row={{ kind: 'limit', id: 'limit-1', limit: 'usage', failures: [], expanded: false, ...row }}
+                    row={{ kind: 'limit', id: 'limit-1', limit: 'usage', failures: [], expanded: false, toggleId: 'limit-1', ...row }}
                     onToggle={() => undefined}
                     onOpenAgent={onOpenAgent}
                 />
@@ -32,24 +32,45 @@ async function draw(row: Partial<LimitRow>, look: (host: HTMLElement) => void | 
 
 const refused = 'The request failed: rate limit';
 
+const parser = { name: 'Review the parser', startedAt: 5000, status: 'failed' as const };
+
 const failures: LimitFailure[] = [
-    { id: 'n1', at: 65_000, text: refused, toolUseId: 'a1', agent: { name: 'Review the parser', startedAt: 5000 } },
+    { id: 'n1', itemIds: ['n1'], at: 65_000, text: refused, toolUseId: 'a1', agent: parser },
     {
         id: 'n2',
+        itemIds: ['n2'],
         at: 66_000,
         text: "You've hit your 5-hour limit",
-        agent: { name: 'Review the parser', startedAt: 5000 },
+        agent: parser,
         turn: { id: 't2', kind: 'turn', createdAt: 65_000, turnId: 't2', state: 'error', origin: 'agent', endedAt: 66_000, costUsd: 0 }
     },
-    { id: 'n3', at: 67_000, text: refused, toolUseId: 'a2' }
+    { id: 'n3', itemIds: ['n3'], at: 67_000, text: refused, toolUseId: 'a2' }
 ];
+const known = failures.with(2, { ...failures[2]!, agent: { name: 'Check CI', startedAt: 7000, status: 'failed' } });
 
 test('counts the sub-agents that failed on one line', async () => {
-    await draw({ failures }, (host) => {
+    await draw({ failures: known }, (host) => {
         expect(host.querySelectorAll('button')).toHaveLength(1);
         expect(host.textContent).toContain('Hit the usage limit2 sub-agents failed');
         expect(host.textContent).not.toContain(refused);
     });
+});
+
+test('counts requests while a sub-agent goes on, and says no more of it than that', async () => {
+    const running = failures.with(0, { ...failures[0]!, agent: { ...parser, status: 'running' } });
+
+    await draw({ failures: running, expanded: true }, (host) => {
+        expect(host.textContent).toContain('Hit the usage limit3 requests failed');
+        expect(host.textContent).toContain('Review the parsera request failed after 1m');
+    });
+});
+
+test('says why the agent went on in a turn whose line it took the place of', async () => {
+    const turn = { id: 't3', kind: 'turn' as const, createdAt: 65_000, turnId: 't3', state: 'error' as const, endedAt: 66_000, costUsd: 0 };
+    const woken: LimitFailure = { id: 'n4', itemIds: ['n4'], at: 66_000, text: refused, turn: { ...turn, origin: 'agent', messageFrom: ['node'] } };
+
+    await draw({ failures: [woken], expanded: true }, (host) => expect(host.textContent).toContain('Went on after a messagefailed after 1s'));
+    await draw({ failures: [{ ...woken, retried: true }], expanded: true }, (host) => expect(host.textContent).toContain('This chatfailed after 1s'));
 });
 
 test('opened it names every failure, says each error once and leads to a sub-agent', async () => {
@@ -65,6 +86,7 @@ test('opened it names every failure, says each error once and leads to a sub-age
             // The one the thread holds no row of has nowhere to lead.
             const buttons = [...host.querySelectorAll('button')];
             expect(buttons).toHaveLength(2);
+            expect(buttons.map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', null]);
             await act(async () => buttons[1]!.click());
         },
         (toolUseId) => opened.push(toolUseId)
@@ -74,7 +96,7 @@ test('opened it names every failure, says each error once and leads to a sub-age
 });
 
 test('says that a request failed and the next one went through', async () => {
-    await draw({ limit: 'overload', recovered: true, failures: [{ id: 'n1', at: 1000, text: refused }] }, (host) => {
+    await draw({ limit: 'overload', recovered: true, failures: [{ id: 'n1', itemIds: ['n1'], at: 1000, text: refused }] }, (host) => {
         expect(host.textContent).toContain('1 request failed, the next one went throughModel too busy');
     });
 });

@@ -1,6 +1,7 @@
 import type { ChatSubagentItem } from '@adecore/agent-contracts';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { LimitFailure, TimelineRow } from '../../host/timeline-row';
+import { parentOf } from './parent-call';
 
 export type LimitRow = Extract<TimelineRow, { kind: 'limit' }>;
 
@@ -12,69 +13,126 @@ const UNMARKED_REFUSALS = new Map<string, LimitRow['limit']>([
     ['The request failed: overloaded', 'overload']
 ]);
 
+const REQUEST_FAILED = 'The request failed: ';
+
+// What a host writes over a turn that takes up one a limit stopped. The line says as much with the tries it counts.
+const RETRY_NOTICES: ReadonlySet<string> = new Set(['Resumed after the usage limit reset', 'Tried again after the model was overloaded']);
+
 function refusalOf(note: NoteItem): LimitRow['limit'] | undefined {
     return note.limit === undefined ? UNMARKED_REFUSALS.get(note.text) : note.limit.kind;
 }
 
+function isOwnError(item: ChatThreadItem | undefined): item is NoteItem {
+    return item?.kind === 'note' && item.level === 'error' && item.parentToolUseId === undefined;
+}
+
+function repeats(item: ChatThreadItem | undefined, ending: NoteItem): boolean {
+    return item?.kind === 'assistant' && parentOf(item) === null && item.text.trim() === ending.text.trim();
+}
+
 /*
- * The items of a turn that only say a limit refused a request, each with the failure it stands for. The turn's own
- * refusal comes as an answer, a note about the request and the error of the turn, so all but the last map to null.
+ * The note about the request that `ending`, the error of the turn, says again. A note without a mark can be the one of
+ * a sub-agent, so it counts only right after the answer in the words of that error, which a host writes together.
+ */
+function requestOf(ending: NoteItem, items: readonly ChatThreadItem[]): NoteItem | undefined {
+    const end = items.indexOf(ending);
+    const answer = items.findLastIndex((item) => repeats(item, ending));
+    const marked = items.findLastIndex((item, index) => index < end && isOwnError(item) && item.limit !== undefined);
+    const index = marked === -1 ? answer + 1 : marked;
+    const request = items[index];
+
+    if ((marked === -1 && answer === -1) || index >= end || !isOwnError(request) || refusalOf(request) === undefined) {
+        return undefined;
+    }
+
+    // After work of the chat the error can be about a later request than the one of the note.
+    const wentOn = items.slice(index + 1, end).some((item) => {
+        if (parentOf(item) !== null || item.kind === 'subagent' || repeats(item, ending)) {
+            return false;
+        }
+
+        return item.kind !== 'note' || (marked !== -1 && isOwnError(item));
+    });
+
+    return wentOn ? undefined : request;
+}
+
+/* The error a limit ended the turn with, and the request it says again, or null for a turn that ended on anything else. */
+function endingOf(turn: ChatThreadTurn | undefined, items: readonly ChatThreadItem[]): { note: NoteItem; request: NoteItem | undefined } | null {
+    if (turn?.state !== 'error' || turn.limit === undefined) {
+        return null;
+    }
+
+    const note = items.findLast(isOwnError);
+
+    if (note === undefined || note.signIn !== undefined) {
+        return null;
+    }
+
+    const request = requestOf(note, items);
+
+    if (request !== undefined) {
+        return { note, request };
+    }
+
+    // An older host named a limit on every error of a turn while a window of the plan was spent.
+    const last = items.findLast((item): item is NoteItem => isOwnError(item) && item !== note && item.text.startsWith(REQUEST_FAILED));
+
+    return refusalOf(note) === undefined || (last !== undefined && refusalOf(last) === undefined) ? null : { note, request };
+}
+
+/*
+ * The items of a turn that only say a limit refused a request, each with the failure it stands for, or null for one
+ * that repeats another: the turn's own refusal comes as an answer, a note about the request and the error of the turn.
  */
 export function limitFailuresOf(turn: ChatThreadTurn | undefined, items: readonly ChatThreadItem[]): Map<string, LimitRow | null> {
     const found = new Map<string, LimitRow | null>();
-    const stoppedOn = turn?.state === 'error' ? turn.limit?.kind : undefined;
+    const ending = endingOf(turn, items);
+    // The first note of the two keeps its place and its id, so the row stays the same one once the turn ends.
+    const last = ending === null ? undefined : (ending.request ?? ending.note);
+    const repeated = ending === null ? [] : items.filter((item) => item !== last && (item === ending.note || repeats(item, ending.note)));
 
-    const ending =
-        stoppedOn === undefined
-            ? undefined
-            : items.findLast((item): item is NoteItem => item.kind === 'note' && item.level === 'error' && item.parentToolUseId === undefined);
+    // The error itself, when the limit its turn names is not what it is about.
+    const otherEnd =
+        ending === null && turn?.state === 'error' ? items.findLast((item) => isOwnError(item) && !item.text.startsWith(REQUEST_FAILED)) : undefined;
 
-    let lastOwn: string | null = null;
+    for (const item of repeated) {
+        found.set(item.id, null);
+    }
 
     for (const item of items) {
-        if (item.kind === 'assistant' && ending !== undefined && (item.parentToolUseId ?? null) === null && item.text.trim() === ending.text.trim()) {
-            found.set(item.id, null);
-
+        if (item.kind !== 'note' || item.level !== 'error' || item.signIn !== undefined || found.has(item.id)) {
             continue;
         }
 
-        if (item.kind !== 'note' || item.level !== 'error') {
-            continue;
-        }
-
-        const own = item.parentToolUseId === undefined;
         const refusal = refusalOf(item);
-        const ends = own && ending !== undefined && item.text === ending.text;
 
-        if (refusal === undefined && !ends) {
+        if (refusal === undefined || item === otherEnd) {
             continue;
         }
 
-        const ofTurn = own && stoppedOn !== undefined;
+        const stopped = item === last;
 
         const failure: LimitFailure = {
             id: item.id,
             at: item.createdAt,
-            text: item.text,
+            text: stopped ? ending!.note.text : item.text,
+            itemIds: stopped ? [item.id, ...repeated.map(({ id }) => id)] : [item.id],
             ...(item.parentToolUseId === undefined ? {} : { toolUseId: item.parentToolUseId }),
-            ...(ofTurn ? { turn } : {})
+            ...(stopped ? { turn } : {})
         };
 
-        if (ofTurn && lastOwn !== null) {
-            found.set(lastOwn, null);
-        }
-
-        if (ofTurn) {
-            lastOwn = item.id;
-        }
+        const id = limitRowId(failure);
 
         found.set(item.id, {
             kind: 'limit',
-            id: limitRowId(failure),
-            limit: ofTurn ? stoppedOn : (refusal ?? null),
+            id,
+            limit: stopped ? turn!.limit!.kind : refusal,
             failures: [failure],
             expanded: false,
-            ...(own && turn?.state === 'done' ? { recovered: true } : {})
+            toggleId: id,
+            // Without a mark it can be the request of a sub-agent, and the end of the turn says nothing about that one.
+            ...(turn?.state === 'done' && item.limit !== undefined && item.parentToolUseId === undefined ? { recovered: true } : {})
         });
     }
 
@@ -101,12 +159,29 @@ export function joinLimits(first: LimitRow, second: LimitRow): LimitRow {
 /* Whether a turn did nothing before the limit stopped it, so the line about the limit is all there is to say of it. */
 export function onlyHitLimit(turn: ChatThreadTurn, work: readonly ChatThreadItem[], limited: ReadonlyMap<string, LimitRow | null>): boolean {
     return (
-        turn.state === 'error' &&
-        turn.limit !== undefined &&
-        limited.size > 0 &&
-        // The line a host writes over a turn it took up again says no more than the turn itself.
+        work.some((item) => limited.get(item.id)?.failures.some((failure) => failure.turn?.id === turn.id)) &&
         work.every((item) => limited.has(item.id) || (item.kind === 'note' && item.level === 'info' && item.said !== true && item.message === undefined))
     );
+}
+
+/* What to draw of a turn that did nothing before the limit stopped it: everything but the notice that it is a retry, which the failure keeps. */
+export function withoutRetryNotices(
+    work: readonly ChatThreadItem[],
+    limited: ReadonlyMap<string, LimitRow | null>
+): { work: ChatThreadItem[]; limited: ReadonlyMap<string, LimitRow | null> } {
+    const notices = work.filter((item) => item.kind === 'note' && item.level === 'info' && RETRY_NOTICES.has(item.text)).map(({ id }) => id);
+
+    if (notices.length === 0) {
+        return { work: [...work], limited };
+    }
+
+    const kept = (failure: LimitFailure): LimitFailure =>
+        failure.turn === undefined ? failure : { ...failure, itemIds: [...failure.itemIds, ...notices], retried: true };
+
+    return {
+        work: work.filter((item) => !notices.includes(item.id)),
+        limited: new Map([...limited].map(([id, row]) => [id, row === null ? null : { ...row, failures: row.failures.map(kept) }]))
+    };
 }
 
 function asNotes(row: LimitRow): TimelineRow[] {
@@ -117,7 +192,7 @@ function asNotes(row: LimitRow): TimelineRow[] {
 function withAgent(failure: LimitFailure, agents: ReadonlyMap<string, ChatSubagentItem>): LimitFailure {
     const agent = agents.get(failure.toolUseId ?? failure.turn?.taskToolUseId ?? '');
 
-    return agent === undefined ? failure : { ...failure, agent: { name: agent.description, startedAt: agent.startedAt } };
+    return agent === undefined ? failure : { ...failure, agent: { name: agent.description, startedAt: agent.startedAt, status: agent.status } };
 }
 
 /*
@@ -152,14 +227,53 @@ export function gatherLimits(rows: TimelineRow[], items: readonly ChatThreadItem
             return asNotes(row);
         }
 
-        return [{ ...row, failures: row.failures.map((failure) => withAgent(failure, agents)), expanded: expandedGroups.has(row.id) }];
+        // Two rows a person could open can become one, once an answer between them turns out to repeat the error.
+        const opened = row.failures.map(limitRowId).find((id) => expandedGroups.has(id));
+        const failures = row.failures.map((failure) => withAgent(failure, agents));
+
+        return [{ ...row, failures, expanded: opened !== undefined, toggleId: opened ?? row.id }];
     });
 }
 
-/* Whose requests failed in a run: how many sub-agents when every one that is not the chat's own names its agent, else null. */
+/*
+ * The items and turns that draw no row of their own because a `limit` row says it, by id, each with the id of that
+ * row. A turn whose header the thread still draws is not in it.
+ */
+export function limitRowsOf(rows: readonly TimelineRow[]): ReadonlyMap<string, string> {
+    const headed = new Set(
+        rows.flatMap((row) => (row.kind === 'turn-start' || row.kind === 'turn-fold' ? [row.turn.id] : row.kind === 'working' ? [row.turnId] : []))
+    );
+    const found = new Map<string, string>();
+
+    for (const row of rows) {
+        if (row.kind !== 'limit') {
+            continue;
+        }
+
+        for (const { itemIds, turn } of row.failures) {
+            for (const id of itemIds) {
+                found.set(id, row.id);
+            }
+
+            if (turn !== undefined && !headed.has(turn.id)) {
+                found.set(turn.id, row.id);
+            }
+        }
+    }
+
+    return found;
+}
+
+/*
+ * How many sub-agents failed in a run, or null when it cannot be told so. A refused request does not fail its agent: one
+ * that still runs or finished after it counts as a request, and so does one the thread does not hold.
+ */
 export function agentsRefused(failures: readonly LimitFailure[]): number | null {
     const others = failures.filter((failure) => failure.turn === undefined);
-    const named = new Set(others.flatMap((failure) => (failure.toolUseId === undefined ? [] : [failure.toolUseId])));
 
-    return others.length === 0 || others.some((failure) => failure.toolUseId === undefined) ? null : named.size;
+    if (others.length === 0 || others.some((failure) => failure.agent?.status !== 'failed')) {
+        return null;
+    }
+
+    return new Set(others.map((failure) => failure.toolUseId)).size;
 }

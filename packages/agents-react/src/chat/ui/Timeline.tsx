@@ -28,6 +28,7 @@ import { providersOf } from '../../state/providers';
 import { useForkedTurns } from '../forks';
 import { bookmarkRows } from '../logic/bookmarks';
 import { forkRefusal } from '../logic/fork';
+import { limitRowsOf } from '../logic/limit-run';
 import {
     SCRUBBER_MIN_TICKS,
     STRIP_INSET_PX,
@@ -947,7 +948,9 @@ export function Timeline({
         const changes = target === 'changes' ? rows.findIndex((row) => row.kind === 'changed-files' && row.turnId === turnId) : -1;
         const opening = order?.map((id) => items?.[id]).find((item) => item?.kind === 'user' && item.turnId === turnId);
         const openers = [opening?.id, `start-${turnId}`, `fold-${turnId}`, `working-${turnId}`];
-        const found = changes !== -1 ? changes : rows.findIndex((row) => openers.includes(row.id));
+        const opener = rows.findIndex((row) => openers.includes(row.id));
+        const limitRow = limitRowsOf(rows).get(turnId);
+        const found = changes !== -1 ? changes : opener !== -1 || limitRow === undefined ? opener : rows.findIndex((row) => row.id === limitRow);
 
         if (found !== -1) {
             // Clears the pending turn jump once the target row is mounted and scrolled into view.

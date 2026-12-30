@@ -823,6 +823,13 @@ test('a jump to a call that gave way to the row of its task, or to a request a l
         parentToolUseId: 'task-task-1'
     };
 
+    const limit = { kind: 'usage' as const };
+
+    const gathered: ChatThreadItem[] = [
+        { id: 't2', kind: 'turn', createdAt: 11, turnId: 't2', state: 'error', origin: 'agent', endedAt: 12, costUsd: 0, limit },
+        { id: 't2-error', kind: 'note', createdAt: 12, turnId: 't2', level: 'error', text: 'Usage limit', limit }
+    ];
+
     const CREW: ToolLook = {
         server: 'orbit',
         Mark: () => null,
@@ -843,13 +850,25 @@ test('a jump to a call that gave way to the row of its task, or to a request a l
             expect(useTimelineFlash.getState().target?.rowId).toBe('task-task-1');
 
             await act(async () => {
+                jumpToTimelineTurn(KEY, 't2', 'prompt');
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'other', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).not.toBe('limit-refused');
+
+            await act(async () => {
                 jumpToTimelineItem(KEY, 'refused', { flash: true, onMissing: () => missing++ });
             });
 
             expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
             expect(missing).toBe(0);
         },
-        { items: [turn, other, callOf('start'), task, reply, refused], host: { toolLooks: [CREW] } }
+        { items: [turn, other, callOf('start'), task, reply, refused, ...gathered], host: { toolLooks: [CREW] } }
     );
 });
 

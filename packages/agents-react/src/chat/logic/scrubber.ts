@@ -2,7 +2,7 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
-import { limitFailuresOf } from './limit-run';
+import { limitRowsOf } from './limit-run';
 import { parentOf } from './parent-call';
 import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
 import { todosOf } from './todos';
@@ -133,8 +133,6 @@ function drawsWithin(row: TimelineRow, id: string): boolean {
             return row.thought?.id === id || row.tools.some((tool) => tool.id === id);
         case 'work-live':
             return row.thought?.id === id;
-        case 'limit':
-            return row.failures.some((failure) => failure.id === id);
         default:
             return false;
     }
@@ -150,21 +148,6 @@ function rowOfTodos(rows: readonly TimelineRow[], item: ChatThreadItem, items: R
     const chunk = chunksByTurn(thread).find((candidate) => candidate.items.includes(item));
 
     return rows.findIndex((row) => row.kind === 'todos' && chunk?.items.some(({ id }) => id === row.id) === true);
-}
-
-/* The row that says a limit stopped the turn of `item`, for an answer or a note that only says so too, or -1. */
-function rowOfRefusal(rows: readonly TimelineRow[], item: ChatThreadItem, items: Readonly<Record<string, ChatThreadItem>>, order: readonly string[]): number {
-    const turn = item.turnId === null ? undefined : items[item.turnId];
-
-    if (turn?.kind !== 'turn') {
-        return -1;
-    }
-
-    const turnItems = order.flatMap((id) => (items[id]?.turnId === turn.id ? items[id] : []));
-
-    return limitFailuresOf(turn, turnItems).has(item.id)
-        ? rows.findIndex((row) => row.kind === 'limit' && row.failures.some((failure) => failure.turn?.id === turn.id))
-        : -1;
 }
 
 /*
@@ -184,6 +167,12 @@ export function rowOfTick(
         return own;
     }
 
+    const limitRow = limitRowsOf(rows).get(id.startsWith(TURN_START) ? id.slice(TURN_START.length) : id);
+
+    if (limitRow !== undefined) {
+        return rows.findIndex((row) => row.id === limitRow);
+    }
+
     if (!id.startsWith(TURN_START)) {
         const item = items[id];
         const within = rows.findIndex((row) => drawsWithin(row, id));
@@ -192,9 +181,7 @@ export function rowOfTick(
             return within;
         }
 
-        const todos = rowOfTodos(rows, item, items, order);
-
-        return todos === -1 ? rowOfRefusal(rows, item, items, order) : todos;
+        return rowOfTodos(rows, item, items, order);
     }
 
     const turnId = id.slice(TURN_START.length);

@@ -151,6 +151,8 @@ export default {
             request: 'A request',
             failed: 'failed',
             failedAfter: 'failed after {{duration}}',
+            requestFailed: 'a request failed',
+            requestFailedAfter: 'a request failed after {{duration}}',
             wentOnFor: 'went on for "{{label}}", failed after {{duration}}'
         },
         toggle: 'Resume at reset',

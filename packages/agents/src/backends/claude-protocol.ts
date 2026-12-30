@@ -251,6 +251,11 @@ const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed
 // A refused key is reported as a failed login too, and logging in again does not replace it.
 const API_KEY_ERROR = /\bapi[- ]key\b/i;
 
+/* The kind of an error only the result of a turn tells of, by the status the API answered with. */
+function kindOfStatus(status: unknown): string | null {
+    return status === 429 ? 'rate_limit' : status === 529 ? 'overloaded' : null;
+}
+
 /* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
 function isClaudeAiConnector(name: string, source: unknown): boolean {
     return source === undefined ? name.startsWith('claude.ai ') : source === 'claudeai';
@@ -1304,8 +1309,7 @@ export class ClaudeProtocol {
 
         if (error && !loginRefused) {
             const said = content.map((block) => (isRecord(block) ? (str(block.text) ?? '') : '')).join('\n');
-            // Any other error is a mistake to show, also while a window of the plan is spent.
-            const limit = error === 'rate_limit' || error === 'overloaded' ? this.limit(error, said) : null;
+            const limit = this.limit(error, said);
 
             events.push({
                 type: 'note',
@@ -1659,7 +1663,7 @@ export class ClaudeProtocol {
         const errors = Array.isArray(frame.errors) ? frame.errors.filter((error): error is string => typeof error === 'string') : [];
         const lastUuid = this.lastUuid;
         this.lastUuid = null;
-        const limit = failed ? this.limit(this.apiError, [str(frame.result), ...errors].join('\n')) : null;
+        const limit = failed ? this.limit(this.apiError ?? kindOfStatus(frame.api_error_status), [str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
         const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
@@ -1730,11 +1734,16 @@ export class ClaudeProtocol {
     }
 
     /*
-     * What stopped a failed turn, in the words of Claude Code 2.1.281: a window of the plan that refused
-     * the request or an explicit spent-plan message is a usage limit. A bare `rate_limit` (a 429
+     * What stopped a failed turn, in the words of Claude Code 2.1.281. Any error but `rate_limit` and `overloaded` is
+     * no limit, also while a window of the plan is spent. A window that refused the request or an explicit spent-plan
+     * message is a usage limit. A bare `rate_limit` (a 429
      * the plan did not explain) or `overloaded` is a model too busy to answer.
      */
     private limit(apiError: string | null, message: string): ChatTurnLimit | null {
+        if (apiError !== 'rate_limit' && apiError !== 'overloaded') {
+            return null;
+        }
+
         if (this.refusedWindows.size > 0) {
             let resetsAt = 0;
 
@@ -1754,11 +1763,7 @@ export class ClaudeProtocol {
             return { kind: 'usage' };
         }
 
-        if (apiError === 'rate_limit' || apiError === 'overloaded') {
-            return { kind: 'overload' };
-        }
-
-        return null;
+        return { kind: 'overload' };
     }
 
     private handleControlRequest(frame: Frame, events: BackendEvent[]): void {
