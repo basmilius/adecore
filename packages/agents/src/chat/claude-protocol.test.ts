@@ -1461,6 +1461,22 @@ describe('ClaudeProtocol', () => {
         });
     }
 
+    test('the note about a refused request names the limit and the subagent that made it', () => {
+        const protocol = new ClaudeProtocol(null, () => 1_000_000);
+        const text = "You've hit your 5-hour limit · resets 12pm (Europe/Amsterdam)";
+
+        const noteOf = (error: string, said: string) =>
+            protocol
+                .handle({ type: 'assistant', parent_tool_use_id: 'toolu_a', message: { id: 'm1', content: [{ type: 'text', text: said }] }, error })
+                .find((event) => event.type === 'note');
+
+        expect(noteOf('rate_limit', text)).toMatchObject({ level: 'error', limit: { kind: 'usage' }, parentRef: 'toolu_a' });
+        expect(noteOf('overloaded', 'Overloaded')).toMatchObject({ limit: { kind: 'overload' } });
+
+        protocol.handle({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } });
+        expect(noteOf('invalid_request', 'Prompt is too long')).not.toHaveProperty('limit');
+    });
+
     for (const error of ['authentication_failed', 'rate_limit', 'overloaded']) {
         test(`only an explicit main-chain authentication failure replaces the process: ${error}`, () => {
             const protocol = new ClaudeProtocol();

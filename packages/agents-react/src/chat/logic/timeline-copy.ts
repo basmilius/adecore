@@ -109,6 +109,8 @@ export function messageTextOf(row: TimelineRow): string | null {
             return row.item.result ?? row.item.summary ?? null;
         case 'note':
             return row.text;
+        case 'limit':
+            return [...new Set(row.failures.map((failure) => failure.text))].join('\n');
         case 'message':
             return row.message.text || null;
         case 'sent':

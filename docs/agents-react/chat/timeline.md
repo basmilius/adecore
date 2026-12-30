@@ -18,6 +18,7 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 - A turn opens with a header: a spinner and the time while it runs, a pause while it waits on the person, and what it did once it is done ("Worked, 2m 12s", "7 steps · 1 thought · 1 error"). A finished turn folds behind it. A turn that failed before it said anything keeps its last error in sight, and one that only replied gets no header.
 - Consecutive calls fold into one line ("2 files, 1 command"), with the thought that led to them as its title. A running call counts in that line from its start: the line names it with its time (under a thought only the time), says how many run when there are more, and turns yellow while it waits for a permission. Opened it lists every call, and a running one opens to its output. A call opened that way stays open when others join it and once it settles. A failed call does not open its group; the closed line counts it ("1 failed").
+- Requests a usage limit or an overloaded model refused gather on one line where it happened ("Hit the usage limit", "7 sub-agents failed"), also when they come from several turns and sub-agents. Opened it lists each failure with its time and the error as the CLI said it. Any other error keeps a line of its own.
 - Color is a status: red for an error, yellow for what waits on the person. Everything that went well is gray.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
 - The to-do list an agent keeps during a turn is one card, where the agent began it, that follows every change. It stays in sight after the turn and closes once every step is done. A long list folds the finished steps and the ones further on. An agent without a list gets no card. Codex and the agents on [ACP](/agents/acp) report one.
@@ -178,6 +179,8 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 `WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolLine(name, input)` from `@adecore/agents-react/chat` is what a call's line shows: the command, the file or the pattern. `toolSummary(name, input)` prefers the description an agent gave its command.
 
 `WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince?, start?, onOpen? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far. `failedTasks` names the tasks among the errors, and one the host's tasks call canceled is left out of the count.
+
+A `limit` row holds a run of refused requests: the `limit` (`usage` or `overload`) and its `failures`, each a `LimitFailure` with the time, the text and the sub-agent or the turn it stopped. `recovered` says the turn went on after it.
 
 A turn the agent opened by itself starts on one line. When nothing stands between the line that says why it went on (`AgentTurnRow`) and the header of its work, the header takes that line in: the `turn-fold` or `working` row carries a `TurnStart` (the turn and its label) as `start`, and draws the reason first, then how long the work took and its counts. `onOpen` opens the sub-agent whose work woke the turn.
 

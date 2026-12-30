@@ -1303,7 +1303,17 @@ export class ClaudeProtocol {
         }
 
         if (error && !loginRefused) {
-            events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
+            const said = content.map((block) => (isRecord(block) ? (str(block.text) ?? '') : '')).join('\n');
+            // Any other error is a mistake to show, also while a window of the plan is spent.
+            const limit = error === 'rate_limit' || error === 'overloaded' ? this.limit(error, said) : null;
+
+            events.push({
+                type: 'note',
+                level: 'error',
+                text: `The request failed: ${error.replaceAll('_', ' ')}`,
+                ...(limit === null ? {} : { limit }),
+                ...(parentRef ? { parentRef } : {})
+            });
         }
     }
 
@@ -1649,7 +1659,7 @@ export class ClaudeProtocol {
         const errors = Array.isArray(frame.errors) ? frame.errors.filter((error): error is string => typeof error === 'string') : [];
         const lastUuid = this.lastUuid;
         this.lastUuid = null;
-        const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
+        const limit = failed ? this.limit(this.apiError, [str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
         const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
@@ -1724,7 +1734,7 @@ export class ClaudeProtocol {
      * the request or an explicit spent-plan message is a usage limit. A bare `rate_limit` (a 429
      * the plan did not explain) or `overloaded` is a model too busy to answer.
      */
-    private limit(message: string): ChatTurnLimit | null {
+    private limit(apiError: string | null, message: string): ChatTurnLimit | null {
         if (this.refusedWindows.size > 0) {
             let resetsAt = 0;
 
@@ -1740,11 +1750,11 @@ export class ClaudeProtocol {
         }
 
         // The first refusal can name the spent plan before a rate_limit_event supplies its window.
-        if (this.apiError === 'rate_limit' && /you(?:'|’)ve hit your (?:5[- ]hour|weekly|session|usage) limit\b/i.test(message)) {
+        if (apiError === 'rate_limit' && /you(?:'|’)ve hit your (?:5[- ]hour|weekly|session|usage) limit\b/i.test(message)) {
             return { kind: 'usage' };
         }
 
-        if (this.apiError === 'rate_limit' || this.apiError === 'overloaded') {
+        if (apiError === 'rate_limit' || apiError === 'overloaded') {
             return { kind: 'overload' };
         }
 

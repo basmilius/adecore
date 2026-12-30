@@ -764,6 +764,7 @@ describe('labels', () => {
     test('agentTurnLabel', () => {
         const turn = { id: 't', kind: 'turn' as const, createdAt: 0, turnId: 't', state: 'done' as const, endedAt: 1, costUsd: 0 };
         expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'slept', taskToolUseId: 'toolu_agent' })).toBe('Went on, "slept" is done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskToolUseId: 'toolu_agent', taskFailed: true })).toBe('Went on, "Lexer" failed');
         expect(agentTurnLabel({ ...turn, origin: 'agent' })).toBe('Went on by itself');
         expect(agentTurnLabel({ ...turn, origin: 'agent', wakeup: true })).toBe('Went on at a scheduled wake-up');
         expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskIds: ['task-1'] })).toBe('Went on, "Lexer" is done');
