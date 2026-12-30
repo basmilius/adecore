@@ -52,12 +52,16 @@ The app hands in the chats and keeps where their titles and the archive are stor
 
 ## Days
 
-A chat stands under Today, Yesterday, This week (the six days before today) or Earlier, by the calendar of the person reading. A list that stays open over midnight moves its chats within half a minute.
+A chat stands under Today, Yesterday, This week (the six days before today) or Earlier, by the calendar of the person reading. A list that stays open follows midnight and a change of time zone within half a minute.
+
+## Many chats
+
+A row draws again only when its chat is another object, so keep the objects of the chats that did not change. `menu` runs when a menu opens, so it and `onOpen` may be new on every render.
 
 ## Search
 
-Filter the chats before you hand them in. While a person searches, set `archiveOpen` so a match in the archive shows, and use `empty` to say that nothing matches.
+Filter the chats before you hand them in. While a person searches, set `archiveOpen` so a match in the archive shows, and use `empty` to say that nothing matches. `empty` also shows when only archived chats match, so pass `null` while there is any match.
 
 ## Focus
 
-A chat that moves to another section, because its agent asks something or a person archives it, keeps the keyboard focus. When it goes into the folded archive the focus goes to the list. To start on the chat on screen, focus the `[aria-current]` element inside `ref`.
+A chat that moves to another section, because its agent asks something or a person archives it, keeps the keyboard focus on the same button and scrolls into view. When it goes into the folded archive the focus goes to the list. To start on the chat on screen, focus the `[aria-current]` element inside `ref`.

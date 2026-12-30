@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import { Menu } from '@adecore/ui';
-import { act, type ComponentProps } from 'react';
+import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatList, type ChatListEntry } from './ChatList';
 
@@ -39,11 +39,11 @@ async function draw(props: Partial<ComponentProps<typeof ChatList>>): Promise<vo
 function sections(): [string, string[]][] {
     return [...host.querySelectorAll('section')].map((section) => [
         (section.querySelector('h3') ?? section.querySelector('[aria-expanded]'))!.textContent,
-        [...section.querySelectorAll('[data-chat-id]')].map((row) => (row as HTMLElement).dataset.chatId!)
+        [...section.querySelectorAll<HTMLElement>('[data-chat-row]')].map((row) => row.dataset.chatRow!)
     ]);
 }
 
-const rowOf = (id: string): HTMLElement => host.querySelector<HTMLElement>(`[data-chat-id="${id}"]`)!;
+const rowOf = (id: string): HTMLElement => host.querySelector<HTMLElement>(`[data-chat-row="${id}"] [data-chat-control="open"]`)!;
 const archiveButton = (): HTMLButtonElement => host.querySelector<HTMLButtonElement>('button[aria-expanded]:not([aria-haspopup])')!;
 
 describe('ChatList', () => {
@@ -147,10 +147,108 @@ describe('ChatList', () => {
         expect(document.activeElement).toBe(host.querySelector('nav'));
     });
 
+    test('keeps the focus on the button of the menu, and brings it into view', async () => {
+        const menu = (): ReactNode => <Menu.Item>Rename</Menu.Item>;
+        const actions = (): HTMLElement => host.querySelector<HTMLElement>('[aria-label="Actions for Chat one"]')!;
+        await draw({ chats: [chat('one', '2026-06-10T09:00')], menu });
+        await act(async () => actions().focus());
+        const focus = spyOn(HTMLElement.prototype, 'focus');
+
+        try {
+            await draw({ chats: [chat('one', '2026-06-10T09:00', { state: 'needs-you' })], menu });
+            expect(document.activeElement).toBe(actions());
+            expect(focus.mock.calls.at(-1)?.[0]?.preventScroll ?? false).toBe(false);
+        } finally {
+            focus.mockRestore();
+        }
+    });
+
     test('leaves the focus alone when it is outside the list', async () => {
         await draw({ chats: [chat('one', '2026-06-10T09:00')] });
         await draw({ chats: [chat('one', '2026-06-10T09:00', { archived: true })] });
 
         expect(document.activeElement).toBe(document.body);
+    });
+
+    test('follows a change of time zone in the day and in the time', async () => {
+        const zone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+        try {
+            process.env.TZ = 'Europe/Amsterdam';
+            jest.useFakeTimers();
+            setSystemTime(new Date('2026-06-10T10:00Z'));
+            const chats = [
+                { id: 'night', title: 'Night', createdAt: new Date('2026-06-09T22:30Z') },
+                { id: 'morning', title: 'Morning', createdAt: new Date('2026-06-10T08:00Z') }
+            ];
+            await draw({ chats });
+            expect(sections()).toEqual([['Today', ['morning', 'night']]]);
+            expect(rowOf('morning').querySelector('time')!.textContent).toStartWith('10:00');
+
+            process.env.TZ = 'America/New_York';
+            await act(async () => {
+                jest.advanceTimersByTime(30_000);
+            });
+            expect(sections()).toEqual([
+                ['Today', ['morning']],
+                ['Yesterday', ['night']]
+            ]);
+            expect(rowOf('morning').querySelector('time')!.textContent).toStartWith('04:00');
+            expect(rowOf('night').querySelector('time')!.textContent).toBe('Jun 9');
+        } finally {
+            process.env.TZ = zone;
+        }
+    });
+
+    test('draws only the rows that change, and asks for a menu when it opens', async () => {
+        jest.useFakeTimers();
+        setSystemTime(NOW);
+        const drawn: string[] = [];
+        const asked: string[] = [];
+        const opened: string[] = [];
+
+        const chats = ['one', 'two', 'three'].map((id) => ({
+            id,
+            createdAt: at('2026-06-10T09:00'),
+            get title() {
+                drawn.push(id);
+
+                return id;
+            }
+        }));
+
+        /* An app writes both callbacks in its render, so each draw hands in new ones. */
+        const select = (currentId: string, name: string): Promise<void> =>
+            draw({
+                chats,
+                currentId,
+                onOpen: ({ id }) => opened.push(`${name} ${id}`),
+                menu: ({ id }) => {
+                    asked.push(id);
+
+                    return <Menu.Item>{name}</Menu.Item>;
+                }
+            });
+
+        await select('one', 'first');
+        drawn.length = 0;
+        await act(async () => {
+            jest.advanceTimersByTime(30_000);
+        });
+        expect(drawn).toEqual([]);
+
+        await select('two', 'second');
+        expect([...new Set(drawn)]).toEqual(['one', 'two']);
+        expect(asked).toEqual([]);
+
+        await act(async () => rowOf('three').click());
+        expect(opened).toEqual(['second three']);
+
+        await act(async () => host.querySelector<HTMLElement>('[aria-label="Actions for three"]')!.click());
+        expect([...new Set(asked)]).toEqual(['three']);
+        expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('second');
+
+        await select('two', 'third');
+        expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('third');
     });
 });

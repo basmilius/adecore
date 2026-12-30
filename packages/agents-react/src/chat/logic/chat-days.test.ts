@@ -15,7 +15,7 @@ afterEach(() => {
 function daysAt(now: string, ...moments: string[]): string[] {
     const today = dayNumber(new Date(now));
 
-    return moments.map((moment) => chatsByDay([{ createdAt: new Date(moment) }], today)[0]!.day);
+    return moments.map((moment) => chatsByDay([{ createdAt: new Date(moment) }], { today })[0]!.day);
 }
 
 describe('chatsByDay', () => {
@@ -37,7 +37,7 @@ describe('chatsByDay', () => {
     test('goes by the zone of the person reading', () => {
         const createdAt = new Date('2026-06-09T22:30Z');
         const now = new Date('2026-06-10T10:00Z');
-        const day = (): string => chatsByDay([{ createdAt }], dayNumber(now))[0]!.day;
+        const day = (): string => chatsByDay([{ createdAt }], { today: dayNumber(now) })[0]!.day;
 
         expect(day()).toBe('today');
         process.env.TZ = 'America/New_York';

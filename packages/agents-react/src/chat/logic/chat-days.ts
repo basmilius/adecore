@@ -30,7 +30,7 @@ function dayOf(age: number): ChatDay {
 }
 
 /* The chats under the day they started on, in the order they came. `today` is a `dayNumber`. */
-export function chatsByDay<T extends { createdAt: Date | number }>(chats: readonly T[], today: number): { day: ChatDay; chats: T[] }[] {
+export function chatsByDay<T extends { createdAt: Date | number }>(chats: readonly T[], { today }: { today: number }): { day: ChatDay; chats: T[] }[] {
     const days = new Map<ChatDay, T[]>();
 
     for (const chat of chats) {
