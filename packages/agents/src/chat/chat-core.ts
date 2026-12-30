@@ -98,9 +98,17 @@ function withoutHidden(info: ChatInfo): ChatInfo {
     return rest;
 }
 
-/* What keeps the queue of a chat from going on by itself, as one value to compare. */
-function holdOf(info: ChatInfo): string {
-    return JSON.stringify([info.queuePaused === true, info.queueStops === true, info.queueAsked?.turnId ?? null]);
+/* What keeps the queue of a chat from going on by itself. */
+function holdOf(info: ChatInfo): readonly unknown[] {
+    return [info.queuePaused === true, info.queueStops === true, info.queueAsked?.turnId ?? null];
+}
+
+/*
+ * The hold as one value to compare. A turn that opens and ends while the queue is held may leave a limit, an error or a
+ * stop as a newer reason under the same flags, so the turn counts, and so does the resume a limit is owed after it.
+ */
+function holdKey(info: ChatInfo): string {
+    return JSON.stringify([...holdOf(info), info.activeTurnId, info.resumeAt ?? null]);
 }
 
 /* A message a person or the agent wrote in the chat's own thread; a subagent's words belong to its row. */
@@ -777,7 +785,7 @@ export class ChatCore {
         const log = await this.readToLoad(() => this.openLog(payload.chatId, stored ?? null));
         this.logs.set(payload.chatId, log);
         // Which event before the load set the hold is not kept, so only a client that read the chat since then may lift it.
-        this.holds.set(payload.chatId, { held: holdOf(info), seq: log.seq });
+        this.holds.set(payload.chatId, { held: holdKey(info), seq: log.seq });
         const promptNotes = this.hooks.promptNotesFor?.(payload.chatId);
         const references = this.hooks.referencesFor?.(payload.chatId);
 
@@ -1702,13 +1710,14 @@ export class ChatCore {
 
     /*
      * A person's own pause of the queue after the task that runs, or its end. With `seq` the end is refused once
-     * something else holds the queue than at that seq, so a late press never lifts a hold the person did not see.
+     * something else holds the queue than at that seq, so a late press never lifts a hold the person did not see. A seq
+     * the log did not reach was read before the chat was made again under its id.
      */
     stopQueue(chatId: string, stops: boolean, seq?: number): void {
         const session = this.require(chatId);
 
-        if (!stops && seq !== undefined && (this.holds.get(chatId)?.seq ?? 0) > seq) {
-            throw new ChatError('request-not-found', `What holds the queue of chat ${chatId} changed after ${seq}`);
+        if (!stops && seq !== undefined && (seq < (this.holds.get(chatId)?.seq ?? 0) || seq > (this.logs.get(chatId)?.seq ?? 0))) {
+            throw new ChatError('request-not-found', `What holds the queue of chat ${chatId} is not what it was at ${seq}`);
         }
 
         session.stopQueue(stops);
@@ -2498,7 +2507,7 @@ export class ChatCore {
         const payload = seq === undefined ? { chatId, event } : { chatId, event, seq };
 
         if (seq !== undefined && (event.type === 'info' || event.type === 'reset')) {
-            const held = holdOf(event.info);
+            const held = holdKey(event.info);
 
             if (this.holds.get(chatId)?.held !== held) {
                 this.holds.set(chatId, { held, seq });
@@ -2556,9 +2565,9 @@ export class ChatCore {
             info.requests?.map((request) => request.requestId) ?? [],
             info.goal === undefined ? null : [info.goal.status, info.goal.objective],
             // A turn ends before its question or its error holds the queue, so without these nobody else hears of the hold.
-            holdOf(info),
+            ...holdOf(info),
             info.queueHeld ?? null,
-            info.queue?.map((message) => [message.id, message.text, message.steering ?? false, message.undelivered ?? null]) ?? []
+            info.queue ?? []
         ]);
 
         if (this.announced.get(chatId) === said) {

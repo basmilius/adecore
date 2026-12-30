@@ -22,7 +22,13 @@ const providers = idleProviders({
 });
 
 function open(): ChatCore {
-    const core = new ChatCore({ providers, store: new ChatStore(home), attachments: new AttachmentStore(home), env: { HOME: home, PATH: '/bin' } });
+    const core = new ChatCore({
+        providers,
+        store: new ChatStore(home),
+        attachments: new AttachmentStore(home),
+        env: { HOME: home, PATH: '/bin' },
+        limitResume: { allowed: () => true, now: () => 1000, owe: async () => undefined, lapse: async () => undefined, owed: () => true }
+    });
 
     core.subscribe('elsewhere', (message) => {
         if (message.event === 'chat.status') {
@@ -100,6 +106,17 @@ describe('the status of a chat with a queue', () => {
         expect(waiting(heard.at(-1))).toEqual(['Close the issue', 'Send the mail tomorrow']);
     });
 
+    test('says that an edit replaced only the file of a message', async () => {
+        const file = (name: string) => [{ name, mime: 'text/plain', data: Buffer.from(name).toString('base64') }];
+        await heldChat('Write the notes');
+        const { id } = chats.get('chat')!.info.queue![0]!;
+
+        for (const name of ['old.txt', 'new.txt']) {
+            await chats.editQueued('chat', id, '', {}, file(name));
+            expect(heard.at(-1)?.queue?.[0]?.attachments?.map((attachment) => attachment.name)).toEqual([name]);
+        }
+    });
+
     test('says that a person holds the queue and lets it go', async () => {
         await chats.create({ chatId: 'chat', cwd: home });
         await chats.send('chat', 'Draw the icon');
@@ -164,6 +181,40 @@ describe('letting go of a hold a client read', () => {
         await heldChat('Write the notes');
         const { seq } = chats.attach('chat', 'reader');
         chats.stopQueue('chat', true);
+
+        expect(() => chats.stopQueue('chat', false, seq)).toThrow(expect.objectContaining({ code: 'request-not-found' }));
+        expect(chats.get('chat')!.info.queueStops).toBe(true);
+    });
+
+    test.each([
+        ['a usage limit', { limit: { kind: 'usage', resetsAt: 100_000 }, error: 'Limit reached' }, 100_000],
+        ['an error', { error: 'Overloaded' }, undefined]
+    ] as const)('is refused once a wake ended on %s behind the same question', async (_name, ending, resumeAt) => {
+        await heldChat('Write the notes');
+        const { seq } = chats.attach('chat', 'reader');
+        const { queueAsked } = chats.get('chat')!.info;
+        expect(chats.get('chat')!.wake({ text: 'A task settled.', label: 'Task', taskIds: ['task'] })).not.toBeNull();
+        await settle();
+        backend.onEvent({ type: 'turn.done', state: 'error', costUsd: 0, ...ending });
+        await settle();
+        expect(chats.get('chat')!.info).toMatchObject({ queuePaused: true, queueAsked });
+        expect(chats.get('chat')!.info.resumeAt).toBe(resumeAt);
+
+        expect(() => chats.stopQueue('chat', false, seq)).toThrow(expect.objectContaining({ code: 'request-not-found' }));
+        expect(chats.get('chat')!.info.resumeAt).toBe(resumeAt);
+        expect(waiting(chats.get('chat')!.info)).toEqual(['Write the notes']);
+    });
+
+    test('is refused at a place the chat did not reach, as one read before it was made again', async () => {
+        await heldChat('Write the notes');
+        const { seq } = chats.attach('chat', 'reader');
+        await chats.kill('chat');
+        await chats.create({ chatId: 'chat', cwd: home });
+        await chats.send('chat', 'Draw the logo');
+        await settle();
+        await chats.send('chat', 'Send the mail');
+        chats.stopQueue('chat', true);
+        expect(chats.attach('chat', 'reader').seq!).toBeLessThan(seq!);
 
         expect(() => chats.stopQueue('chat', false, seq)).toThrow(expect.objectContaining({ code: 'request-not-found' }));
         expect(chats.get('chat')!.info.queueStops).toBe(true);
