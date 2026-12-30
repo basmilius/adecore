@@ -26,7 +26,7 @@ createRoot(root).render(<App />);
 
 ## Let a person pick
 
-The store is a zustand hook without `setState`, so `setPreference` is the one way to change it. `preference` is what the person picked and `resolved` is the side the page draws in:
+The store is a zustand hook. Its type leaves out `setState`, which would skip the storage and the page, so change it with `setPreference`. `preference` is what the person picked and `resolved` is the side the page draws in:
 
 ```tsx
 const preference = useTheme((state) => state.preference);
@@ -95,7 +95,8 @@ The store does not listen for a storage of your own, also when that writes to `l
 
 ```ts
 window.addEventListener('storage', (event) => {
-    if (event.storageArea === localStorage && event.key === 'my-app.theme') {
+    // The key is null once the whole storage is cleared.
+    if (event.storageArea === localStorage && (event.key === 'my-app.theme' || event.key === null)) {
         useTheme.getState().reload();
     }
 });
