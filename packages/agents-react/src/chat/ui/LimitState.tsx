@@ -123,15 +123,18 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
                     aria-label={age === null ? label : `${label}, ${age}`}
                     onClick={() => go(target)}
                 >
-                    <span className="shrink-0">{t('limit.continueOn')}</span>
+                    <span className="min-w-0 truncate">{t('limit.continueOn')}</span>
                     <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
-                    <span className="max-w-40 truncate @max-md/composer:max-w-20">{name}</span>
-                    {reading !== null && age !== null && (
-                        // In the narrowest composer the age would take the room of the name, so only the label and the tooltip say it.
-                        <span className="@max-xs/composer:hidden">
-                            <OldAge entry={reading} now={now} />
+                    {/*
+                     * One line high, so an age that leaves the name less than 4em wraps out of sight. The label and the tooltip
+                     * still say it. This gives up its width before the words in front of it, down to a name of 2.5em.
+                     */}
+                    <span className="flex h-lh min-w-[2.5em] shrink-[99999] flex-wrap gap-x-1.5 overflow-hidden">
+                        <span className="max-w-max min-w-0 grow basis-[4em]">
+                            <span className="block max-w-40 truncate @max-md/composer:max-w-20">{name}</span>
                         </span>
-                    )}
+                        {reading !== null && <OldAge entry={reading} now={now} />}
+                    </span>
                 </Button>
             </Tooltip>
         </span>
@@ -214,13 +217,14 @@ export function LimitDock({ chatId, info }: { chatId: string; info: ChatThreadIn
     /*
      * The title is always whole, since it names the limit, and the detail under it takes the width it gets. The actions
      * go to a line of their own once they do not fit beside it, and when that line is full the switch goes under the button.
+     * Only a title wider than the dock itself wraps.
      */
     return (
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
-            <span className="flex grow basis-0 items-center gap-2">
+            <span className="flex min-w-0 grow items-center gap-2">
                 <Icon icon={Hourglass} size={16} className="shrink-0 text-text-faint" />
-                <span className="flex grow flex-col">
-                    <span className="text-sm whitespace-nowrap text-text">{view.title}</span>
+                <span className="flex min-w-0 grow flex-col">
+                    <span className="text-sm text-text">{view.title}</span>
                     {detail !== null && <span className="w-0 min-w-full truncate text-xs tabular-nums text-text-faint">{detail}</span>}
                 </span>
             </span>
