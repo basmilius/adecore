@@ -2,7 +2,8 @@ import { useCameraWheel, ZoomControls, type PanZoomCamera } from '@adecore/ui';
 import { useRef, useState, useSyncExternalStore } from 'react';
 
 const LIMITS = { minZoom: 0.1, maxZoom: 4 };
-const START = { x: 24, y: 24, zoom: 1 };
+const MARGIN = 24;
+const START = { x: MARGIN, y: MARGIN, zoom: 1 };
 const NAMES = ['Intake', 'Sketch', 'Review', 'Build', 'Test', 'Release', 'Measure', 'Archive'];
 const NOTES = Array.from({ length: 12 }, (_, i) => `Note ${i + 1}`);
 
@@ -26,7 +27,7 @@ function createCamera() {
             };
         },
         view: () => view,
-        reset: () => set(START),
+        place: set,
         zoom: () => view.zoom,
         panBy: (dx, dy) => set({ ...view, x: view.x + dx, y: view.y + dy }),
         zoomTo(wanted, at) {
@@ -39,6 +40,7 @@ function createCamera() {
 
 export default function UseCameraWheelDemo() {
     const surface = useRef<HTMLDivElement>(null);
+    const content = useRef<HTMLDivElement>(null);
     const [camera] = useState(createCamera);
     const { x, y, zoom } = useSyncExternalStore(camera.subscribe, camera.view, camera.view);
 
@@ -51,10 +53,17 @@ export default function UseCameraWheelDemo() {
         camera.zoomTo(next, { x: clientWidth / 2, y: clientHeight / 2 });
     };
 
+    const fitAll = (): void => {
+        const { clientWidth, clientHeight } = surface.current!;
+        const { offsetWidth, offsetHeight } = content.current!;
+        const fit = Math.min(1, (clientWidth - 2 * MARGIN) / offsetWidth, (clientHeight - 2 * MARGIN) / offsetHeight);
+        camera.place({ x: (clientWidth - offsetWidth * fit) / 2, y: (clientHeight - offsetHeight * fit) / 2, zoom: fit });
+    };
+
     return (
-        <div className="relative w-full">
-            <div ref={surface} className="h-80 overflow-hidden rounded-lg border border-border bg-bg">
-                <div className="flex w-160 origin-top-left gap-4" style={{ transform: `translate(${x}px, ${y}px) scale(${zoom})` }}>
+        <div className="relative w-full overflow-hidden rounded-lg border border-border bg-bg">
+            <div ref={surface} className="h-80 overflow-hidden">
+                <div ref={content} className="flex w-160 origin-top-left gap-4" style={{ transform: `translate(${x}px, ${y}px) scale(${zoom})` }}>
                     <div className="grid grow grid-cols-3 gap-4">
                         {NAMES.map((name) => (
                             <div key={name} className="h-20 rounded-lg border border-border bg-surface p-3 text-xs text-text">
@@ -73,7 +82,7 @@ export default function UseCameraWheelDemo() {
                 </div>
             </div>
             <div className="absolute right-3 bottom-3 rounded-lg border border-border bg-surface p-1">
-                <ZoomControls size="sm" zoom={zoom} onZoomChange={zoomInMiddle} onFitAll={camera.reset} />
+                <ZoomControls size="sm" zoom={zoom} onZoomChange={zoomInMiddle} onFitAll={fitAll} />
             </div>
         </div>
     );

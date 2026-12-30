@@ -36,7 +36,7 @@ The wheel stays between `minZoom` and `maxZoom`. Apply the zoom in `zoomTo` as y
 
 | Parameter | Type | |
 | --- | --- | --- |
-| `surface` | `RefObject<HTMLElement \| SVGElement \| null>` | The element that listens. It has to be there when the component mounts. |
+| `surface` | `RefObject<HTMLElement \| SVGElement \| null>` | The element that listens. It has to be there when the component mounts. Give it no border or padding, since `at` is measured from its outer edge; put those on a wrapper. |
 | `camera` | `PanZoomCamera` | |
 | `options` | `CameraWheelOptions` | |
 
