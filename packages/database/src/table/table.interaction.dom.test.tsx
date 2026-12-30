@@ -204,6 +204,30 @@ describe('a page of a table the byte limit cut short', () => {
         expect(offsets().slice(4)).toEqual([2, 4, 2, 2]);
     });
 
+    test.each([
+        ['First page', 0],
+        ['Last page', 500]
+    ])('still knows the way back after a jump to the %s that failed', async (label, target) => {
+        const offsets = (): number[] => recorded.of('rows').map((request) => request.params.offset);
+
+        for (const loaded of [2, 4]) {
+            await click(byLabel('Next page'));
+            await waitFor(() => expect(offsets().at(-1)).toBe(loaded));
+        }
+
+        recorded.respond('count', () => ({ count: 1000 }));
+
+        recorded.respond('rows', () => {
+            throw new Error('The page failed.');
+        });
+
+        await click(byLabel('More actions'));
+        await click(byText('[role=menuitem]', new RegExp(`^${label}`)));
+        await waitFor(() => expect(offsets().at(-1)).toBe(target));
+        await click(byLabel('Previous page'));
+        await waitFor(() => expect(offsets()).toEqual([0, 2, 4, target, 2]));
+    });
+
     test('goes on after the rows that came, not a whole page further', async () => {
         await click(byLabel('Next page'));
         await waitFor(() => expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0, 2]));

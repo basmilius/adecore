@@ -212,8 +212,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const [offset, setOffset] = useState(0);
-    // Where the pages that were on screen before this one start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
+    // Where the pages before the one on screen start, as far as a person walked here with Next page. A page cut short by its size in bytes holds fewer rows than the page size.
     const [walked, setWalked] = useState<readonly number[]>([]);
+    // The same for the page asked for. It counts once that page is there, since a page that fails leaves the old one on screen.
+    const [walkedToNext, setWalkedToNext] = useState<readonly number[]>([]);
     const [pageSize, setPageSize] = useState(stored?.pageSize ?? DEFAULT_PAGE_SIZE);
     const [pending, setPending] = useState<PendingChanges>(emptyPending);
     const [selected, setSelected] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -253,6 +255,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // Rows are named by their place in the page, so whatever names one goes with the page. A change during a load starts it over, so what changed outside is in the page that just came in.
     if (page !== shownPage) {
         setShownPage(page);
+        setWalked(walkedToNext);
         setPageVersion((now) => now + 1);
         setFieldsVersion((now) => now + 1);
         setPending(emptyPending);
@@ -477,7 +480,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
 
         setOffset(start);
-        setWalked(before);
+        setWalkedToNext(before);
         // A person asked for this page, so it is not the answer to a change of the shape.
         setReloadedFor(null);
     };
@@ -556,14 +559,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const goToFirst = (): void => guard(() => showPageAt(0));
 
     const goToNext = (): void => {
-        const before = walked.filter((start) => start < loadedOffset);
-        guard(() => showPageAt(bounds.to, [...before, loadedOffset]));
+        guard(() => showPageAt(bounds.to, [...walked, loadedOffset]));
     };
 
     const goToPrevious = (): void => {
         // From the page on screen, since one that failed to load was never there to go back from.
-        const before = walked.filter((start) => start < loadedOffset);
-        guard(() => showPageAt(before.at(-1) ?? loadedOffset - pageSize, before));
+        guard(() => showPageAt(walked.at(-1) ?? loadedOffset - pageSize, walked.slice(0, -1)));
     };
 
     const changePageSize = (size: number): void => {
@@ -949,9 +950,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     }
                 } while (checked !== outsideChanges.current && checks < MAX_CONFLICT_CHECKS);
 
-                const open = found.filter((conflict) => !isSettled(conflict, settled));
+                // What a check found while the table changed once more may be old itself, so nobody is asked to choose by it.
+                const rested = checked === outsideChanges.current;
+                const open = rested ? found.filter((conflict) => !isSettled(conflict, settled)) : [];
 
-                if (open.length > 0 || checked !== outsideChanges.current) {
+                if (open.length > 0 || !rested) {
                     setConflicts({ rows: open, settled, pending: submitted });
 
                     return;
@@ -1084,7 +1087,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 />
             )}
             {asked !== null && conflict === undefined && (
-                <UncheckedBanner onRetry={() => void submit(pending, asked.settled)} onOverwrite={() => void submit(pending, asked.settled, true)} />
+                <UncheckedBanner
+                    deletes={pending.deletes.size}
+                    onRetry={() => void submit(pending, asked.settled)}
+                    onOverwrite={() => void submit(pending, asked.settled, true)}
+                />
             )}
             {outside !== null && asked === null && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}

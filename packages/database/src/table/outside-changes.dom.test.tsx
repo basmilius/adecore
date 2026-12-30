@@ -4,6 +4,7 @@ import {
     byLabel,
     byText,
     click,
+    contextMenu,
     clientOver,
     doubleClick,
     find,
@@ -522,6 +523,26 @@ describe('a table that changes outside the view', () => {
             expect(applied()).toEqual([]);
         });
 
+        test('shows no conflict that was found while the table changed once more', async () => {
+            let checks = 0;
+            await rowsChanged();
+
+            recorded.respond('cell', ({ key }) => {
+                checks += key.id === 1 ? 1 : 0;
+                client.notifyRowsChange({ ...here, by });
+
+                return { value: key.id === 1 ? `Theirs ${checks}` : 'Linus' };
+            });
+
+            await submit();
+            await waitFor(() => expect(byText('button', 'Overwrite')).toBeDefined());
+            expect(checks).toBe(3);
+            expect(page()).not.toContain('Theirs');
+            expect(findAll('button').some((button) => button.textContent === 'Use theirs')).toBe(false);
+            expect(cellWith('Mine')).toBeDefined();
+            expect(applied()).toEqual([]);
+        });
+
         describe('of a table that never stops changing', () => {
             let checks = 0;
 
@@ -548,7 +569,7 @@ describe('a table that changes outside the view', () => {
             test('is kept after three checks, and nothing is sent', () => {
                 expect(checks).toBe(3);
                 expect(applied()).toEqual([]);
-                expect(page()).toContain('Nothing was saved. The table keeps changing.');
+                expect(page()).toContain('Nothing was saved. The table keeps changing. Overwrite saves all your edits over newer ones.');
                 expect(cellWith('Mine')).toBeDefined();
                 expect(cellWith('Also mine')).toBeDefined();
             });
@@ -565,6 +586,16 @@ describe('a table that changes outside the view', () => {
                 await waitFor(() => expect(applied()).toHaveLength(1));
                 expect(applied()[0]).toHaveLength(2);
                 expect(checks).toBe(3);
+            });
+
+            test('is told that Overwrite deletes a row too', async () => {
+                await contextMenu(findAll('[role=rowheader]').at(-1)!);
+                await click(byText('[role=menuitem]', /^Delete row/));
+                await submit();
+                await waitFor(() => expect(page()).toContain('Overwrite saves all your edits over newer ones and deletes 1 row.'));
+                await click(byText('button', 'Overwrite'));
+                await waitFor(() => expect(applied()).toHaveLength(1));
+                expect(applied()[0]!.map((change) => change.kind)).toEqual(['update', 'delete']);
             });
 
             test('is asked about no more once the edits are other ones', async () => {
