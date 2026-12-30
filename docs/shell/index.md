@@ -10,6 +10,7 @@
 - Paints each window in the page's theme, with native window controls off macOS.
 - Serves the built page from a scheme of its own, such as `app://app`, with a real origin.
 - Decides where the page may navigate, which links may leave for the system browser and which IPC sender is the app.
+- Reads the `PATH` of the person's login shell, so an app opened from the Dock finds the tools a terminal finds.
 - Shares the shapes that cross IPC with the preload and the page through `@adecore/shell/bridge`.
 
 ## What it leaves to the app
@@ -28,6 +29,7 @@ Electron and electron-updater are optional peers, imported as types only. Every 
 - [Theme](/shell/theme) covers the page's theme on the window, its controls and Chromium.
 - [App scheme](/shell/app-scheme) covers the page served from a scheme of its own.
 - [Navigation and links](/shell/navigation) and [IPC and senders](/shell/ipc) cover where the page may go and who may speak for it.
+- [Login path](/shell/login-path) covers the `PATH` an app opened from the Dock misses.
 - [Bridge](/shell/bridge) covers the shapes a preload and the page share with the main process.
 - [Reference](/shell/reference) lists the options of every factory and every export.
 

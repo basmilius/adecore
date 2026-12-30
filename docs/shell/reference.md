@@ -66,6 +66,19 @@ The `WindowState` it returns has `bounds(key, fallback?)`, `track(key, window)`,
 
 The `Theme` it returns has `apply(state)`, `current()`, `windowOptions()`, `windowControls(window)`, `followWindowControls(window, send)` and `placeWindowControls(window, offset)`, which take a `ControlsWindow`.
 
+### `LoginPathOptions`
+
+| Option | Type | |
+| --- | --- | --- |
+| `storage` | `WindowStateStorage` | Where the last answer lives, such as `fileStorage(path)`. |
+| `shell` | `string`, optional | The login shell. `$SHELL` by default. |
+| `platform` | `NodeJS.Platform`, optional | `process.platform` by default. |
+| `timeoutMs` | `number`, optional | How long the shell gets to answer. `15000` by default. |
+| `spawn` | `(shell, args) => ChildProcess`, optional | Starts the shell, for tests. |
+| `setTimeout`, `clearTimeout` | optional | The timer of the timeout, for tests. |
+
+`loadLoginPath` returns the `PATH` as a `string`, or `null`.
+
 ### Menu options
 
 | `MenuTemplateOptions` | |
