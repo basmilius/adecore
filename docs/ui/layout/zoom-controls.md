@@ -8,7 +8,7 @@ import { ZoomControls } from '@adecore/ui';
 
 <Demo src="layout/zoom-controls" />
 
-The buttons step 10 percent on the rounded readout, so plus and minus return where they started. The readout opens a menu of presets and a fit row. You hold and clamp the zoom; `1` is 100%.
+The buttons step 10 percent on the rounded readout, so plus and minus return where they started. The readout opens a menu of presets and a fit row. You hold and clamp the zoom; `1` is 100%. [`useCameraWheel`](/ui/hooks/use-camera-wheel) gives the same zoom to the wheel and a trackpad.
 
 `selection` adds a row that zooms to the selection. Set `enabled: false` while nothing is selected; the row stays, disabled.
 
