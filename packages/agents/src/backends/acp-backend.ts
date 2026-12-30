@@ -304,12 +304,10 @@ function mcpNameClash(servers: readonly ChatMcpServer[]): [string, string] | nul
 }
 
 /*
- * One ACP agent process on JSON-RPC over stdio. `start` runs `initialize` and opens the session
- * (new, or the chat's own resumed or loaded), sets the mode and the model, and only then takes a turn.
- * A turn is one `session/prompt` request and ends on its response, or for Copilot on its root agent's
- * `assistant.idle` while the response is still held (`foreground`). An agent that answers `initialize`
- * with version 2 has its frames turned into those of version 1 first (`AcpV2Sessions`), and its turn
- * ends when its session goes idle. The client advertises no file
+ * One ACP agent process on JSON-RPC over stdio. A turn is one `session/prompt` request and ends on its
+ * response, or for Copilot on its root agent's `assistant.idle` while the response is still held
+ * (`foreground`). The frames of an agent on version 2 are turned into those of version 1 first
+ * (`AcpV2Sessions`), and its turn ends when its session goes idle. The client advertises no file
  * system and no terminal, so the agent works with its own tools.
  */
 class AcpBackend implements ChatBackend {

@@ -33,10 +33,9 @@ function DiffHead({ chip, described, children }: { chip: ReactNode; described: b
 }
 
 /*
- * The change of one file as the host read it from git, up to the edges of the card, under the chip a closed Diff is.
- * A card that is only this change names the file and counts its lines in its own head, so the chip goes. The block
- * shows the first `UI_DIFF_LINES` lines; past them, or where the host cut the patch itself, a button opens the whole
- * change as the chip does.
+ * The change of one file as the host read it from git. A card that is only this change names the file and counts its
+ * lines in its own head, so the chip goes. Past `UI_DIFF_LINES` lines, or where the host cut the patch itself, a
+ * button opens the whole change.
  */
 function OpenDiff({
     nodeId,

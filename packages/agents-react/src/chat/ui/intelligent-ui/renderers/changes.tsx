@@ -19,10 +19,9 @@ export function ChangesRenderer({ node, children }: UiRendererProps<UiProps<'Cha
 }
 
 /*
- * One changed file as a row that opens its diff the way a Diff chip does, once the host says it can. Until
- * then, and for a file it cannot open, the row is text with the reason on its path. The note stands under
- * the row, outside the button, since its prose may hold a link of its own. Only a file that is not simply
- * changed says so.
+ * One changed file as a row that opens its diff once the host says it can. Until then, and for a file it
+ * cannot open, the row is text with the reason on its path. The note stands outside the button, since its
+ * prose may hold a link of its own.
  */
 export function ChangeRenderer({ node, children, context }: UiRendererProps<UiProps<'Change'>>) {
     const { t } = useTranslation('agent-chat');

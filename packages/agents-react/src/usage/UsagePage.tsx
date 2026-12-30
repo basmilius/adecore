@@ -53,9 +53,9 @@ function HostAgents() {
 const lastAsked = new Map<string, string>();
 
 /*
- * Asks the host on screen for the period that is up, keeps the answer under the key of the question
- * it answers, and tells the host to keep scanning while the page is here. Answers can cross, so one to
- * a question before the last, or its failure, is dropped.
+ * Keeps the answer under the key of the question it answers, and tells the host to keep scanning while
+ * the page is here. Answers can cross, so one to a question before the last, or its failure, is
+ * dropped.
  */
 function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeriod, account: string | null): () => void {
     useEffect(() => {

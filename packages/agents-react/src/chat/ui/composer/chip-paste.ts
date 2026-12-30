@@ -248,10 +248,9 @@ export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): Clipboa
 }
 
 /*
- * A paste of copied pills into the draft they came from: each label whose file the draft holds, or
- * held until a cut took it, is a pill of that file again, so a copy names it twice and a cut moves
- * it. A label whose file is gone, or no longer fits, stays the text it is, and a quote is one again. Null when
- * the paste is plain text here.
+ * A paste of copied pills into the draft they came from: each label whose file the draft holds, or held until
+ * a cut took it, is a pill of that file again, and a quote is one again. A label whose file is gone, or no
+ * longer fits, stays the text it is. Null when the paste is plain text here.
  */
 export function pastePills(state: EditorState, clip: ClipboardPills): TransactionSpec | null {
     const { uploads, bin } = imagesOf(state);

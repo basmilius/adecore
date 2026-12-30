@@ -356,10 +356,9 @@ function cellLook(column: UiTableColumn): string {
 }
 
 /*
- * Rows under a sticky head, scrolling inside 320px and sideways when wider than the column. Rows
- * arrive one by one while the block streams, without animation; past fifty a person asks for the rest.
- * A head sorts by its column, from the order `sort` asked for until a person picks one. A note stands under the
- * first cell of its row, and the total stays the last row whatever the order.
+ * Rows under a sticky head. They arrive one by one while the block streams, without animation; past fifty a
+ * person asks for the rest. `sort` gives the order until a person picks a column, and the total stays the last
+ * row whatever the order.
  */
 export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'>>) {
     const { t } = useTranslation('agent-chat');

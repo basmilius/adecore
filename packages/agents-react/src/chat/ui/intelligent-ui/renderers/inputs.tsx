@@ -161,11 +161,7 @@ const DEFAULT_MAX_LENGTH = 256;
 /* The count under a field appears once the field is this full, and never nags before. */
 const COUNT_FROM = 0.8;
 
-/*
- * A line of text, or with `multiline` a few lines that grow with what is typed. The field stops taking characters
- * at its limit. Nothing here binds a key or submits on Enter, so the value
- * reaches the agent only through a Choice.
- */
+/* Nothing here binds a key or submits on Enter, so the value reaches the agent only through a Choice. */
 export function TextFieldRenderer({ node, children, context }: UiRendererProps<UiProps<'TextField'>>) {
     const { t } = useTranslation('agent-chat');
     const id = useId();
@@ -225,9 +221,9 @@ function typedNumber(text: string, min: number | undefined, max: number | undefi
 }
 
 /*
- * A number a person types, with the unit inside the field at the end. What is typed stays in
- * the field while it has the focus, and reaches the local state only as a number inside the range, so a
- * half-typed or refused value never leaves the block. Leaving the field puts the last good number back.
+ * What is typed stays in the field while it has the focus, and reaches the local state only as a number
+ * inside the range, so a half-typed or refused value never leaves the block. Leaving the field puts the
+ * last good number back.
  */
 export function NumberFieldRenderer({ node, children, context }: UiRendererProps<UiProps<'NumberField'>>) {
     const { t } = useTranslation('agent-chat');

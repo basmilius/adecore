@@ -242,9 +242,9 @@ function useFold(context: UiRenderContext | undefined): [boolean, (folded: boole
 }
 
 /*
- * One block as a card: its Summary is the head, a hairline divides the parts and the choices are its foot. Words,
- * links and pictures alone stand in the reply without a card. The group is named by its head and busy while it
- * streams, but never live: reading out every compile would be noise. Until the first node a skeleton stands in.
+ * One block as a card, with its Summary as the head and its choices as the foot. Words, links and pictures alone
+ * stand in the reply without a card. The group is busy while it streams, but never live: reading out every
+ * compile would be noise.
  */
 export function UiBlockFrame({ nodes, phase, draw, context, bare = false, children, className, ...footer }: UiBlockFrameProps) {
     const { t } = useTranslation('agent-chat');

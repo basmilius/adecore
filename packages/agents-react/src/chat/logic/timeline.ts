@@ -55,9 +55,9 @@ function shownRows(rows: TimelineRow[], options: TimelineOptions): TimelineRow[]
 }
 
 /*
- * A turn runs in two rhythms. The tool lines are a list and read as one when they sit tight
- * against each other; prose and cards are blocks and need room around them, also from each other, so
- * an answer never looks glued to the call above it and two cards never touch.
+ * Tool lines are a list and read as one when they sit tight against each other. Prose and cards are
+ * blocks and need room around them, also from each other, so an answer never looks glued to the call
+ * above it.
  */
 const BLOCK_KINDS = new Set<TimelineRow['kind']>(['assistant', 'report', 'message', 'sent', 'work-card', 'changed-files', 'todos', 'app-card', 'visual']);
 

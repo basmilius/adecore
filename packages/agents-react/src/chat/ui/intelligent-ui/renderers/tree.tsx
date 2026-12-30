@@ -51,9 +51,9 @@ export function BranchRenderer({ node, children, context }: UiRendererProps<UiPr
 }
 
 /*
- * Named by its children, or by its file without them. With a path the host can open, the name opens it
- * as a File link does; one it cannot stays the same text, since a tree shows a structure before it links.
- * The tone colors the detail, which says what is up with the leaf, and the name only where there is none.
+ * With a path the host can open, the name opens it as a File link does; one it cannot stays the same
+ * text, since a tree shows a structure before it links. The tone colors the detail, which says what is up
+ * with the leaf, and the name only where there is none.
  */
 export function LeafRenderer({ node, children, context }: UiRendererProps<UiProps<'Leaf'>>) {
     const { t } = useTranslation('agent-chat');

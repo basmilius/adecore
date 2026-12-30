@@ -219,9 +219,8 @@ export function StepsRenderer({ node, children }: UiRendererProps<UiProps<'Steps
 }
 
 /*
- * The state as an icon on the rail, the label, and under it the detail and what makes the step done. A step that
- * failed, was skipped or runs without a word on it says its state in sight; every other one says it to a screen
- * reader. A running step spins only while the block is live; in a quiet block it is a still dot.
+ * A step that failed, was skipped or runs without a word on it says its state in sight; every other one says it
+ * to a screen reader. A running step spins only while the block is live; in a quiet block it is a still dot.
  */
 export function StepRenderer({ node, children, context }: UiRendererProps<UiProps<'Step'>>) {
     const { t } = useTranslation('agent-chat');

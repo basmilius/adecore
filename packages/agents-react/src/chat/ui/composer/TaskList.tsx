@@ -155,10 +155,7 @@ interface TaskListProps {
     onEdit(message: ChatQueuedMessage): void;
 }
 
-/*
- * The tasks of a chat in the top of its composer: what went out and how it ended, what runs, and what
- * waits for it, each with a way to move it, send it now, edit it or drop it. Folded it is one line.
- */
+/* The tasks of a chat in the top of its composer: what went out, what runs and what waits for it. Folded it is one line. */
 export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskListProps) {
     const { t } = useTranslation('agent-chat');
     const scope = useChatScope();

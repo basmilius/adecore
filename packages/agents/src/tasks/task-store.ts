@@ -15,10 +15,9 @@ export interface TaskEvent {
 type TaskSink = (event: TaskEvent) => void;
 
 /*
- * What a chat asked of other agents, one file per task under `<dataDir>/tasks`, beside the lineage and
- * for the same reason: an agent with a shell in the project folder can rewrite the project's files,
- * and waking the parent is a promise the host keeps. A settled task stays until its parent leaves the
- * project, so the parent can still list what came of it.
+ * What a chat asked of other agents, one file per task under `<dataDir>/tasks` and not in the project
+ * folder, whose files an agent with a shell can rewrite. A settled task stays until its parent leaves
+ * the project, so the parent can still list what came of it.
  */
 export class TaskStore {
     readonly dir: string;

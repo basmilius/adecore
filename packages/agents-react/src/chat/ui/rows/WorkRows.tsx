@@ -498,10 +498,7 @@ interface WorkGroupRowProps {
     onToggle(): void;
 }
 
-/*
- * A run of calls as one line, "4 files, 2 searches"; opening it lists every call. The thought that led to them comes first
- * where there is one, and the count follows it. While a call runs the line says which and for how long, in the same place.
- */
+/* A run of calls as one line, "4 files, 2 searches"; opening it lists every call. While a call runs the line says which and for how long, in the same place. */
 export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, onToggle }: WorkGroupRowProps) {
     const { t } = useTranslation('agent-chat');
     const failed = tools.filter(toolFailed).length;

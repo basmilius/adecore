@@ -166,11 +166,11 @@ interface ChangedFilesRowProps {
 }
 
 /*
- * The files a settled turn changed, as a card; each file opens its diff in place. The host's
- * checkpoint diff comes first (the working tree against the tree the turn started from), then the
- * unified diffs the CLI reported, then the before and after of its own edits. A turn that has a
- * checkpoint but no stored diff asks the host for one.
- * A diff the thread keeps only the first files of (`heldBack`) asks for the whole when a person does.
+ * The files a settled turn changed, as a card. The host's checkpoint diff comes first (the working
+ * tree against the tree the turn started from), then the unified diffs the CLI reported, then the
+ * before and after of its own edits. A turn that has a checkpoint but no stored diff asks the host
+ * for one. A diff the thread keeps only the first files of (`heldBack`) asks for the whole when a
+ * person does.
  */
 export function ChangedFilesRow({ tools, diff, checkpoint, baseMoved, chatId, turnId, heldBack = false }: ChangedFilesRowProps) {
     const [open, setOpen] = useState<Record<string, boolean>>({});

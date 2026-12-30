@@ -28,11 +28,7 @@ function languageOfFile(path: string): string | undefined {
     return /\.([A-Za-z\d]+)$/.exec(path)?.[1]?.toLowerCase();
 }
 
-/*
- * Plain text in the same measure until the node closes, so highlighting never makes it jump. The code reaches the
- * edges of the card; its header names the file, which opens at `start` once the host checked it, or else the language,
- * and holds the button to copy.
- */
+/* Plain text in the same measure until the node closes, so highlighting never makes it jump. */
 export function CodeBlockRenderer({ node, context }: UiRendererProps<UiProps<'CodeBlock'>>) {
     const { language, file, start, highlight } = node.props;
     const filed = file !== undefined && file !== '';
