@@ -78,7 +78,8 @@ async function send({ status, headers, body }: Response, response: ServerRespons
     }
 
     response.flushHeaders();
-    await pipeline(Readable.fromWeb(body as NodeReadableStream), response);
+    // A consumer that compiles this source with the DOM types has another `ReadableStream` than Node's, for the same object.
+    await pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), response);
 }
 
 /**
