@@ -973,7 +973,7 @@ export class ChatCore {
 
             throw new AccountError(
                 'account-incompatible',
-                `This conversation is kept by the account '${this.accountLabel(kind, from)}', which '${label}' cannot read. Fork the chat to go on under '${label}'.`
+                `This conversation is kept by the account '${this.accountLabel(kind, from)}', which '${label}' cannot read. Fork the chat to continue on '${label}'.`
             );
         }
 

@@ -130,7 +130,7 @@ describe('the frame of a block', () => {
     test('takes its name and total from the one component it is about, and folds the rest under them', () => {
         const checks = markup('<Checks><Check>Types</Check><Check done={false}>Windows</Check></Checks>');
         expect(checks).toContain('role="group" aria-label="Checked"');
-        expect(checks).toContain('>1 done, 1 not</span>');
+        expect(checks).toContain('>1 done, 1 not done</span>');
         expect(checks).toMatch(/<button type="button" aria-label="Checked" aria-expanded="true"/);
 
         // Two of them share no name, so the card stands without a head.
@@ -141,8 +141,8 @@ describe('the frame of a block', () => {
 
     test('a badge says where the block stands, so the head leaves the totals out', () => {
         const checks = '<Checks><Check>One</Check><Check done={false}>Two</Check></Checks>';
-        expect(markup(`<Summary>Release</Summary>${checks}`)).toContain('1 done, 1 not');
-        expect(markup(`<Summary badge="Halfway">Release</Summary>${checks}`)).not.toContain('1 done, 1 not');
+        expect(markup(`<Summary>Release</Summary>${checks}`)).toContain('1 done, 1 not done');
+        expect(markup(`<Summary badge="Halfway">Release</Summary>${checks}`)).not.toContain('1 done, 1 not done');
     });
 
     test('in a card of the host it has no border, no name and no fold of its own', () => {

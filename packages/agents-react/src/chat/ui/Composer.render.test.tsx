@@ -539,7 +539,7 @@ describe('sending', () => {
 });
 
 describe('replying per point', () => {
-    const NOTICE = '1 point has no answer and stays out. Enter again to send.';
+    const NOTICE = '1 point has no answer. Send again to leave it out.';
 
     const withPoints = async (options: Options = {}, points = ['One', 'Two']): Promise<Mounted> => {
         const composer = await mount(options);
