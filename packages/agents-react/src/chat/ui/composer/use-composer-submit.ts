@@ -218,7 +218,7 @@ export function useComposerSubmit({
         // The one way out: pills leave as the wire's labels, with the pictures they name first.
         const { text, attachments, quotes } = outgoingMessage(draft);
         // A question names nothing the person picked, and one without an answer is not sent.
-        const { references, ...named } = promptPicks({ ...draft, text, quotes, skills: menus.pickedSkills }, menus.referables);
+        const { references, ...named } = promptPicks({ ...draft, skills: menus.pickedSkills }, menus.referables);
 
         send(
             text,

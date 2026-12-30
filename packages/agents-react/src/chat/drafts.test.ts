@@ -23,7 +23,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
-import { presentMentions, presentReferences } from './mentions';
+import { chipRanges, presentMentions, presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -251,6 +251,60 @@ describe('a queued message taken back to edit', () => {
 
         expect(draft.referenceNames).toEqual({ one: 'A', two: 'A 802' });
         // One reading looks for each of the two names from each of the 800 places.
+        expect(count).toBeLessThan(20_000);
+    });
+
+    test('numbers a name that would make a file mention of the other draft swallow it', () => {
+        const above = {
+            ...EMPTY_DRAFT,
+            text: 'see #Plan and @docs #Plan.md',
+            mentions: ['docs #Plan.md'],
+            references: ['view-a'],
+            referenceNames: { 'view-a': 'Plan' }
+        };
+
+        const below = { ...EMPTY_DRAFT, text: 'see @docs #Old.md', mentions: ['docs'], references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const { draft } = joinDrafts(above, below);
+
+        expect(draft.text).toBe('see #Plan 2 and @docs #Plan.md\n\nsee @docs #Plan 2.md');
+        expect(draft.referenceNames).toEqual({ 'view-a': 'Plan 2' });
+
+        const chips = chipRanges(draft.text, draft.mentions, [], [], [{ id: 'view-a', name: 'Plan 2' }]);
+        expect(chips.map(({ value }) => value)).toEqual(['view-a', 'docs #Plan.md', 'docs', 'view-a']);
+    });
+
+    test('ends where no number keeps a name out of a file mention', () => {
+        const above = { ...EMPTY_DRAFT, text: 'see #Plan', mentions: ['docs #Plan'], references: ['view-a'], referenceNames: { 'view-a': 'Plan' } };
+        const below = { ...EMPTY_DRAFT, text: '@docs #Old', mentions: ['docs'], references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const { draft } = joinDrafts(above, below);
+        const name = draft.referenceNames!['view-a']!;
+
+        expect(draft.text).toBe(`see #${name}\n\n@docs #${name}`);
+        expect(presentReferences(draft.text, ['view-a'], [{ id: 'view-a', name }])).toEqual(['view-a']);
+    });
+
+    test('renames no word of indented code', () => {
+        const above = { ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } };
+        const below = { ...EMPTY_DRAFT, text: 'see #Plan 2:\n\n    echo #Plan 2', references: ['two'], referenceNames: { two: 'Plan 2' } };
+
+        expect(joinDrafts(above, below).draft.text).toBe('#Plan 2 weeks\n\nsee #Plan 2 2:\n\n    echo #Plan 2');
+    });
+
+    test('looks for a name in code once, however many other names stand between', () => {
+        const above = {
+            ...EMPTY_DRAFT,
+            text: Array.from({ length: 1600 }, () => '#A `echo #B now`').join('\n'),
+            references: ['one'],
+            referenceNames: { one: 'A' }
+        };
+
+        const below = { ...EMPTY_DRAFT, text: 'see #B', references: ['two'], referenceNames: { two: 'B' } };
+        const searches = spyOn(String.prototype, 'indexOf');
+        const { draft } = joinDrafts(above, below);
+        const count = searches.mock.calls.length;
+        searches.mockRestore();
+
+        expect(draft.referenceNames).toEqual({ one: 'A', two: 'B' });
         expect(count).toBeLessThan(20_000);
     });
 

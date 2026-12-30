@@ -34,6 +34,7 @@ import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
 import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
+import { uploadKey } from '../image-refs';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
 import { renderTracker } from '../render-harness.fixture.test';
@@ -895,6 +896,41 @@ describe('# references', () => {
                 references: ['view-sketch'],
                 referenceNames: { 'view-q3': 'Research Q3', 'view-sketch': 'Sketch' }
             }
+        });
+    });
+
+    test('the send carries only the references the box draws', async () => {
+        const image = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const text = 'see #Plan [image] and @docs #Plan 2.md, not `#Sketch`';
+        const from = text.indexOf('[image]');
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text,
+            mentions: ['docs #Plan 2.md'],
+            attachments: [image],
+            imageRefs: [{ from, to: from + '[image]'.length, key: uploadKey(image) }],
+            chats: ['chat-gone'],
+            references: ['view-plan', 'view-label', 'view-two', 'view-sketch'],
+            referenceNames: {
+                'view-plan': 'Plan',
+                'view-label': 'Plan [Image #1]',
+                'view-two': 'Plan 2',
+                'view-sketch': 'Sketch',
+                'chat-gone': 'Plan 2.md'
+            }
+        });
+
+        const composer = await mount({ host: { useReferables: () => referables } });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text: 'see #Plan [Image #1] and @docs #Plan 2.md, not `#Sketch`' });
+        expect(composer.sent[0]!.extras).toMatchObject({
+            mentions: ['docs #Plan 2.md'],
+            chats: [],
+            references: ['view-plan'],
+            referenceNames: { 'view-plan': 'Plan' }
         });
     });
 

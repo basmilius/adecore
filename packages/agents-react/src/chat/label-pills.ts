@@ -8,10 +8,16 @@ export const composerMarkdown = parser.configure([Strikethrough, Table]);
 export interface CodeRange {
     from: number;
     to: number;
-    kind: 'inline' | 'fence';
+    kind: 'inline' | 'fence' | 'indented';
 }
 
-/* The code spans and fenced blocks of a text in the composer's grammar, between `from` and `to`. */
+const CODE_KINDS: ReadonlyMap<string, CodeRange['kind']> = new Map([
+    ['InlineCode', 'inline'],
+    ['FencedCode', 'fence'],
+    ['CodeBlock', 'indented']
+]);
+
+/* The code spans, fenced blocks and indented blocks of a text in the composer's grammar, between `from` and `to`. */
 export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[] {
     const found: CodeRange[] = [];
 
@@ -19,8 +25,10 @@ export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[
         from,
         to,
         enter: (node) => {
-            if (node.name === 'InlineCode' || node.name === 'FencedCode') {
-                found.push({ from: node.from, to: node.to, kind: node.name === 'InlineCode' ? 'inline' : 'fence' });
+            const kind = CODE_KINDS.get(node.name);
+
+            if (kind !== undefined) {
+                found.push({ from: node.from, to: node.to, kind });
 
                 return false;
             }

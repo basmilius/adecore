@@ -26,7 +26,7 @@ const markdownClasses = tagHighlighter([
     { tag: tags.processingInstruction, class: 'cm-md-mark' }
 ]);
 
-/* The code spans and fenced blocks between `from` and `to`, as far as the parser has got. */
+/* The code spans, fenced blocks and indented blocks between `from` and `to`, as far as the parser has got. */
 export function codeRanges(state: EditorState, from = 0, to = state.doc.length): CodeRange[] {
     return codeRangesIn(syntaxTree(state), from, to);
 }
@@ -50,7 +50,10 @@ function codeDecorations(view: EditorView): DecorationSet {
         for (const range of codeRanges(state, visible.from, visible.to)) {
             if (range.kind === 'inline') {
                 decorations.push(inlineCodeMark.range(range.from, range.to));
+            }
 
+            // An indented block reads as the prose around it: a person who indents a line rarely means code by it.
+            if (range.kind !== 'fence') {
                 continue;
             }
 
