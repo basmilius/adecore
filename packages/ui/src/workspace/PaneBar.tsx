@@ -24,14 +24,9 @@ const REST_MS = 200;
 /* Two controls and an overflow menu stand at the end of a strip of tabs; more get a bar of their own under it. */
 const CONTROLS_BESIDE_TABS = 3;
 
-/* The controls a person can reach, not counting one inside another, such as the button of a field, nor the
-   button the bar folds its actions into, which goes once they stand beside the tabs. */
+/* The controls a person can reach, not counting one inside another, such as the button of a field. */
 function countControls(element: HTMLElement): number {
     return Array.from(element.querySelectorAll(CONTROLS)).filter((control) => {
-        if (control.hasAttribute('data-pane-fold')) {
-            return false;
-        }
-
         const outer = control.parentElement?.closest(CONTROLS);
 
         return outer === null || outer === undefined || !element.contains(outer);

@@ -371,18 +371,6 @@ describe('PaneBar that folds', () => {
         expect(document.querySelector('[data-pane-actions]')).toBeNull();
     });
 
-    test('does not count its own overflow button against the room beside the tabs', async () => {
-        const tabbed = (count: number): ReactNode => <PaneBar title="Tabs" tabs actions={controls(count)} moreActionsLabel="More" />;
-
-        width = 200;
-        await show(tabbed(4));
-        expect(more()).not.toBeNull();
-
-        await show(tabbed(3));
-        expect(document.querySelector('[data-pane-actions]')).toBeNull();
-        expect(more()).toBeNull();
-    });
-
     test('unfolds once its actions stay empty', async () => {
         await show(<SlottedPane count={2} tabs={false} />);
         await resize(290);
