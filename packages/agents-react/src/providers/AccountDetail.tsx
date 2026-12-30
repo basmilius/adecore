@@ -116,7 +116,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                 title={name}
                 subtitle={
                     <>
-                        <CliMark kind={provider.kind} size={12} className="text-text-muted" />
+                        <CliMark kind={provider.kind} size={12} className="text-text-muted" decorative />
                         {t('account.kind', { provider: provider.name })}
                     </>
                 }

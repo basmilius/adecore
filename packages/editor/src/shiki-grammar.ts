@@ -1,3 +1,4 @@
+import { escapeRegExp } from '@adecore/utils/text';
 import type { GrammarState, Highlighter } from 'shiki';
 import { documentLanguageOf, loadDocumentLanguage } from './php-html.ts';
 import { scopeColorsOf, type ThemeRule } from './theme-scopes.ts';
@@ -134,7 +135,7 @@ function embedIndex(grammar: string): Promise<EmbeddedIndex> {
         } else if (grammar === 'vue' || grammar === 'svelte' || grammar === 'astro') {
             matcher = /\blang\s*=\s*["']([\w#+.-]+)["']/gi;
         } else {
-            const alternatives = [...names.keys()].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+            const alternatives = [...names.keys()].map(escapeRegExp).join('|');
             matcher = new RegExp(`(?<![\\w-])(${alternatives})(?![\\w-])`, 'gi');
         }
 

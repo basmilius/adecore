@@ -11,7 +11,7 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { isChatImage, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
+import { isChatImage, messageParts, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
 import { Button, Icon, IconButton, messageOf, MiddleTruncate, Spinner, Tooltip, useTickingText } from '@adecore/ui';
 import { formatAgo, formatClock, formatElapsedShort, formatMoment, formatNumber, formatTokens, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
@@ -66,9 +66,7 @@ import { stripMarkdown } from '../../logic/timeline-copy';
 import { toolEntry } from '../../logic/tool-catalog';
 import { toolLine, toolStartedAt, toolSummaryIsPath } from '../../logic/tools';
 import { presentReferences } from '../../mentions';
-import { splitQuote } from '../../quote';
 import { useStopTask } from '../../stop-task';
-import { jumpToTimelineItem } from '../../timeline-scroll';
 import { copySelectionWithChips } from '../chip-clipboard';
 import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { useOpenForFind } from '../find-reveal';
@@ -88,6 +86,7 @@ import { useReferenceLookup } from '../thread-references';
 import { Elapsed } from '../WorkflowAgentLine';
 import { Line, LineChevron } from './Line';
 import { CARD_FILL, CARD_FRAME, CARD_HEAD, LINE_BODY, LINE_NAME, LINE_SIDE } from './line-look';
+import { QuotedMessage } from './QuotedMessage';
 import { ToolBody } from './WorkRows';
 
 // A long prompt folds so the answer stays in view; the reader can open it.
@@ -203,6 +202,8 @@ function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: C
 interface UserRowProps {
     chatId: string;
     item: ChatUserItem;
+    /* The agent does not have the message yet, so its bubble is an outline. */
+    pending?: boolean;
 }
 
 /* An attachment the text of a message names, with the number its label has and how often the text names it. */
@@ -332,10 +333,16 @@ function namedAttachments(item: ChatUserItem): Named[] {
     });
 }
 
-export function UserRow({ chatId, item }: UserRowProps) {
+export function UserRow({ chatId, item, pending = false }: UserRowProps) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
-    const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
+    const parts = messageParts(item.text, item.quotes);
+    // A question is short already, so only what the person wrote themselves folds a message.
+    const own = parts
+        .map((part) => (part.kind === 'text' ? part : part.quote.answer))
+        .map((range) => (range === undefined ? '' : item.text.slice(range.from, range.to)))
+        .join('\n');
+    const long = own.split('\n').length > USER_FOLD_LINES || own.length > USER_FOLD_CHARS;
     const attachments = item.attachments ?? [];
     const named = namedAttachments(item);
     const [lit, setLit] = useState(NOTHING_LIT);
@@ -357,32 +364,30 @@ export function UserRow({ chatId, item }: UserRowProps) {
     // Undefined for a kind the text names none of, which the text is then not searched for.
     const pictures = named.some((entry) => entry.kind === 'image') ? named.filter((entry) => entry.kind === 'image').map(pillOf) : undefined;
     const files = named.some((entry) => entry.kind === 'file') ? named.filter((entry) => entry.kind === 'file').map(pillOf) : undefined;
-    const [missing, setMissing] = useState(false);
-    const { keyOf } = useChatScope();
     const lookup = useReferenceLookup(chatId);
     const referenced = [...(item.chats ?? []), ...(item.references ?? [])];
     const references = messageReferenceTokens(item, lookup.items);
     // A chat attached before `#` existed, or a view renamed since a message that kept no names, is not in the text; it stands beside it.
-    const placed = presentReferences(item.text, referenced, references);
+    const placed = presentReferences(own, referenced, references);
     const beside = referenced.filter((id) => !placed.includes(id));
     useOpenForFind(item.id, 'text', setOpen);
-    // A quote only leads somewhere when the message still opens with the blockquote it was sent with.
-    const quoted = item.quoteSource === undefined ? null : splitQuote(item.text);
-    const source = item.quoteSource?.itemId;
 
-    function goToSource(): void {
-        if (source !== undefined) {
-            setMissing(false);
-            jumpToTimelineItem(keyOf(chatId), source, { flash: true, onMissing: () => setMissing(true) });
-        }
-    }
+    const draw = (text: string): ReactNode => (
+        <MessageMarkdown text={text} mentions={item.mentions} skills={item.skills} references={references} pictures={pictures} files={files} />
+    );
 
     return (
         <ReferenceLookupContext value={lookup}>
             <div data-find-item={item.id} className="flex flex-col items-end" onCopy={(e) => copySelectionWithChips(e.nativeEvent)}>
                 <MessageHeading>{t('rows.user.heading')}</MessageHeading>
                 {attachments.length > 0 && (
-                    <div className="mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5">
+                    <div
+                        className={clsx(
+                            'mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5',
+                            // Without words there is no bubble to say it, and an outline takes no room from the files.
+                            pending && item.text === '' && 'rounded-xl outline-1 outline-offset-4 outline-text-muted outline-dashed'
+                        )}
+                    >
                         <ImageGroup>
                             {attachments.map((attachment) => {
                                 const entry = named.find((candidate) => candidate.attachment.id === attachment.id);
@@ -414,48 +419,18 @@ export function UserRow({ chatId, item }: UserRowProps) {
                 )}
                 {item.uiChoice !== undefined && <ChoiceLine chatId={chatId} choice={item.uiChoice} />}
                 {item.text !== '' && (
-                    <div className="relative max-w-[80%] rounded-2xl bg-surface-active px-3.5 py-2.5 text-sm wrap-anywhere text-text select-text">
+                    <div
+                        className={clsx(
+                            'relative max-w-[80%] rounded-2xl text-sm wrap-anywhere text-text select-text',
+                            // The border takes a pixel of the padding, so the words stay where they are once the bubble fills.
+                            pending ? 'border border-dashed border-text-muted px-3.25 py-2.25' : 'bg-surface-active px-3.5 py-2.5'
+                        )}
+                    >
                         <div data-find-field="text" className={clsx(long && !open && FOLD)}>
-                            {quoted !== null && source !== undefined ? (
-                                <>
-                                    {/* A div, since the quote is block markdown and a button holds none. */}
-                                    <Tooltip label={t('composer.quote.goToSource')}>
-                                        <div
-                                            role="button"
-                                            tabIndex={0}
-                                            className="mb-2 cursor-pointer rounded-sm border-l-2 border-border-strong pl-2.5 text-text-muted hover:bg-text/5 hover:text-text focus-visible:outline-2 focus-visible:outline-accent-on-surface"
-                                            onClick={goToSource}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    goToSource();
-                                                }
-                                            }}
-                                        >
-                                            <MessageMarkdown text={quoted.quote} />
-                                        </div>
-                                    </Tooltip>
-                                    {missing && <div className="mb-2 text-xs text-text-faint">{t('rows.user.quoteGone')}</div>}
-                                    {quoted.rest !== '' && (
-                                        <MessageMarkdown
-                                            text={quoted.rest}
-                                            mentions={item.mentions}
-                                            skills={item.skills}
-                                            references={references}
-                                            pictures={pictures}
-                                            files={files}
-                                        />
-                                    )}
-                                </>
+                            {parts.some((part) => part.kind === 'quote') ? (
+                                <QuotedMessage chatId={chatId} text={item.text} parts={parts} draw={draw} />
                             ) : (
-                                <MessageMarkdown
-                                    text={item.text}
-                                    mentions={item.mentions}
-                                    skills={item.skills}
-                                    references={references}
-                                    pictures={pictures}
-                                    files={files}
-                                />
+                                draw(item.text)
                             )}
                         </div>
                         {long && (
@@ -729,7 +704,7 @@ export function ReportRow({ id, text }: { id: string; text: string }) {
     useOpenForFind(id, 'text', setOpen);
 
     return (
-        <div data-find-item={id} className={clsx(CARD_FRAME, 'mb-2')}>
+        <div data-find-item={id} className={CARD_FRAME}>
             <MessageHeading>{t('rows.report.heading')}</MessageHeading>
             <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
                 <span className={ROW_GUTTER}>
@@ -915,9 +890,8 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
 }
 
 /*
- * What the model thought before it answered, folded away once the answer starts, because the thought is
- * worth a glance and rarely worth reading twice: its line is the heading or the first sentence it opens
- * with, and opening that adds the rest as Markdown.
+ * What the model thought before it answered, folded away once the answer starts, because it is worth a
+ * glance and rarely worth reading twice. Its line is the heading or the first sentence it opens with.
  */
 export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: ChatThinkingItem }) {
     const { t } = useTranslation('agent-chat');
@@ -982,9 +956,9 @@ interface NoteRowProps {
 }
 
 /*
- * A line from the machine in the thread. A note of more than one line (a summary a fork sent back)
- * shows its first line and folds the rest open as markdown; one that came from a fork leads to it. One the
- * person can do something about, a login that no longer works, is a card with a button.
+ * A line from the machine in the thread. A note of more than one line (a summary a fork sent back) folds
+ * the rest open as markdown. One the person can do something about, a login that no longer works, is a
+ * card with a button.
  */
 export function NoteRow({ id, level, text, from, said, at, chatId, stops, signIn }: NoteRowProps) {
     const { saidBy } = useChatHost();

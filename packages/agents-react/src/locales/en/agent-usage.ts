@@ -92,7 +92,7 @@ export default {
     empty: {
         noTranscripts: 'No Claude or Codex chats found on this machine yet.',
         noUsage: 'No usage yet.',
-        period: 'No activity in this window.',
+        period: 'No activity in this period.',
         failed: 'Could not read usage. Scan again.'
     },
     agents: {

@@ -78,8 +78,7 @@ function chipFace(target: UiLinkTarget, link: UiLink): { face: ReactNode; hint: 
 }
 
 /*
- * A resource of the host as a chip, with the look a mention has in a message; a node is neutral, as a `#` is there,
- * and what it is doing stands beside it. The host says whether it can open the target; one it cannot, outside the
+ * A resource of the host as a chip, with the look a mention has in a message. One the host cannot open, outside the
  * project or gone, stays mono text with the reason in a tooltip. A chip fades in, since a link reads as text until
  * the host checked it.
  */

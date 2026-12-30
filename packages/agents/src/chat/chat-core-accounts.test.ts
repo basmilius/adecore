@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAccountMap } from '@adecore/agent-contracts';
 import type { BackendHost } from '../backends/backend.ts';
+import { createAntigravityProvider } from '../providers/acp-vendors.ts';
 import { createApiChatProvider } from '../providers/api-chat-provider.ts';
 import { createClaudeProvider } from '../providers/claude-provider.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
@@ -269,6 +270,22 @@ describe('where ChatCore finds the skills of a chat', () => {
         });
 
         expect(await names(core.skillsIn('anthropic-claude-api', home))).toEqual(['on-the-api']);
+    });
+
+    test('Antigravity lists the skills in the GEMINI_HOME of the host', async () => {
+        const gemini = join(root, 'gemini');
+        await writeSkill(join(home, '.gemini'), 'at-home');
+        await writeSkill(gemini, 'moved');
+
+        core = new ChatCore({
+            providers: new ProviderRegistry({ detect: async () => ({ installed: true, version: 'test' }), providers: [createAntigravityProvider()] }),
+            store: new ChatStore(root),
+            attachments: new AttachmentStore(root),
+            env: { HOME: home, USERPROFILE: home, PATH: '/bin', GEMINI_HOME: gemini },
+            skills: new SkillIndex({ home })
+        });
+
+        expect(await names(core.skillsIn('antigravity', home))).toEqual(['moved']);
     });
 
     test('a provider whose backend runs no skills lists none, whatever lies in the folders of a CLI', async () => {

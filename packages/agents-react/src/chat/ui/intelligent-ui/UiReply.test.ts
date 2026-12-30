@@ -95,7 +95,9 @@ test('keeps headings, lists, images and raw addresses out of prose', () => {
 
 test('joins a run of text and inline nodes into one padded paragraph between the cards of the block', () => {
     const markup = drawn('Before <Tag>t</Tag> after\n<Steps><Step state="done">One</Step></Steps>\n  ');
-    expect(markup).toMatch(/<div class="wrap-break-word text-text">Before <span[^>]*>t<\/span> after\s*<\/div><\/div><div[^>]*><ol class="chat-ui-nodes/);
+    expect(markup).toMatch(
+        /<div class="wrap-break-word text-text">Before <span[^>]*>t<\/span> after\s*<\/div><\/div><div[^>]*><div><p[^>]*>1 of 1 done<\/p><ol class="chat-ui-nodes/
+    );
 });
 
 test('sets prose and cards a block gap apart and draws no part for the newline between two fences', () => {

@@ -1,13 +1,16 @@
 import { ErrorBoundary } from '@adecore/ui';
 import { useTranslation } from 'react-i18next';
+import type { ChatThreadTurn } from '../../../chat-sink';
 import type { ThreadCard } from '../../../host/host';
 import type { TimelineRow } from '../../../host/timeline-row';
 import { useChatRow, waitingRequestsOf } from '../../../state/chats';
 import { isImageGeneration } from '../../logic/generated-image';
+import { opensByItself, wokeOnItsOwn } from '../../logic/timeline';
 import type { SubagentStep } from '../../subagent-view';
 import { ChangedFilesRow } from './ChangedFilesRow';
 import { ForksRow } from './ForksRow';
 import { GeneratedImageRow } from './GeneratedImageRow';
+import { LimitRunRow } from './LimitRunRow';
 import {
     AgentTurnRow,
     ApprovalHistoryRow,
@@ -38,8 +41,8 @@ export interface RowProps {
     /* The row of the last run a card draws, for a card that shows more while it is the latest. */
     latestCard: string | null;
     toggleGroup(id: string): void;
-    /* `holds` is the group to leave open when this folds the one call that kept it so. */
-    toggleCall(id: string, holds?: string): void;
+    /* `holds` are the group and the card to leave open when this folds the one call that kept them so. */
+    toggleCall(id: string, ...holds: string[]): void;
     toggleTurn(id: string): void;
     toggleSubagent(id: string): void;
     openSubagent(toolUseId: string): void;
@@ -63,30 +66,27 @@ function AppCardRow({ card }: { card: ThreadCard }) {
 }
 
 /* Reads the tokens and the requests itself, so a tick draws this line again and not the thread. */
-function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<TimelineRow, { kind: 'working' }> }) {
+function TurnWorkingRow({ chatId, row, onOpen }: { chatId: string; row: Extract<TimelineRow, { kind: 'working' }>; onOpen?: () => void }) {
     const tokens = useChatRow(chatId, (chat) => chat?.info.thinking?.tokens);
     const waitingSince = useChatRow(chatId, (chat) => waitingRequestsOf(chat)[0]?.createdAt);
 
-    return <WorkingRow startedAt={row.startedAt} counts={row.counts} thinkingTokens={tokens} waitingSince={waitingSince} />;
+    return <WorkingRow startedAt={row.startedAt} counts={row.counts} thinkingTokens={tokens} waitingSince={waitingSince} start={row.start} onOpen={onOpen} />;
+}
+
+/* The sub-agent whose work woke a turn, opened from the line that says so. */
+function openerOf(turn: ChatThreadTurn | undefined, openSubagent: (toolUseId: string) => void): (() => void) | undefined {
+    const toolUseId = turn?.taskToolUseId;
+
+    return toolUseId ? () => openSubagent(toolUseId) : undefined;
 }
 
 /* One row of a thread, the chat's own or a subagent's read back, drawn the same way in both. */
 export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
     switch (row.kind) {
         case 'user':
-            return <UserRow chatId={chatId} item={row.item} />;
-        case 'turn-start': {
-            const toolUseId = row.turn.taskToolUseId;
-
-            return (
-                <AgentTurnRow
-                    label={row.label}
-                    wakeup={row.turn.wakeup === true || (row.turn.taskToolUseId === undefined && (row.turn.taskIds ?? row.turn.messageFrom) === undefined)}
-                    at={row.turn.createdAt}
-                    onOpen={toolUseId ? () => openSubagent(toolUseId) : undefined}
-                />
-            );
-        }
+            return <UserRow chatId={chatId} item={row.item} pending={row.delivery !== undefined} />;
+        case 'turn-start':
+            return <AgentTurnRow label={row.label} wakeup={wokeOnItsOwn(row.turn)} at={row.turn.createdAt} onOpen={openerOf(row.turn, openSubagent)} />;
         case 'assistant':
             return <AssistantRow chatId={chatId} item={row.item} />;
         case 'report':
@@ -101,7 +101,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, ...(row.holds === undefined ? [] : [row.holds])) }}
                 />
             );
         case 'work-live':
@@ -112,7 +112,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, ...(row.holds === undefined ? [] : [row.holds])) }}
                 />
             );
         case 'workflow':
@@ -123,9 +123,23 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     card={row.card}
                     items={row.items}
+                    between={row.between}
                     latest={row.id === latestCard}
                     expanded={row.expanded}
-                    onToggle={() => toggleGroup(row.id)}
+                    onToggle={() => toggleGroup(row.toggleId)}
+                    draw={(inner) => (
+                        <Row
+                            row={inner}
+                            chatId={chatId}
+                            latestCard={latestCard}
+                            toggleGroup={toggleGroup}
+                            toggleCall={(id, ...holds) => toggleCall(id, ...holds, ...(opensByItself(row.toggleId) ? [row.id] : []))}
+                            toggleTurn={toggleTurn}
+                            toggleSubagent={toggleSubagent}
+                            openSubagent={openSubagent}
+                            openConversation={openConversation}
+                        />
+                    )}
                 />
             );
         case 'work-group':
@@ -140,6 +154,8 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     onToggle={() => toggleGroup(row.toggleId)}
                 />
             );
+        case 'limit':
+            return <LimitRunRow row={row} onToggle={() => row.toggleIds.forEach(toggleGroup)} onOpenAgent={openSubagent} />;
         case 'todos':
             return <TodosRow id={row.id} todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
         case 'subagent':
@@ -152,7 +168,9 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     counts={row.counts}
                     expanded={row.expanded}
                     expandable={row.expandable}
+                    start={row.start}
                     onToggle={() => toggleTurn(row.turn.id)}
+                    onOpen={openerOf(row.start?.turn, openSubagent)}
                 />
             );
         case 'forks':
@@ -200,7 +218,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
         case 'selection-switch':
             return <SelectionSwitchRow chatId={chatId} from={row.from} to={row.to} />;
         case 'working':
-            return <TurnWorkingRow chatId={chatId} row={row} />;
+            return <TurnWorkingRow chatId={chatId} row={row} onOpen={openerOf(row.start?.turn, openSubagent)} />;
         case 'app-card':
             return <AppCardRow card={row.card} />;
         case 'visual':

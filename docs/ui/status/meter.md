@@ -28,6 +28,8 @@ A screen reader hears a meter named by `label`, with `valueText` as the value ("
 | `max` | `number` | `100` | |
 | `marks` | `readonly number[]` | `[]` | Values drawn as lines across the track. |
 | `valueText` | `string` | | The value in words for a screen reader. |
+| `size` | `'sm' \| 'md' \| 'lg'` | `'md'` | The height of the track. |
+| `color` | `string` | | Any CSS color for the fill, in place of the accent. |
 | `className` | `string` | | Its width. |
 | `ref` | `Ref<HTMLDivElement>` | | |
 

@@ -243,13 +243,24 @@ const GOAL_CLEARED_AFTER_ERROR = 'Goal cleared after an unrecoverable error';
  * times in a row. A goal's check is such a hook, and the goal it did not find met stays set in the CLI.
  */
 const STOP_HOOKS_OVERRIDDEN = 'A hook blocked the turn from ending ';
-const GOAL_PAUSED_NOTE = 'Claude Code stopped working toward the goal after too many checks in a row sent it back. Send a message to go on.';
+const GOAL_PAUSED_NOTE = 'Claude Code paused the goal after too many failed checks in a row. Send a message to continue.';
 // The tags of `informational` lines that tell a person something is not in effect: a hook that gave no verdict, MCP servers
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);
 
 // A refused key is reported as a failed login too, and logging in again does not replace it.
 const API_KEY_ERROR = /\bapi[- ]key\b/i;
+
+/* Whether the error a turn ended on is a refusal by a limit, by the last error the CLI named and the status of the API. */
+function endedOnLimit(named: string | null, status: unknown): boolean {
+    const refused = status === 429 || status === 529;
+
+    if (typeof status === 'number' && status >= 400 && !refused) {
+        return false;
+    }
+
+    return named === null ? refused : named === 'rate_limit' || named === 'overloaded';
+}
 
 /* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
 function isClaudeAiConnector(name: string, source: unknown): boolean {
@@ -367,6 +378,8 @@ export class ClaudeProtocol {
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
     private apiError: string | null = null;
+    // The same, until the turn goes on after it.
+    private openError: string | null = null;
     // What the CLI said about a refused login, which its result does not always repeat.
     private loginError: string | null = null;
     private readonly refusedWindows = new Map<string, number | null>();
@@ -463,6 +476,7 @@ export class ClaudeProtocol {
 
     private forgetRefusal(): void {
         this.apiError = null;
+        this.openError = null;
         this.loginError = null;
         this.refusedWindows.clear();
     }
@@ -1068,6 +1082,7 @@ export class ClaudeProtocol {
             // A message the CLI asks for again starts over without closing the blocks of the one that broke off.
             this.breakInputs(events);
             this.beginTurn(events);
+            this.openError = null;
             const message = isRecord(event.message) ? event.message : {};
             this.noteCache(str(message.id), message.usage, events);
             this.streamMessageId = str(message.id);
@@ -1208,6 +1223,11 @@ export class ClaudeProtocol {
         }
 
         const error = str(frame.error);
+
+        if (!parentRef) {
+            this.openError = error;
+        }
+
         // The end of the turn says this text with what to do about it, so it is neither a reply nor a note here.
         const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
@@ -1303,7 +1323,16 @@ export class ClaudeProtocol {
         }
 
         if (error && !loginRefused) {
-            events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
+            const said = content.map((block) => (isRecord(block) ? (str(block.text) ?? '') : '')).join('\n');
+            const limit = error === 'rate_limit' || error === 'overloaded' ? this.limit(said, error) : null;
+
+            events.push({
+                type: 'note',
+                level: 'error',
+                text: `The request failed: ${error.replaceAll('_', ' ')}`,
+                ...(limit === null ? {} : { limit }),
+                ...(parentRef ? { parentRef } : {})
+            });
         }
     }
 
@@ -1653,6 +1682,8 @@ export class ClaudeProtocol {
         const replaceProcess = failed && this.apiError === 'authentication_failed';
         const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
+        const otherError = limit !== null && !endedOnLimit(this.openError, frame.api_error_status);
+
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
         }
@@ -1675,6 +1706,7 @@ export class ClaudeProtocol {
             ...(failed ? { error } : {}),
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
+            ...(otherError ? { otherError } : {}),
             ...(replaceProcess ? { replaceProcess: true } : {}),
             ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
         });
@@ -1724,7 +1756,7 @@ export class ClaudeProtocol {
      * the request or an explicit spent-plan message is a usage limit. A bare `rate_limit` (a 429
      * the plan did not explain) or `overloaded` is a model too busy to answer.
      */
-    private limit(message: string): ChatTurnLimit | null {
+    private limit(message: string, apiError = this.apiError): ChatTurnLimit | null {
         if (this.refusedWindows.size > 0) {
             let resetsAt = 0;
 
@@ -1740,11 +1772,11 @@ export class ClaudeProtocol {
         }
 
         // The first refusal can name the spent plan before a rate_limit_event supplies its window.
-        if (this.apiError === 'rate_limit' && /you(?:'|’)ve hit your (?:5[- ]hour|weekly|session|usage) limit\b/i.test(message)) {
+        if (apiError === 'rate_limit' && /you(?:'|’)ve hit your (?:5[- ]hour|weekly|session|usage) limit\b/i.test(message)) {
             return { kind: 'usage' };
         }
 
-        if (this.apiError === 'rate_limit' || this.apiError === 'overloaded') {
+        if (apiError === 'rate_limit' || apiError === 'overloaded') {
             return { kind: 'overload' };
         }
 

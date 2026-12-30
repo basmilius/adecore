@@ -9,7 +9,7 @@ import { ChatScopeContext } from '../../scope';
 import { testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import type { ChatThreadBackgroundTask } from '../activity';
-import { QueuedMessages } from './composer/QueuedMessages';
+import { TaskList } from './composer/TaskList';
 import { NoteRow } from './rows/MessageRows';
 
 const scope = testScope('waiting-message');
@@ -46,11 +46,13 @@ test('a message that waits for a background task offers Stop for it, in its note
                 <ChatHostProvider host={host}>
                     <ChatScopeContext.Provider value={scope}>
                         <NoteRow id="settings-wait-1" level="info" text={WAIT_NOTE} chatId="chat" stops="watch" />
-                        <QueuedMessages
+                        <TaskList
                             chatId="chat"
-                            queue={[{ id: 'queued-1', turnId: 'turn-2', text: 'And then?', createdAt: 1 }]}
-                            paused={false}
-                            held={{ task: watch }}
+                            info={{
+                                ...infoWith([watch]),
+                                queue: [{ id: 'queued-1', turnId: 'turn-2', text: 'And then?', createdAt: 1 }],
+                                queueHeld: { task: 'watch' }
+                            }}
                             takingBack={false}
                             editingId={null}
                             onEdit={() => undefined}

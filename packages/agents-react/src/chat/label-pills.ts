@@ -1,9 +1,36 @@
 import { attachmentTokenRanges, type ChatAttachmentTokenRange } from '@adecore/agent-contracts';
-import type { SyntaxNodeRef } from '@lezer/common';
+import type { SyntaxNodeRef, Tree } from '@lezer/common';
 import { parser, Strikethrough, Table } from '@lezer/markdown';
 
 /* The composer's Markdown grammar: the editor draws its text with it, and a draft's labels are read with it. */
 export const composerMarkdown = parser.configure([Strikethrough, Table]);
+
+export interface CodeRange {
+    from: number;
+    to: number;
+    kind: 'inline' | 'fence';
+}
+
+/* The code spans and fenced blocks of a text in the composer's grammar, between `from` and `to`. */
+export function codeRangesIn(tree: Tree, from = 0, to = tree.length): CodeRange[] {
+    const found: CodeRange[] = [];
+
+    tree.iterate({
+        from,
+        to,
+        enter: (node) => {
+            if (node.name === 'InlineCode' || node.name === 'FencedCode') {
+                found.push({ from: node.from, to: node.to, kind: node.name === 'InlineCode' ? 'inline' : 'fence' });
+
+                return false;
+            }
+
+            return undefined;
+        }
+    });
+
+    return found;
+}
 
 // Where Markdown draws no label as a pill. A link and a picture join these only once their name is known (`isLink`).
 const NO_PILL = new Set(['Blockquote', 'InlineCode', 'FencedCode', 'CodeBlock', 'Autolink', 'URL']);

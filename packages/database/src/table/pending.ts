@@ -29,13 +29,18 @@ export function pendingCount(pending: PendingChanges): number {
     return Object.keys(pending.edits).filter((row) => !pending.deletes.has(Number(row))).length + pending.inserts.length + pending.deletes.size;
 }
 
+/* A boolean goes to the server as `true` or `false` and comes back from most of them as 1 or 0. */
+function plainValue(value: EditValue): EditValue {
+    return typeof value === 'boolean' ? Number(value) : value;
+}
+
 export function valuesEqual(left: EditValue | undefined, right: EditValue | undefined): boolean {
     if (left === undefined || right === undefined) {
         return false;
     }
 
     if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') {
-        return left === right;
+        return plainValue(left) === plainValue(right);
     }
 
     return left.kind === right.kind && (left.kind !== 'binary' || (right.kind === 'binary' && left.hex === right.hex));

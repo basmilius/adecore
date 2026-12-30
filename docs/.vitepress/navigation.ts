@@ -173,6 +173,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['List selection', '/ui/utilities/list-selection'],
         ['Pointer drag', '/ui/utilities/pointer-drag'],
         ['Shortcuts', '/ui/utilities/shortcuts'],
+        ['Theme preference', '/ui/utilities/theme-preference'],
         ['UIProvider', '/ui/utilities/ui-provider']
     ]),
     group('Formatting', [
@@ -184,6 +185,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
     ]),
     group('Hooks', [
         ['useAsyncAction', '/ui/hooks/use-async-action'],
+        ['useCameraWheel', '/ui/hooks/use-camera-wheel'],
         ['useColumnResize', '/ui/hooks/use-column-resize'],
         ['useContentSize', '/ui/hooks/use-content-size'],
         ['useNow', '/ui/hooks/use-now'],
@@ -208,9 +210,11 @@ const desktopShell: DefaultTheme.SidebarItem[] = [
         ['Quitting', '/shell/quitting'],
         ['Window state', '/shell/window-state'],
         ['Theme', '/shell/theme'],
+        ['Secrets', '/shell/secrets'],
         ['App scheme', '/shell/app-scheme'],
         ['Navigation and links', '/shell/navigation'],
         ['IPC and senders', '/shell/ipc'],
+        ['Login path', '/shell/login-path'],
         ['Bridge', '/shell/bridge']
     ]),
     group('Reference', [['Options and exports', '/shell/reference']])
@@ -390,6 +394,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
             ['Subagents', '/agents-react/chat/subagents'],
             ['Forks', '/agents-react/chat/forks'],
             ['Limits', '/agents-react/chat/limits'],
+            ['Chat list', '/agents-react/chat/chat-list'],
             ['Chat parts', '/agents-react/chat/parts'],
             ['Attachments and mentions', '/agents-react/chat/attachments'],
             ['Intelligent UI', '/agents-react/chat/intelligent-ui'],

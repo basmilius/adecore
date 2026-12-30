@@ -261,8 +261,8 @@ export function accountOfRecord(record: UsageRecord): string {
 
 /*
  * Every record of the period, first counted into cells of one slot, directory, model and account,
- * then folded per slot for the chart, per model, per folder and per account. The cells stay here:
- * all of them together are a table nobody reads.
+ * then folded for the chart, per model, per folder and per account. The cells stay here: all of
+ * them together are a table nobody reads.
  */
 export async function aggregate(
     records: readonly UsageRecord[],

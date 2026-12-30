@@ -9,6 +9,7 @@ import { recordFileName } from '../record-directory.ts';
 import { migrateInlineAttachments, type AttachmentStore } from './attachment-store.ts';
 import { parseLog, type ChatLogLine } from './chat-log.ts';
 import { compactItems, existsAsync, PayloadStore, type PayloadSources } from './payload-store.ts';
+import { parseStoredJson } from './stored-json.ts';
 import { ChatThread } from './thread.ts';
 
 // zod strips what it does not know inside the info and the items, so a file written by an older build
@@ -325,7 +326,7 @@ export class ChatStore {
         let record: unknown;
 
         try {
-            record = JSON.parse(raw);
+            record = parseStoredJson(raw);
         } catch {
             return UNREADABLE;
         }
@@ -489,7 +490,7 @@ function settledInfo(info: unknown): boolean {
 
 function parseOrUndefined(text: string): unknown {
     try {
-        return JSON.parse(text);
+        return parseStoredJson(text);
     } catch {
         return undefined;
     }

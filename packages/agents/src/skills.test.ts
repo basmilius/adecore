@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverSkills, mapLimited, parseFrontmatter, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
+import { discoverSkills, parseFrontmatter, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
 
 let home = '';
 let project = '';
@@ -137,6 +137,24 @@ describe('discoverSkills', () => {
                 'same',
                 'shared'
             ]);
+        } finally {
+            await rm(own, { recursive: true, force: true });
+        }
+    });
+
+    test('Antigravity reads the person`s own skills from GEMINI_HOME, and the index keeps each folder apart', async () => {
+        const own = await mkdtemp(join(tmpdir(), 'antigravity-skills-'));
+
+        try {
+            const geminiHome = join(own, 'gemini');
+            await writeSkill(join(own, '.gemini', 'skills'), 'default', '---\nname: default\n---\n');
+            await writeSkill(join(geminiHome, 'skills'), 'moved', '---\nname: moved\n---\n');
+
+            const index = new SkillIndex({ home: own });
+            const names = async (options = {}) => (await index.list('antigravity', join(own, 'work'), options)).map((skill) => skill.name);
+
+            expect(await names()).toEqual(['default']);
+            expect(await names({ geminiHome })).toEqual(['moved']);
         } finally {
             await rm(own, { recursive: true, force: true });
         }
@@ -319,23 +337,6 @@ describe('a scan short of file handles', () => {
 
         await expect(missing).rejects.toMatchObject({ code: 'ENOENT' });
         expect(calls).toBe(1);
-    });
-
-    test('runs at most so many at once and answers in order', async () => {
-        let running = 0;
-        let most = 0;
-
-        const doubled = await mapLimited([1, 2, 3, 4, 5, 6, 7], 3, async (value) => {
-            running++;
-            most = Math.max(most, running);
-            await Promise.resolve();
-            running--;
-
-            return value * 2;
-        });
-
-        expect(doubled).toEqual([2, 4, 6, 8, 10, 12, 14]);
-        expect(most).toBe(3);
     });
 });
 

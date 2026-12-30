@@ -33,10 +33,9 @@ function DiffHead({ chip, described, children }: { chip: ReactNode; described: b
 }
 
 /*
- * The change of one file as the host read it from git, up to the edges of the card, under the chip a closed Diff is.
- * A card that is only this change names the file and counts its lines in its own head, so the chip goes. The block
- * shows the first `UI_DIFF_LINES` lines; past them, or where the host cut the patch itself, a button opens the whole
- * change as the chip does.
+ * The change of one file as the host read it from git. A card that is only this change names the file and counts its
+ * lines in its own head, so the chip goes. Past `UI_DIFF_LINES` lines, or where the host cut the patch itself, a
+ * button opens the whole change.
  */
 function OpenDiff({
     nodeId,
@@ -66,7 +65,7 @@ function OpenDiff({
     return (
         <figure aria-label={t('blocks.diff.label', { path: target.path })} className="chat-ui-bleed min-w-0">
             {(!named || described) && (
-                <figcaption className="flex min-w-0 items-baseline gap-3 border-b border-border-soft px-3.5 py-2.5">
+                <figcaption className="flex min-w-0 items-baseline gap-3 border-b border-border-soft px-4 py-2.5">
                     <span className="min-w-0 grow">
                         {named ? (
                             <span className="wrap-break-word text-text-muted">{children}</span>
@@ -80,7 +79,7 @@ function OpenDiff({
                 </figcaption>
             )}
             {patch.trim() === '' ? (
-                <p className="px-3.5 py-3 text-text-muted">{t('blocks.diff.unchanged')}</p>
+                <p className="px-4 py-3 text-text-muted">{t('blocks.diff.unchanged')}</p>
             ) : (
                 <div className="overflow-hidden">
                     <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
@@ -93,7 +92,7 @@ function OpenDiff({
                 </div>
             )}
             {partial && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border-soft px-3.5 py-2 text-2xs text-text-muted">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-soft px-4 py-2 text-2xs text-text-muted">
                     <span>{t('blocks.diff.partial')}</span>
                     {open !== null && (
                         <Button size="xs" variant="secondary" onClick={open}>

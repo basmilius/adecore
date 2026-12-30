@@ -1,4 +1,4 @@
-import { isUiComponent, type UiComponentName, type UiViewNode } from '@adecore/intelligent-ui';
+import { isUiComponent, type UiViewNode } from '@adecore/intelligent-ui';
 import { uiBlockHead } from './node-text';
 import type { UiRenderContext } from './render-context';
 
@@ -11,19 +11,38 @@ export interface UiPart {
     flush: boolean;
 }
 
-const LINKS = new Set(['File', 'Diff', 'Commit', 'Node', 'Ref']);
+const LINKS = new Set(['File', 'Diff', 'Commit', 'Node', 'Project', 'Ref']);
 
 /* Controls of one line, which read as one form without a hairline between them. */
 const CONTROLS = new Set(['Switch', 'Slider', 'Segmented', 'Select', 'NumberField']);
 
 /* Kinds whose rows, cells or picture reach the edges of the card. */
-const FLUSH = new Set(['Stats', 'EntityList', 'Sections', 'Alternatives', 'Tabs', 'Columns', 'Checks', 'Findings', 'Changes', 'CodeBlock', 'Model', 'Choices']);
+const FLUSH = new Set([
+    'Stats',
+    'Parts',
+    'EntityList',
+    'Timeline',
+    'Schedule',
+    'Lines',
+    'Projects',
+    'Sections',
+    'Alternatives',
+    'Tabs',
+    'Columns',
+    'Checks',
+    'Findings',
+    'Changes',
+    'CodeBlock',
+    'Model',
+    'Sources',
+    'Choices'
+]);
 
 /* What stands in the text of a reply without a border: words, links, a remark and a picture. */
-const LOOSE = new Set(['$text', 'Tag', 'Keys', 'File', 'Diff', 'Commit', 'Node', 'Ref', 'Callout', 'Image', 'Quote', 'Button']);
+const LOOSE = new Set(['$text', 'Tag', 'Keys', 'File', 'Diff', 'Commit', 'Node', 'Project', 'Ref', 'Callout', 'Image', 'Quote', 'Button']);
 
 /* Parts that only go with the one a block is about. */
-const BESIDE = new Set(['$text', 'Tag', 'Keys', 'File', 'Commit', 'Node', 'Ref', 'Callout', 'Quote', 'Sources', 'Button', 'Choices', ...CONTROLS]);
+const BESIDE = new Set(['$text', 'Tag', 'Keys', 'File', 'Commit', 'Node', 'Project', 'Ref', 'Callout', 'Quote', 'Sources', 'Button', 'Choices', ...CONTROLS]);
 
 /* Kinds that name themselves over their part when no Summary does. */
 const SELF_NAMED = new Set<string>(['Alternatives', 'Steps', 'Gallery', 'Compare', 'Changes', 'Diff', 'Checks', 'Findings']);
@@ -98,8 +117,6 @@ export interface UiBlockLayout {
     summary: UiViewNode | null;
     /* The one component the block is about, or null when it has none or several. Its totals stand in the head. */
     main: UiViewNode | null;
-    /* The kind that gives the head its icon: the first component that is not beside the point. */
-    kind: UiComponentName | null;
     /* Whether the head shows without a Summary, named by `main`. */
     named: boolean;
     /* Words, links and pictures only: no card around them. */
@@ -120,7 +137,6 @@ export function uiBlockLayout(nodes: readonly UiViewNode[], context?: UiRenderCo
     return {
         summary,
         main,
-        kind: (about[0]?.type as UiComponentName | undefined) ?? null,
         named: summary === null && main !== null && SELF_NAMED.has(main.type) && (main.type !== 'Diff' || uiHasPatch(main, context)),
         loose: summary === null && nodes.length > 0 && nodes.every(isLoose),
         parts: uiParts(rest, context)

@@ -1,4 +1,4 @@
-import { toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
+import { mcpOutcomeOf, toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { patchCounts } from './patch-counts';
 import { toolEntry } from './tool-catalog';
@@ -60,9 +60,9 @@ export function toolLine(name: string, input: unknown): string {
     return command ?? toolSummary(name, input);
 }
 
-/* The server and the tool of an MCP call, or null for any other. */
+/* The server and the tool of an MCP call, as `mcp__<server>__<tool>` or Codex's `<server>/<tool>`, or null for any other. */
 export function mcpToolOf(name: string): { server: string; tool: string } | null {
-    const match = /^mcp__(.+?)__(.+)$/.exec(name);
+    const match = /^mcp__(.+?)__(.+)$/.exec(name) ?? /^([^/\s]+)\/([^/\s]+)$/.exec(name);
 
     return match === null ? null : { server: match[1]!, tool: match[2]! };
 }
@@ -147,6 +147,25 @@ export function runsInBackground(tool: ChatToolItem): boolean {
     return isRecord(tool.input) && tool.input.run_in_background === true;
 }
 
+function jsonObjectOf(output: string | null): Record<string, unknown> | null {
+    if (output === null || !output.trimStart().startsWith('{')) {
+        return null;
+    }
+
+    try {
+        const parsed: unknown = JSON.parse(output);
+
+        return isRecord(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+/* Whether nothing in the envelope around an answer, which `toolResultText` leaves out, puts in doubt that the call went well. */
+export function answeredWell(output: string | null): boolean {
+    return mcpOutcomeOf(jsonObjectOf(output)) === 'ok';
+}
+
 const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);
 
 /*
@@ -182,19 +201,9 @@ function mcpResultText(result: Record<string, unknown>): string | null {
  * JSON. Any other output stays as it is.
  */
 export function toolResultText(output: string | null): string | null {
-    if (output === null || !output.trimStart().startsWith('{')) {
-        return output;
-    }
+    const parsed = jsonObjectOf(output);
 
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(output);
-    } catch {
-        return output;
-    }
-
-    if (!isRecord(parsed)) {
+    if (parsed === null) {
         return output;
     }
 

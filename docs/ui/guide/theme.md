@@ -1,6 +1,6 @@
 # Theme
 
-`@adecore/ui/theme.css` holds the tokens every component draws with. Each color token has a light and a dark value, switched by `data-theme="light"` or `data-theme="dark"` on `<html>`.
+`@adecore/ui/theme.css` holds the tokens every component draws with. Each color token has a light and a dark value, switched by `data-theme="light"` or `data-theme="dark"` on `<html>`. The [theme preference](/ui/utilities/theme-preference) sets it from what a person picked and what the system asks for.
 
 `data-theme` also works on any element inside the page, as a scope: a light subtree in a dark window, such as a message drawn on white as its sender made it, or a dark one in a light window. The tokens, the `dark:` variant and the text color follow the nearest scope, up to three scopes deep from `<html>` for the variant.
 
@@ -155,7 +155,7 @@ A few classes cover what a utility cannot express: Base UI state attributes, pse
 | `.dialog-popup`, `.dialog-backdrop`, `.lightbox-frame`, `.lightbox-backdrop` | A dialog's surface and dim, and a dialog that shows only a picture. |
 | `.tooltip-positioner`, `.tooltip-popup` | A tooltip that fades in from the side of its trigger. |
 | `.focus-ring`, `.focus-ring-within` | The keyboard focus outline on something that is not a button, or on a card around a focused field. |
-| `.scroll-fade-x`, `.scroll-fade-top` | A fade at an edge that still hides content, switched on by `data-fade-start` and `data-fade-end`. `.scroll-fade-x` takes its width from `--fade-size`. |
+| `.scroll-fade-x`, `.scroll-fade-top`, `.scroll-fade-y` | A fade at an edge that still hides content, switched on by `data-fade-start` and `data-fade-end`, which [`markScrollFade`](/ui/layout/scroll-area#a-fade-at-the-ends) sets on a column. `.scroll-fade-x` takes its width from `--fade-size`. |
 | `.file-icon` | A file icon outside the tree: the hue the sprite gives its file type, or the muted text color. |
 
 Every class sits in Tailwind's `components` layer, so a utility on the same element still wins.

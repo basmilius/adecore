@@ -4,46 +4,27 @@ import clsx from 'clsx';
 import { ChevronDown, Hourglass } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { continueTargets, hasUnreadAccount } from '../../agents/account-limits';
+import { continueTargets, hasUnreadAccount, limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { canContinueOn, type AccountEntry } from '../../agents/accounts';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
 import { useHostResumeAtReset } from '../../host/host-hooks';
-import { useChatScope, type ChatScope } from '../../scope';
+import { useChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
-import { useUsageStore } from '../../state/usage';
+import { useUsage } from '../../state/usage';
 import { AccountMenuItem } from '../../usage/AccountMenuItem';
+import { oldAge } from '../../usage/limit-groups';
+import { LimitProvenance } from '../../usage/LimitProvenance';
 import { useUsageLimits } from '../../usage/limits';
+import { OldAge } from '../../usage/OldAge';
+import { readUnreadAccounts } from '../../usage/unread-reader';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
 import { limitView } from '../logic/limit';
 
 // A time a limit names reads as a clock today and with its day after that, so the words follow the minute.
 const MINUTE_MS = 60_000;
-
-// Reading an account's plan starts its CLI, so an account nobody used yet is read at most this often per host.
-const UNREAD_REFRESH_MS = 5 * MINUTE_MS;
-const refreshedAt = new Map<string, number>();
-
-/*
- * The host reads the plan of an account other than a CLI's default one only while it is in use, so
- * an account that could take the chat over may have no numbers yet. The dock asks for them.
- */
-function readUnreadAccounts(scope: ChatScope): void {
-    const last = refreshedAt.get(scope.id);
-
-    if (last !== undefined && Date.now() - last < UNREAD_REFRESH_MS) {
-        return;
-    }
-
-    refreshedAt.set(scope.id, Date.now());
-
-    void scope.transport
-        .request('usage.refreshLimits', {})
-        .then((snapshot) => useUsageStore.getState().setLimits(scope.id, snapshot))
-        .catch(() => undefined);
-}
 
 /*
  * The chat's own "Resume at reset". It only counts while the host allows it, so with the host's
@@ -82,17 +63,19 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
     const scope = useChatScope();
     const actions = useChatActions();
     const limits = useUsageLimits();
+    const failed = useUsage((usage) => usage.limitsFailed);
     const [busy, setBusy] = useState(false);
     const targets = continueTargets(choice.accounts, limits, info.provider, info.account, now).filter((target) =>
         choice.offered.some((entry) => entry.id === target.id)
     );
-    const unread = limits !== null && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
+    // Before the first answer nothing is known to be missing, unless the host failed to give one.
+    const unread = (limits !== null || failed) && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
 
-    useEffect(() => {
-        if (unread) {
-            readUnreadAccounts(scope);
-        }
-    }, [scope, unread]);
+    /*
+     * The host reads the plan of an account other than a CLI's default one only while it is in use, so
+     * an account that could take the chat over may have no numbers yet. The dock asks for them.
+     */
+    useEffect(() => (unread ? readUnreadAccounts(scope) : undefined), [scope, unread]);
 
     const target = targets[0];
 
@@ -117,22 +100,44 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
 
     const name = choice.nameOf(target);
     const split = targets.length > 1;
+    const reading = limitsOfAccount(limits, target.id);
+    const age = reading === null ? null : oldAge(reading, now);
+    const label = t('limit.continueOnAria', { account: name });
 
+    // A `Button` keeps its width in a row, so the grid is what shrinks and the account's name truncates in it.
     const suggestion = (
-        <Tooltip label={t('limit.continueOnTip', { account: name })}>
-            <Button
-                variant="secondary"
-                size="sm"
-                className={clsx('min-w-0 gap-1.5 whitespace-nowrap', split && 'rounded-r-none')}
-                disabled={busy}
-                aria-label={t('limit.continueOnAria', { account: name })}
-                onClick={() => go(target)}
+        <span className="grid min-w-0 grid-cols-[minmax(0,auto)]">
+            <Tooltip
+                label={
+                    <>
+                        {t('limit.continueOnTip', { account: name })}
+                        {reading !== null && age !== null && <LimitProvenance entry={reading} now={now} />}
+                    </>
+                }
             >
-                <span className="shrink-0">{t('limit.continueOn')}</span>
-                <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
-                <span className="truncate">{name}</span>
-            </Button>
-        </Tooltip>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    className={clsx('min-w-0 gap-1.5 whitespace-nowrap', split && 'rounded-r-none')}
+                    disabled={busy}
+                    aria-label={age === null ? label : `${label}, ${age}`}
+                    onClick={() => go(target)}
+                >
+                    <span className="min-w-0 truncate">{t('limit.continueOn')}</span>
+                    <AccountDot color={target.account.color} className="size-1.75 shrink-0" />
+                    {/*
+                     * One line high, so an age that leaves the name less than 4em wraps out of sight. The label and the tooltip
+                     * still say it. This gives up its width before the words in front of it, down to a name of 2.5em.
+                     */}
+                    <span className="flex h-lh min-w-[2.5em] shrink-[99999] flex-wrap gap-x-1.5 overflow-hidden">
+                        <span className="max-w-max min-w-0 grow basis-[4em]">
+                            <span className="block max-w-40 truncate @max-md/composer:max-w-20">{name}</span>
+                        </span>
+                        {reading !== null && <OldAge entry={reading} now={now} />}
+                    </span>
+                </Button>
+            </Tooltip>
+        </span>
     );
 
     if (!split) {
@@ -210,19 +215,20 @@ export function LimitDock({ chatId, info }: { chatId: string; info: ChatThreadIn
     const detail = account === null ? view.detail : view.detail === null ? account : `${account} · ${view.detail}`;
 
     /*
-     * The title keeps room to name the limit. Narrower, the account name truncates and the switch drops its
-     * words, which its tooltip and label still say; only a composer too narrow for even that wraps the actions.
+     * The title is always whole, since it names the limit, and the detail under it takes the width it gets. The actions
+     * go to a line of their own once they do not fit beside it, and when that line is full the switch goes under the button.
+     * Only a title wider than the dock itself wraps.
      */
     return (
-        <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5 @max-md/composer:flex-wrap">
-            <span className="flex min-w-40 grow basis-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
+            <span className="flex min-w-0 grow items-center gap-2">
                 <Icon icon={Hourglass} size={16} className="shrink-0 text-text-faint" />
                 <span className="flex min-w-0 grow flex-col">
-                    <span className="truncate text-sm text-text">{view.title}</span>
-                    {detail !== null && <span className="truncate text-xs tabular-nums text-text-faint">{detail}</span>}
+                    <span className="text-sm text-text">{view.title}</span>
+                    {detail !== null && <span className="w-0 min-w-full truncate text-xs tabular-nums text-text-faint">{detail}</span>}
                 </span>
             </span>
-            <span className="ml-auto flex max-w-full min-w-0 items-center gap-2">
+            <span className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
                 {choice !== null && info.limit?.kind === 'usage' && <ContinueOn chatId={chatId} info={info} choice={choice} now={now} />}
                 <span className="shrink-0 text-xs text-text-muted @max-lg/composer:hidden">{t('limit.toggle')}</span>
                 <ResumeAtResetToggle chatId={chatId} info={info} />

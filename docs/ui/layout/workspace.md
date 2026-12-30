@@ -12,7 +12,7 @@ Type in a document, then move its tab. The text goes with it.
 
 ## Layout and appearance
 
-`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rails`, `rail`, `sidebarPlacement`, `glow`, `glowStrength`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
+`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rails`, `rail`, `sidebarPlacement`, `glow`, `glowStrength`, `glowGrain`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
 
 `WorkspaceLayout` is `'standard' | 'roomy'`. Standard, the default, draws a 1 pixel `--separator` line between regions. Roomy puts 8 pixel gaps between them and rounds their corners by 8, except a corner on a flush outer edge.
 
@@ -33,7 +33,7 @@ An app shell puts three parts around the content: a top row with the project, a 
 | Prop | Type | |
 | --- | --- | --- |
 | `title` | `ReactNode` | Required. A glyph and a name, or a `TabStrip` with `tabs`. |
-| `tabs` | `boolean` | The title is a strip of tabs, which takes the bar's room. `accessory`, `actions` and `trailing` stand at the end of the strip while they hold at most three controls (two and an overflow menu), and get a bar of their own under it once they hold more. |
+| `tabs` | `boolean` | The title is a strip of tabs, which takes the bar's room. `accessory`, `actions` and `trailing` stand at the end of the strip while they hold at most three controls (two and an overflow menu) and leave the strip 96 pixels. Otherwise they get a bar of their own under it. |
 | `actions` | `ReactNode` | The pane's own controls. Once the title has shrunk to its glyph and they still do not fit, they fold into a "More actions" popover. |
 | `separated` | `boolean` | A separator between the title and the actions. |
 | `accessory`, `trailing` | `ReactNode` | Before and after the actions. |
@@ -142,6 +142,21 @@ The title bar, the rails and the status bar share the well, with no line between
 - Leave `glow` out and the workspace draws none of this.
 
 The theme holds the light at full strength in `--workspace-glow-light`, its grain in `--workspace-glow-grain` and the hairline in `--workspace-edge`, for light and dark apart.
+
+### Grain over the whole well
+
+`glowGrain` says how far the grain reaches. `'glow'`, the default, keeps it in the light. `'workspace'` lays it over the whole well: the title bar, the rails, the status bar, an outside sidebar and the side panel. The sheet stays plain.
+
+```tsx
+<Workspace rails={rails} glow={color} glowGrain="workspace">{content}</Workspace>
+```
+
+- Near the light the grain has the color of the glow, and past it a neutral one. `glowStrength` scales it along, and `glow={null}` takes it away.
+- In the dark theme the well under the grain is darker, by as much as the grain is strong, so it looks as light as without it.
+- The side panel gets the layers the rails have, and its `--surface` is transparent.
+- Rows scroll behind a pinned header, so it needs a ground. Anything with the class `sticky` in the side panel or an outside sidebar gets an opaque `--surface`, which covers the head of a [`Table`](/ui/display/table) and your own `sticky top-0 bg-surface`. A header pinned by its own CSS, or a soft edge that text fades into, takes `var(--workspace-cover)` as its background: the color of the well as it looks, without grain.
+
+The theme holds the share of text color in the neutral grain in `--workspace-grain-text`, the black in the well under it in `--workspace-grain-shade`, and the panel's sunken and idle steps in `--workspace-grain-sunken` and `--workspace-grain-idle`.
 
 ### The window's controls
 

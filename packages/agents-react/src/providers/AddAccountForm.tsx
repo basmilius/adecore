@@ -67,7 +67,7 @@ export function AddAccountForm({ provider, entries, login, onCancel, onAdded }: 
     return (
         <form className="contents" onSubmit={(event) => void submit(event)}>
             <DetailHeader
-                mark={<CliTile kind={provider.kind} />}
+                mark={<CliTile kind={provider.kind} decorative />}
                 title={t('add.title', { provider: provider.name })}
                 subtitle={login === 'chat' ? t('add.chatDescription') : t('add.description')}
             />

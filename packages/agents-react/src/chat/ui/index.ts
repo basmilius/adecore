@@ -4,6 +4,7 @@ export { AnsiOutput } from './AnsiOutput';
 export { BackgroundCommand } from './BackgroundCommand';
 export { BookmarkSubmenu } from './BookmarkSubmenu';
 export { ChatActivity, StatusIcon } from './ChatActivity';
+export { ChatList, type ChatListEntry, type ChatListProps } from './ChatList';
 export { DisplayImage } from './DisplayImage';
 export { CodeBlock } from './CodeBlock';
 export { Composer } from './Composer';
@@ -40,7 +41,7 @@ export { uiChartData, type UiChartValues, type UiChartData } from './intelligent
 export { uiNodeLabel } from './intelligent-ui/node-text';
 export { UI_RENDERERS } from './intelligent-ui/registry';
 
-export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
+export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiProject, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
 
 export { uiTableColumns, type UiTableColumn } from './intelligent-ui/table-data';
 export { ForksRow } from './rows/ForksRow';

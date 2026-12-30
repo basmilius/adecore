@@ -60,8 +60,8 @@ test('changing a query input closes its choice until matching data is read', asy
         expect(element.querySelector('.chat-ui-changed')?.textContent).toBe('2');
         now += 10_001;
         await act(async () => refresh());
-        expect(element.querySelector('.text-lg')?.textContent).toBe('2');
-        expect(element.querySelector('.text-lg')?.closest('.chat-ui-stale')).not.toBeNull();
+        expect(element.querySelector('.text-4xl')?.textContent).toBe('2');
+        expect(element.querySelector('.text-4xl')?.closest('.chat-ui-stale')).not.toBeNull();
         await act(async () => choose().click());
         expect(sends).toMatchObject([{ values: { $flag: true }, reads: { $data: 'reading-2' } }]);
     } finally {
@@ -451,7 +451,7 @@ const STAT = '$data = @Query("status", {})\n<Stats><Stat label="Count" value={$d
 
 test('after a remount a failed read keeps the last live value, dimmed, with its read time and its reason', async () => {
     const view = await mountLive('remount-test', STAT, { state: 'fresh', value: { count: 1 }, readId: 'frozen', readAt: Date.now() });
-    const figure = () => view.element.querySelector('.text-lg');
+    const figure = () => view.element.querySelector('.text-4xl');
 
     try {
         view.reads(fresh({ count: 2 }, 'reading-2'));
@@ -471,7 +471,7 @@ test('after a remount a failed read keeps the last live value, dimmed, with its 
 
 test('a read the host never tried changes nothing while a value stands', async () => {
     const view = await mountLive('untried-test', STAT);
-    const figure = () => view.element.querySelector('.text-lg');
+    const figure = () => view.element.querySelector('.text-4xl');
     const reason = () => view.element.querySelector('[data-ui-live-reason]')?.textContent;
 
     try {
@@ -496,7 +496,7 @@ test('a read the host never tried changes nothing while a value stands', async (
 
 test('a recovered read lights a value that changed while dimmed, and not one that did not', async () => {
     const view = await mountLive('recover-test', STAT);
-    const figure = () => view.element.querySelector('.text-lg');
+    const figure = () => view.element.querySelector('.text-4xl');
 
     try {
         view.reads(fresh({ count: 2 }, 'reading-2'));

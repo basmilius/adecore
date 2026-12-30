@@ -1,11 +1,12 @@
+import { ChatQuoteSchema } from '@adecore/agent-contracts';
 import { shortcut } from '@adecore/ui';
 import { isRecord } from '@adecore/utils/record';
 import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageConfiguration } from '../storage';
 import { uploadBytes } from './attachments';
-import { isEmptyDraft, joinDraftText, union, type ChatDraft } from './drafts';
+import { isEmptyDraft, union, type ChatDraft } from './drafts';
 import { toWire } from './image-refs';
-import { withQuote } from './quote';
+import { joinBodies, quotedBody, validDraftQuotes, type DraftBody, type DraftQuote } from './quote';
 
 /* Puts the draft away, or takes the last one back on an empty box. */
 export const STASH_SHORTCUT = shortcut('Mod+S');
@@ -32,17 +33,13 @@ export interface StashedPrompt {
     /* Chats of the project picked with `@`; an entry from before this field has none. */
     chats: string[];
     attachments: StashedAttachment[];
-    /* A quote that knew its reply, kept apart from the text so it can lead back to it in the chat it came from. */
-    quote?: StashedQuote;
+    /* The quotes in the text, as a draft holds them. */
+    quotes?: DraftQuote[];
+    /* The chat a prompt with quotes was put away in, the only one where they still lead to their reply. */
+    chatId?: string;
     createdAt: number;
     /* Views and nodes of the project picked with `#`; an entry from before this field has none. */
     references: string[];
-}
-
-interface StashedQuote {
-    text: string;
-    chatId: string;
-    itemId: string;
 }
 
 function strings(value: unknown): string[] {
@@ -61,18 +58,18 @@ function attachments(value: unknown): StashedAttachment[] {
     }));
 }
 
-function stashedQuote(value: unknown): StashedQuote | undefined {
-    if (!isRecord(value) || typeof value.text !== 'string' || typeof value.chatId !== 'string' || typeof value.itemId !== 'string') {
-        return undefined;
+/* The text and quotes of an entry. One from before `quotes` held a single quote apart from its text, which answers it. */
+function quotedText(entry: Record<string, unknown> & { text: string }): Pick<StashedPrompt, 'text' | 'quotes' | 'chatId'> {
+    const { text, quote, chatId } = entry;
+
+    if (isRecord(quote) && typeof quote.text === 'string' && typeof quote.chatId === 'string' && typeof quote.itemId === 'string') {
+        return { ...quotedBody(quote.text, quote.itemId, { text }), chatId: quote.chatId };
     }
 
-    return { text: value.text, chatId: value.chatId, itemId: value.itemId };
-}
+    const read = ChatQuoteSchema.array().safeParse(entry.quotes);
+    const quotes = read.success ? validDraftQuotes(text, read.data) : [];
 
-function stashedQuoteField(value: unknown): { quote?: StashedQuote } {
-    const quote = stashedQuote(value);
-
-    return quote === undefined ? {} : { quote };
+    return { text, ...(quotes.length === 0 ? {} : { quotes, ...(typeof chatId === 'string' ? { chatId } : {}) }) };
 }
 
 /* Only the fields we know today, so anything an older or a broken write left behind falls away here. */
@@ -90,15 +87,14 @@ export function parseStash(raw: string | null): StashedPrompt[] {
 
         return stored
             .filter(isRecord)
-            .filter((entry) => typeof entry.id === 'string' && typeof entry.text === 'string')
+            .filter((entry): entry is Record<string, unknown> & { text: string } => typeof entry.id === 'string' && typeof entry.text === 'string')
             .map((entry) => ({
                 id: entry.id as string,
-                text: entry.text as string,
+                ...quotedText(entry),
                 mentions: strings(entry.mentions),
                 skills: strings(entry.skills),
                 chats: strings(entry.chats),
                 attachments: attachments(entry.attachments),
-                ...stashedQuoteField(entry.quote),
                 createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
                 references: strings(entry.references)
             }))
@@ -113,27 +109,23 @@ export function withStashed(prompts: StashedPrompt[], entry: StashedPrompt): Sta
     return [entry, ...prompts].slice(0, STASH_LIMIT);
 }
 
-/*
- * What a draft looks like on the shelf; null when there is nothing worth putting there. A quote that
- * knows its reply stays apart, since it leads back to that reply in `chatId`; any other is folded into the text.
- */
+/* What a draft looks like on the shelf; null when there is nothing worth putting there. */
 export function stashedFrom(draft: ChatDraft, id: string, now: number, chatId: string): StashedPrompt | null {
     if (isEmptyDraft(draft)) {
         return null;
     }
 
-    const kept = draft.quote !== '' && draft.quoteSource !== null;
     // The shelf keeps no file, so a pill has nothing to point at there: it is put away as the label a person can read.
-    const wire = toWire(draft);
+    const { text, quotes, attachments: files } = toWire(draft);
 
     return {
         id,
-        text: kept ? wire.text : withQuote(draft.quote, wire.text),
-        ...(kept ? { quote: { text: draft.quote, chatId, itemId: draft.quoteSource! } } : {}),
+        text,
+        ...(quotes === undefined ? {} : { quotes: validDraftQuotes(text, quotes), chatId }),
         mentions: [...draft.mentions],
         skills: [...draft.skills],
         chats: [...draft.chats],
-        attachments: wire.attachments.map((attachment) => ({ name: attachment.name, mime: attachment.mime, size: uploadBytes(attachment) })),
+        attachments: files.map((attachment) => ({ name: attachment.name, mime: attachment.mime, size: uploadBytes(attachment) })),
         createdAt: now,
         references: [...draft.references]
     };
@@ -155,22 +147,20 @@ export function restorableChats(stashed: readonly string[], referable: ReadonlyS
 
 /*
  * The draft once a stashed prompt came back into it: that prompt in an empty box, and under what was
- * typed in any other. Its quote keeps leading to its reply in an empty box of the chat it came from;
- * anywhere else it is text, since a draft has one quote and that stands above everything in it.
+ * typed in any other. Its quotes lead back to their replies only in the chat it came from.
  */
 export function unstashInto(current: ChatDraft, prompt: StashedPrompt, chats: readonly string[], chatId: string): ChatDraft {
-    const quote = isEmptyDraft(current) && prompt.quote?.chatId === chatId ? prompt.quote : undefined;
-    const text = prompt.quote === undefined || quote !== undefined ? prompt.text : withQuote(prompt.quote.text, prompt.text);
+    const quotes = prompt.quotes?.map(({ source, ...quote }) => (source === undefined || prompt.chatId !== chatId ? quote : { ...quote, source }));
+    const stashed: DraftBody = { text: prompt.text, ...(quotes === undefined ? {} : { quotes }) };
 
     return {
         ...current,
-        // A prompt that held only files has no text to add. A label in any other names no file of the box.
-        text: text === '' ? current.text : joinDraftText(current.text, text),
+        // A label in a stashed text names no file of the box.
+        ...joinBodies(current, stashed),
         mentions: union(current.mentions, prompt.mentions),
         skills: union(current.skills, prompt.skills),
         chats: union(current.chats, chats).slice(0, STASH_CHATS_LIMIT),
-        references: union(current.references, prompt.references),
-        ...(quote === undefined ? {} : { quote: quote.text, quoteSource: quote.itemId })
+        references: union(current.references, prompt.references)
     };
 }
 

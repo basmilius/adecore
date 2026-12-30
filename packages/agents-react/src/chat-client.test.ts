@@ -1,5 +1,13 @@
 import { describe, expect, jest, spyOn, test } from 'bun:test';
-import type { AgentRequestType, ChatBookmark, ChatEvent, ChatHistoryResult, ChatVisual, ProviderInfo } from '@adecore/agent-contracts';
+import {
+    AGENT_REQUEST_SCHEMAS,
+    type AgentRequestType,
+    type ChatBookmark,
+    type ChatEvent,
+    type ChatHistoryResult,
+    type ChatVisual,
+    type ProviderInfo
+} from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import { ChatClient } from './chat-client';
 import type { ChatPage, ChatSink, ChatThreadInfo, ChatThreadItem } from './chat-sink';
@@ -650,6 +658,15 @@ describe('ChatClient', () => {
         await client.open('a', {});
         await client.send('a', 'hello', { delivery: 'steer' });
         expect(transport.of('chat.send')[0]?.payload).toMatchObject({ chatId: 'a', text: 'hello', delivery: 'steer' });
+    });
+
+    test('send carries how the text spells its references', async () => {
+        const { transport, client } = setup();
+        await client.open('a', {});
+        await client.send('a', 'see #Plan 3', { references: ['view-plan'], referenceNames: { 'view-plan': 'Plan 3' } });
+        const { payload } = transport.of('chat.send')[0]!;
+        expect(payload).toMatchObject({ references: ['view-plan'], referenceNames: { 'view-plan': 'Plan 3' } });
+        expect(AGENT_REQUEST_SCHEMAS['chat.send'].payload.parse(payload)).toHaveProperty('referenceNames', { 'view-plan': 'Plan 3' });
     });
 
     test('a status event lands in the store for a chat this window never attached', async () => {

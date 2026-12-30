@@ -22,6 +22,7 @@ A renderer never sends a message, reads a path or opens an address itself. Every
 | `openLink(scopeId, reading)` | A link chip draws but does nothing. |
 | `diff(scopeId, payload)` | An [open Diff](/intelligent-ui/host/links#open-diffs) stays a chip. |
 | `openUrl(scopeId, url)` | A source cannot be opened. |
+| `useProjects(scopeId)` | A Project is its name in plain words. It answers a function from an id to a `UiProject`, or null. |
 | `subscribe(scopeId, chatId, changed)` | Visible blocks only refresh on their own interval. |
 
 ## Models
@@ -54,7 +55,7 @@ A renderer gets `UiRendererProps`: the evaluated `UiViewNode`, its rendered `chi
 
 A renderer is a component for the props of its catalog entry. In the context, `link` answers a `chip` it can open or `plain` text, with a label, `diff(nodeId)` answers what the host read for an open Diff (`reading`, the `patch`, or `refused` with its reason) and is undefined where the Diff stays a chip, a Place's point is in decimal degrees, and `answer` is the choice and whether it is `sending`, `sent` or `queued`. A live value comes with the previous reading and whether it changed or went stale. `liveNode` answers a `UiLiveNodeState` for a node that reads live data: `live`, or `stale` while a failed read left its last value. The block dims every stale node itself, so a renderer only lights a value that changed.
 
-`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. It takes the evaluated top-level nodes as `nodes` and lays them out itself, so it asks for the drawing with `draw(nodes, parent)`: some nodes to draw, and the type of the component they stand in, `$block` for the block itself. Pass the renderers' `context` too, so a fold is remembered and an open Diff has its patch. `children` stand in place of the nodes, for a block shown as its Markdown. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
+`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. It takes the evaluated top-level nodes as `nodes` and lays them out itself, so it asks for the drawing with `draw(nodes, parent)`: some nodes to draw, and the type of the component they stand in, `$block` for the block itself. Pass the renderers' `context` too, so a fold is remembered and an open Diff has its patch. `children` stand in place of the nodes, for a block shown as its Markdown. Set `bare` where the block stands in a card of your own: it then has no border, no head and no fold. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
 
 A few helpers draw the data of a block for a renderer of your own:
 

@@ -6,10 +6,10 @@ import {
     EMPTY_DRAFT,
     flushDrafts,
     giveBackUnsent,
-    joinDraftText,
     readDraft,
     takeDraftOffers,
     takeDraftReplacements,
+    withText,
     writeDraft,
     writeDraftSoon,
     type ChatDraft,
@@ -17,6 +17,7 @@ import {
 } from '../../drafts';
 import type { DraftImages } from '../../image-refs';
 import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf, queuedEditStamp } from '../../queued-edit';
+import { pointsBody, withPoints } from '../../quote';
 import {
     askForReturned,
     heldMessages,
@@ -32,6 +33,7 @@ import {
 import type { ComposerInputHandle } from '../ComposerInput';
 import { QuoteTakerContext } from '../quote-selection';
 import { removeFile } from './insert';
+import { insertPoints } from './quote-field';
 
 /*
  * What the box is in the middle of, kept up by whoever does it, at the moment it starts and ends. A
@@ -79,7 +81,7 @@ export interface ComposerDraft {
     latest: RefObject<ChatDraft>;
     /* The mentions and skills default to the draft's own as last rendered. */
     setText(next: string, mentions?: string[], skills?: string[]): void;
-    /* Takes over the files and ranges the editor reports; they live there, and the draft keeps a picture of them. */
+    /* Takes over the files, ranges and quotes the editor reports; they live there, and the draft keeps a picture of them. */
     setImages(images: DraftImages): void;
     /*
      * Puts another draft in the box: an empty one after a send, or after the draft went on the shelf.
@@ -130,7 +132,6 @@ export interface ComposerDraft {
     returned: number;
     /* How many offered texts joined the draft under an open queued message, where nobody sees them arrive. */
     offeredUnder: number;
-    removeQuote(): void;
     /* Takes a file out with every pill that names it, by the key of its upload, as a step the editor can undo. */
     removeAttachment(key: string): void;
 }
@@ -270,7 +271,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(
         () =>
             takeDraftOffers(chatId, (offered) => {
-                const joined = (under: ChatDraft): ChatDraft => ({ ...under, text: joinDraftText(under.text, offered) });
+                const joined = (under: ChatDraft): ChatDraft => withText(under, offered);
 
                 setState((current) =>
                     current.editing === null
@@ -309,8 +310,18 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     useEffect(
         () =>
-            registerQuoteTaker?.((selected, itemId) => {
-                setState((current) => ({ ...current, version: current.version + 1, draft: { ...current.draft, quote: selected, quoteSource: itemId } }));
+            registerQuoteTaker?.((quotes, itemId) => {
+                const points = pointsBody(quotes, itemId);
+
+                // In the editor it is a step of the history, at the caret; without one on screen it goes under the text.
+                if (inputRef.current?.edit((state) => insertPoints(state, points)) !== true) {
+                    setState((current) => ({
+                        ...current,
+                        version: current.version + 1,
+                        draft: { ...current.draft, ...withPoints(current.draft, points, current.draft.text.length) }
+                    }));
+                }
+
                 inputRef.current?.focus();
             }),
         [registerQuoteTaker, inputRef]
@@ -379,7 +390,12 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     const setImages = (images: DraftImages): void => {
         setState((current) => ({
             ...current,
-            draft: { ...current.draft, attachments: images.attachments as ChatDraft['attachments'], imageRefs: images.refs as ChatDraft['imageRefs'] }
+            draft: {
+                ...current.draft,
+                attachments: images.attachments as ChatDraft['attachments'],
+                imageRefs: images.refs as ChatDraft['imageRefs'],
+                quotes: images.quotes as ChatDraft['quotes']
+            }
         }));
     };
 
@@ -448,11 +464,6 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         busy.current = { ...busy.current, ...change };
     };
 
-    const removeQuote = (): void => {
-        setDraft((current) => ({ ...current, quote: '', quoteSource: null }));
-        inputRef.current?.focus();
-    };
-
     const removeAttachment = (key: string): void => {
         inputRef.current?.edit((editor) => removeFile(editor, key));
     };
@@ -478,7 +489,6 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         putBack,
         returned: state.returned,
         offeredUnder: state.offeredUnder,
-        removeQuote,
         removeAttachment
     };
 }

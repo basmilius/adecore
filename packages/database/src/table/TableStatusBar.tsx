@@ -18,8 +18,8 @@ interface TableStatusBarProps {
     elapsedMs: number;
     bounds: PageBounds;
     counting: boolean;
-    /* False while the page on screen is not the one a count would be of. */
-    canCount?: boolean;
+    /* False while the page on screen is not of the filters asked for, which leaves the total out: it would be read as theirs. */
+    showTotal?: boolean;
     /* Shown on the right; left out when fewer than two cells are selected. */
     selection?: SelectionFigures | null;
     /* Who changed the table, for a change that is on screen already. */
@@ -35,7 +35,7 @@ export function TableStatusBar({
     elapsedMs,
     bounds,
     counting,
-    canCount = true,
+    showTotal = true,
     selection,
     updated,
     onCount,
@@ -51,12 +51,13 @@ export function TableStatusBar({
             <span className="flex items-center gap-1 tabular-nums">
                 {bounds.to === 0 ? t('table.noRows') : t('table.range', { from: formatNumber(bounds.from), to: formatNumber(bounds.to) })}
                 {bounds.to > 0 &&
+                    showTotal &&
                     (bounds.exact ? (
                         <span>{t('table.total', { total: formatNumber(bounds.total) })}</span>
                     ) : (
                         <>
                             <span>{t('table.of')}</span>
-                            <Button size="xs" aria-label={t('table.count')} disabled={counting || !canCount} onClick={onCount}>
+                            <Button size="xs" aria-label={t('table.count')} disabled={counting} onClick={onCount}>
                                 {counting && <Spinner size={12} />}
                                 {t('table.atLeast', { total: formatNumber(bounds.total) })}
                             </Button>

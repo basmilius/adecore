@@ -32,10 +32,10 @@ interface EditedPage {
 }
 
 /*
- * An update only names the row by its key, so the server takes it over whatever somebody else put in
- * the cell since. This reads the edited cells again and says which hold another value now. A cell the
- * page only has a preview of goes by the whole value its edit started from, and without one it counts
- * as changed: two long texts can share their start and their length. A row that is gone is left to the
+ * An update only names the row by its key, so it would replace whatever somebody else put in the cell
+ * since. This reads the edited cells again and says which hold another value now. A cell the page only
+ * has a preview of goes by the whole value its edit started from, and without one it counts as
+ * changed: two long texts can share their start and their length. A row that is gone is left to the
  * submit, which refuses it.
  */
 export async function findEditConflicts(

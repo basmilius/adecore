@@ -15,16 +15,18 @@ const RUNS: Readonly<Record<UiPart['kind'], string>> = {
 /*
  * The parts of a card or of a tab in it, a hairline between two. Each fades in as it arrives, and for a person
  * who asked for less motion only that. A flush part pads its own rows, so they reach the edges of the card.
+ * With `joined` the choices follow what is over them as its last lines, without a hairline.
  */
-export function UiParts({ parts, parent }: { parts: readonly UiPart[]; parent: string }): ReactNode {
+export function UiParts({ parts, parent, joined = false }: { parts: readonly UiPart[]; parent: string; joined?: boolean }): ReactNode {
     const draw = useContext(UiDrawContext);
 
     return parts.map((part) => (
         <div
             key={part.id}
             className={clsx(
-                'min-w-0 transition-[opacity,translate] duration-160 ease-out not-first:border-t not-first:border-border-soft motion-safe:starting:translate-y-0.5 starting:opacity-0',
-                !part.flush && 'px-3.5 py-3',
+                'min-w-0 transition-[opacity,translate] duration-160 ease-out motion-safe:starting:translate-y-0.5 starting:opacity-0',
+                joined && part.nodes[0]?.type === 'Choices' ? 'not-first:-mt-2' : 'not-first:border-t not-first:border-border-soft',
+                !part.flush && 'px-4 py-3',
                 RUNS[part.kind]
             )}
         >

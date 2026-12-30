@@ -890,6 +890,38 @@ describe('an update of a tool call', () => {
         expect(state('other', { exit_code: 1 })).toBe('done');
     });
 
+    test("the outcome in Grok's envelope counts beside content the call shows", () => {
+        const ended = (output: unknown) => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Grok'));
+            const content = [{ type: 'content', content: { type: 'text', text: 'task\tt1\n.env was not copied' } }];
+            const rawOutput = { type: 'MCP', tool_name: 'agent_start', server_name: 'host', output };
+            const update = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'use_tool', kind: 'other', status: 'completed', content, rawOutput };
+
+            return protocol.update('s', { sessionId: 's', update }).find((event) => event.type === 'tool.done');
+        };
+
+        const shown = 'task\tt1\n.env was not copied';
+
+        expect(ended({ ErrorOutput: 'task\tt1' })).toMatchObject({ state: 'error', output: shown });
+        expect(ended({ OkayOutput: 'task\tt1' })).toEqual({ type: 'tool.done', ref: 'c', state: 'done', output: shown });
+        expect(ended({ PartialOutput: 'task\tt1' })).toMatchObject({ state: 'done', output: shown, outcomeUnknown: true });
+    });
+
+    test('a completed call whose MCP result says it failed is a failed one', () => {
+        const state = (update: Record<string, unknown>): unknown => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+            const call = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'deploy', kind: 'other', status: 'completed', ...update };
+            const done = protocol.update('s', { sessionId: 's', update: call }).find((event) => event.type === 'tool.done');
+
+            return done?.type === 'tool.done' ? done.state : null;
+        };
+        const content = [{ type: 'text', text: 'No such site' }];
+
+        expect(state({ rawOutput: { content, isError: true } })).toBe('error');
+        expect(state({ content: [{ type: 'content', content: content[0] }], rawOutput: { content, isError: true } })).toBe('error');
+        expect(state({ rawOutput: { content, isError: false } })).toBe('done');
+    });
+
     test('a call_mcp_tool is a tool of a server only while its input names both', () => {
         const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
         protocol.nameMcpTools('mcp_', ['host']);

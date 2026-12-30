@@ -293,6 +293,11 @@ describe('a send repeated under its request id after a restart', () => {
         await second.core.resumeRun('chat', running.turnId, 2);
         second.finishTurn();
         await drained(second.core);
+        // The CLI that went may have it, so only the person sends it again.
+        expect(second.sent.map((input) => input.text)).not.toContain('and the tests');
+        expect(second.chat().info.queue).toMatchObject([{ steering: true, undelivered: 'unsure' }]);
+        second.core.sendNow('chat', waiting.id);
+        await drained(second.core);
         expect(second.sent.at(-1)!.text).toBe('and the tests');
         expect((await second.core.send('chat', 'and the tests', {}, [], 'request-1')).queued).toBe(false);
         expect(userTexts(second.chat())).toEqual(['fix the lexer', 'now the parser', 'and the tests']);

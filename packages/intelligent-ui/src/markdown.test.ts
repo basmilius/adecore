@@ -13,7 +13,7 @@ function shape(nodes: readonly UiNode[]): unknown[] {
 }
 
 describe('angle brackets in words', () => {
-    test.each(['Array<string>', 'Map<string, number>', 'Promise<Weather>', 'a < b and b > c', '5<6'])('keeps %s as text', (words) => {
+    test.each(['Array<string>', 'Map<string, number>', 'Promise<Report>', 'a < b and b > c', '5<6'])('keeps %s as text', (words) => {
         const compiled = block(`<Callout tone="info">Returns ${words} from the station.</Callout>`);
         expect(compiled.diagnostics).toEqual([]);
         expect(shape(compiled.nodes)).toEqual([['Callout', `Returns ${words} from the station.`]]);
@@ -179,7 +179,7 @@ test('an agent hears nothing yet of the components and props that are only drawn
     const said = [uiSessionNote(), uiSessionNote({ catalog: 'names' }), uiReferenceText()].join('\n');
 
     // The plain words are fine in a description; as a prop each is followed by its question mark.
-    const quiet = /\b(?:Flow|Hop|Shifts?|Findings?|Checks?|Ref|targetLabel)\b|\b(?:note|total|check|until|target)\?/;
+    const quiet = /\b(?:Flow|Hop|Countdown|Schedule|Weather|NowPlaying|Shifts?|Findings?|Checks?|Ref|targetLabel)\b|\b(?:note|total|check|until|target)\?/;
 
     expect(quiet.exec(said)).toBeNull();
     expect(UI_ANNOUNCED).toContain('Table');

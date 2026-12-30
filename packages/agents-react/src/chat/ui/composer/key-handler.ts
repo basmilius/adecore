@@ -1,6 +1,7 @@
 import { isModHeld, matchesShortcut } from '@adecore/ui';
 import { indentLess, indentMore, insertNewline } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import type { TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { ChatHost } from '../../../host/host';
 import type { ComposerSend } from '../../composer-send';
@@ -9,6 +10,7 @@ import type { ChatSendKey } from '../../send-key';
 import { STASH_SHORTCUT } from '../../stash';
 import { pageTimeline } from '../../timeline-scroll';
 import { enterAction, inCode, inFenceBody, inOpenFence, listItemAt, recallDirection, tabSpaces } from './keys';
+import { arrowPastPoints, deleteAtQuestion, leaveAnswer, openPoint, quotesOf } from './quote-field';
 import type { ComposerMenus } from './use-composer-menus';
 import type { PromptHistory } from './use-prompt-history';
 import type { PromptSuggestion } from './use-prompt-suggestion';
@@ -33,6 +35,10 @@ interface KeyHandlerInput {
     submit(how: ComposerSend, picks: boolean): void;
     /* Puts back what the composer held before a queued message was opened to edit; false when none was. */
     cancelEdit(): boolean;
+    /* Holds an Enter back once while points have no answer; true when it did. */
+    holdPoints(): boolean;
+    /* Whether an Enter is held, which sends Tab to the first point without an answer. */
+    pointsHeld: boolean;
     /* Lets go of the place held for files that are still being read; false when none is. */
     cancelImport(): boolean;
 }
@@ -134,7 +140,26 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
     return false;
 }
 
-function enter(e: KeyboardEvent, view: EditorView, { host, sendKey, submit }: KeyHandlerInput): boolean {
+function dispatched(view: EditorView, spec: TransactionSpec | null): boolean {
+    if (spec !== null) {
+        view.dispatch(spec);
+    }
+
+    return spec !== null;
+}
+
+/* The keys that mean something of their own beside a question: Tab goes to the next point to answer, and a delete selects before it removes. */
+function pointKey(e: KeyboardEvent, view: EditorView, held: boolean): boolean {
+    const { state } = view;
+
+    if (e.key === 'Tab' && isPlain(e)) {
+        return dispatched(view, held ? openPoint(state) : openPoint(state, state.selection.main.head));
+    }
+
+    return (e.key === 'Backspace' || e.key === 'Delete') && !state.readOnly && dispatched(view, deleteAtQuestion(state, e.key, e.repeat));
+}
+
+function enter(e: KeyboardEvent, view: EditorView, { host, sendKey, menus, submit, holdPoints }: KeyHandlerInput): boolean {
     const { state } = view;
     const { from, to, head } = state.selection.main;
     // Parsed to the end, since the fence that closes the block can sit after the caret.
@@ -155,7 +180,8 @@ function enter(e: KeyboardEvent, view: EditorView, { host, sendKey, submit }: Ke
     );
 
     if (action === 'newline') {
-        return insertNewline(view);
+        // An empty line in an answer that asks for another leaves the answer.
+        return (!inOpenFence(tree, head) && dispatched(view, leaveAnswer(state))) || insertNewline(view);
     }
 
     if (action === 'continue-list') {
@@ -174,6 +200,13 @@ function enter(e: KeyboardEvent, view: EditorView, { host, sendKey, submit }: Ke
     if (action === 'leave-list') {
         view.dispatch({ changes: { from: line.from, to: line.to }, selection: { anchor: line.from }, userEvent: 'delete' });
 
+        return true;
+    }
+
+    // An Enter on a command fills it in, which sends nothing in a message with points.
+    const command = menus.commandMenuOpen || menus.typedExpanding !== undefined;
+
+    if (action === 'send' && isPlain(e) && !command && holdPoints()) {
         return true;
     }
 
@@ -253,6 +286,10 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
             return true;
         }
 
+        if (pointKey(e, view, input.pointsHeld)) {
+            return true;
+        }
+
         if (e.key === 'Tab' && isPlain(e) && suggestion !== null) {
             suggestion.accept();
 
@@ -264,8 +301,10 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
         }
 
         const { from, to } = view.state.selection.main;
-        const direction = recallDirection({ key: e.key, text, from, to, recalled: history.recalled(text) });
+        const first = quotesOf(view.state)[0];
+        const start = first?.from === 0 ? first.answer.from : 0;
+        const direction = recallDirection({ key: e.key, text, from, to, start, recalled: history.recalled(text) });
 
-        return direction !== null && history.recall(direction);
+        return (direction !== null && history.recall(direction)) || (isPlain(e) && !view.state.readOnly && dispatched(view, arrowPastPoints(view, e.key)));
     };
 }

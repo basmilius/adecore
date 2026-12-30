@@ -237,7 +237,7 @@
     /* A part whose rows reach the edges of its card pads them itself. Inside a pane or a fold, which has a padding
        of its own, it reaches back over that; what stands inside such a part has nothing left to reach over. */
     .chat-ui-inset {
-        --chat-ui-bleed: 0.875rem;
+        --chat-ui-bleed: 1rem;
     }
     .chat-ui-bleed {
         margin-inline: calc(var(--chat-ui-bleed, 0px) * -1);
@@ -303,6 +303,41 @@
     --tw-prose-quotes: var(--text-muted);
     --tw-prose-code: var(--text-muted);
     --tw-prose-pre-code: var(--text-muted);
+}
+/* A blockquote a person sent reads as a question does in the composer: muted, with what they wrote right
+   under it. `QuotedMessage` draws the ones a message lists in `quotes`. */
+.chat-markdown.chat-message blockquote {
+    --tw-prose-body: var(--text-muted);
+    --tw-prose-headings: var(--text-muted);
+    --tw-prose-bold: var(--text-muted);
+    --tw-prose-quotes: var(--text-muted);
+    --tw-prose-code: var(--text-muted);
+    margin-block: 0;
+    padding: 0;
+    border: 0;
+    font-style: normal;
+    font-weight: 400;
+}
+.chat-markdown.chat-message blockquote p::before,
+.chat-markdown.chat-message blockquote p::after {
+    content: none;
+}
+.chat-markdown.chat-message blockquote > :first-child,
+.chat-markdown.chat-message blockquote + * {
+    margin-top: 0;
+}
+.chat-markdown.chat-message blockquote > :last-child {
+    margin-bottom: 0;
+}
+.chat-markdown.chat-message :has(+ blockquote) {
+    margin-bottom: 8px;
+}
+/* Muted already, so only the indentation tells a quote in a quote apart. */
+.chat-markdown.chat-message blockquote blockquote {
+    padding-left: 12px;
+}
+.chat-markdown.chat-message hr {
+    margin-block: 12px;
 }
 /* Headings stay on the app's scale, which is flatter than the one prose brings. */
 .chat-markdown :is(h1, h2, h3, h4) {
@@ -486,7 +521,8 @@
 /* The chat composer is a CodeMirror editor, whose base theme lands in an unlayered style tag at
    mount. These rules stay unlayered too, and carry one class more than the theme's selectors. */
 .composer-input .cm-editor {
-    max-height: 200px;
+    /* A thread hands down 40% of its height (`Timeline`); a composer anywhere else keeps this. */
+    max-height: var(--composer-max-height, 200px);
 }
 .composer-input .cm-editor.cm-focused {
     outline: none;
@@ -636,6 +672,43 @@
     padding-bottom: 4px;
     border-bottom-left-radius: 6px;
     border-bottom-right-radius: 6px;
+}
+
+/* A question from an answer and the lines that answer it. `QuotedMessage` draws a sent one the same. */
+/* Inline, or the editor's buffers on either side of the widget would each take a line of their own. */
+.composer-input .cm-quote-text {
+    display: -webkit-inline-box;
+    width: 100%;
+    overflow: hidden;
+    vertical-align: top;
+    border-radius: 4px;
+    color: var(--text-muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: text;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+.composer-input .cm-quote-selected .cm-quote-text {
+    background: var(--selection);
+}
+.composer-input .cm-content .cm-line.cm-answer {
+    position: relative;
+    margin-left: 22px;
+}
+.composer-input .cm-content .cm-line.cm-answer-first::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    left: -22px;
+    width: 14px;
+    height: 14px;
+    background: var(--text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 10 5 5-5 5'/%3E%3Cpath d='M20 15H8.5a4.5 4.5 0 0 1 0-9H11'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+}
+.composer-input .cm-content .cm-line.cm-quote-gap {
+    padding-top: 8px;
 }
 
 /* The empty thread's scene: a question that goes out, and the model typing before its answer stands. */

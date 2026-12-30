@@ -58,6 +58,24 @@ export default function WorkDemo() {
                     )
                 ]}
             />
+            <DemoBlock
+                nodes={[
+                    ui('Weather', { condition: 'partly', temperature: 4, facts: ['Wind SW 4', 'Sunset 16:41'] }, 'Dry until 14:00, then rain'),
+                    ui('NowPlaying', { title: 'Random Access Memories', detail: 'Daft Punk, living room', kind: 'music', position: 740, duration: 3480 })
+                ]}
+            />
+            <DemoBlock
+                nodes={[
+                    ui('Countdown', { until: '2027-01-29', from: '2026-12-01' }, 'The site goes live'),
+                    ui(
+                        'Schedule',
+                        {},
+                        ui('Run', { at: '03:00', state: 'running' }, 'Backups'),
+                        ui('Run', { at: 'Every Monday', state: 'planned', detail: 'read only' }, 'Dependency updates')
+                    ),
+                    ui('Lines', {}, ui('Line', { tone: 'success' }, 'The release is live'), ui('Line', { icon: 'merge' }, 'Six pull requests merged'))
+                ]}
+            />
         </div>
     );
 }

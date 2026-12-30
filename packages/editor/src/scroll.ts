@@ -4,12 +4,7 @@
  * target out of reach lands a third of the way down the view.
  */
 
-/*
- * `relative` keeps a caret in view with a margin, the way typing and moving do. `center` always puts the
- * target a third from the top, also one already in view, and `centerDown` and `centerUp` do so only when
- * it is out of view or on the wrong side of that mark, so stepping through results in one direction keeps
- * them where the eye expects them.
- */
+/* The kinds `EditorReveal` describes. `relative` is also how typing and moving keep the caret in view. */
 export type ScrollKind = 'relative' | 'center' | 'centerDown' | 'centerUp';
 
 export interface ScrollRequest {

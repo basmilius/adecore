@@ -76,9 +76,8 @@ const NO_NONESSENTIAL_TRAFFIC = { DISABLE_AUTOUPDATER: '1', DISABLE_BUG_COMMAND:
 /*
  * The CLI starts a turn without waiting for the person's claude.ai connectors. In the first turn of a resumed session it
  * then tells the agent that the tools the transcript knew are gone, and they return seconds later (measured on Claude Code
- * 2.1.322). With this the first turn waits until every server connected or failed, each within the CLI's own connect
- * timeout. A new session has no tools to lose and the wait more than doubles the time to its first request (measured on
- * Claude Code 2.1.354), so it hears of the connectors in its second request instead.
+ * 2.1.322). With this the first turn waits until every server connected or failed. A new session does without: it has no
+ * tools to lose, and the wait more than doubles the time to its first request (measured on Claude Code 2.1.354).
  */
 const BLOCKING_MCP_STARTUP = { MCP_CONNECTION_NONBLOCKING: 'false' };
 
@@ -216,8 +215,7 @@ function mcpConfig(server: ChatMcpServer): McpServerConfig {
 
 /*
  * Claude Code driven through the Claude Agent SDK. The CLI is the person's own, so the SDK starts the
- * launch command through `launch.spawn` and never the binary it bundles. The process stays alive between
- * turns; the session starts a new backend with a resume when it needs one. The SDK's messages are the
+ * launch command through `launch.spawn` and never the binary it bundles. The SDK's messages are the
  * CLI's frames, so `ClaudeProtocol` reads them. A permission request reaches it as the `can_use_tool`
  * frame the SDK answered through `canUseTool`.
  */

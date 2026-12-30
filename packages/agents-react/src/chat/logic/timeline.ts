@@ -4,14 +4,18 @@ import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { CommandLook, ToolLook, ToolRunCard, ToolRunStep } from '../../host/host';
-import type { Look, SubagentBranch, TimelineRow, TurnCounts } from '../../host/timeline-row';
+import type { Look, SubagentBranch, TimelineRow, TurnCounts, TurnStart } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
+import { toolsOf } from './card-rows';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
+import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, withoutRetryNotices, wokenByRefusal, type LimitRow } from './limit-run';
+import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
+import { taskCallsIn } from './task-calls';
 import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { cardStepsOf, runCardOf } from './tool-looks';
@@ -51,14 +55,14 @@ function shownRows(rows: TimelineRow[], options: TimelineOptions): TimelineRow[]
 }
 
 /*
- * A turn runs in two rhythms. The tool lines are a list and read as one when they sit tight
- * against each other; prose and cards are blocks and need room around them. Where the two meet,
- * the block gap marks the seam, so an answer never looks glued to the call above it.
+ * Tool lines are a list and read as one when they sit tight against each other. Prose and cards are
+ * blocks and need room around them, also from each other, so an answer never looks glued to the call
+ * above it.
  */
 const BLOCK_KINDS = new Set<TimelineRow['kind']>(['assistant', 'report', 'message', 'sent', 'work-card', 'changed-files', 'todos', 'app-card', 'visual']);
 
 export function isBlock(row: TimelineRow): boolean {
-    return BLOCK_KINDS.has(row.kind) || isImageRow(row);
+    return BLOCK_KINDS.has(row.kind) || isImageRow(row) || (row.kind === 'note' && row.signIn !== undefined);
 }
 
 /*
@@ -244,6 +248,10 @@ export function agentTurnLabel(turn: ChatThreadTurn): string {
         return i18next.t('agent-chat:turn.continued');
     }
 
+    if (turn.taskFailed === true) {
+        return i18next.t('agent-chat:turn.subagentFailed', { label: turn.label });
+    }
+
     if (turn.taskToolUseId !== undefined) {
         return i18next.t('agent-chat:turn.subagentFinished', { label: turn.label });
     }
@@ -254,6 +262,11 @@ export function agentTurnLabel(turn: ChatThreadTurn): string {
     return command === undefined
         ? i18next.t('agent-chat:turn.backgroundFinished', { label: turn.label })
         : i18next.t('agent-chat:turn.subagentFinished', { label: command });
+}
+
+/* Whether the agent went on at a wake-up of its own, not over the work of a task, a sub-agent or a message. */
+export function wokeOnItsOwn(turn: ChatThreadTurn): boolean {
+    return turn.wakeup === true || (turn.taskToolUseId === undefined && (turn.taskIds ?? turn.messageFrom) === undefined);
 }
 
 /* The items of the turn tell a turn a person stopped from one the machine ended after a restart. */
@@ -268,11 +281,6 @@ export function turnLabel(turn: ChatThreadTurn, items: readonly ChatThreadItem[]
         default:
             return i18next.t('agent-chat:turn.worked', { duration });
     }
-}
-
-// A subagent's own work, and an agent it opened, belong to its row, not to the thread; an old record has no row for it.
-function parentOf(item: ChatThreadItem): string | null {
-    return item.kind === 'tool' || item.kind === 'assistant' || item.kind === 'subagent' ? (item.parentToolUseId ?? null) : null;
 }
 
 // Deeper than the CLI forwards any call; it also ends a chain of rows that would name each other.
@@ -448,29 +456,175 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     }
 }
 
-/*
- * The run a card is gathering. A thought is held until the next call of the run says it lies between two, and
- * stands under the card as a row of its own until then.
- */
-interface CardRun {
-    card: ToolRunCard;
-    items: Array<ChatToolItem | ChatThinkingItem>;
-    thoughts: ChatThinkingItem[];
+type CardRow = Extract<TimelineRow, { kind: 'work-card' }>;
+
+/* Whether an item leaves no row between the calls of a card. */
+function drawsNothing(
+    item: ChatThreadItem,
+    items: readonly ChatThreadItem[],
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>
+): boolean {
+    return (
+        parentOf(item) !== null ||
+        limited.get(item.id) === null ||
+        // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
+        (item.kind === 'approval' && approvesCard(item, items, options))
+    );
 }
 
-function flushCard(run: CardRun | null, rows: TimelineRow[], options: TimelineOptions, trace?: TurnTrace): null {
-    if (run === null) {
-        return null;
+/*
+ * The replies no card takes in: the last one before a person spoke again, and the one a settled turn ends on, also
+ * when calls came after it.
+ */
+function standingReplies(items: readonly ChatThreadItem[], settled: boolean): ReadonlySet<string> {
+    const standing = new Set<string>();
+    let last: string | null = null;
+    let lastAnswer: string | null = null;
+
+    const settle = (): void => {
+        [last, lastAnswer].forEach((id) => id !== null && standing.add(id));
+        last = null;
+        lastAnswer = null;
+    };
+
+    for (const item of items) {
+        if (item.kind === 'user') {
+            settle();
+        } else if (item.kind === 'assistant' && parentOf(item) === null && item.text.trim() !== '') {
+            last = item.id;
+            lastAnswer = item.phase === 'commentary' ? lastAnswer : item.id;
+        }
     }
 
-    const id = `card-${run.items[0]!.id}`;
-    const expanded = options.expandedGroups.has(id);
+    if (settled) {
+        settle();
+    }
 
-    trace?.groupStates.push({ id, expanded });
-    rows.push({ kind: 'work-card', id, card: run.card, items: run.items, expanded });
-    rows.push(...run.thoughts.map((item): TimelineRow => ({ kind: 'thinking', id: item.id, item })));
+    return standing;
+}
 
-    return null;
+/*
+ * Whether a card that gathers goes on over an item: plain calls, what the agent said in passing and a request a person
+ * allowed. Anything a person has to see, such as an error, a refusal or an answer of some length, stands by itself.
+ */
+function passes(item: ChatThreadItem, standing: ReadonlySet<string>, options: TimelineOptions): boolean {
+    switch (item.kind) {
+        case 'tool':
+            return (
+                item.workflow === undefined &&
+                !isImageGeneration(item) &&
+                handbackReportOf(item) === null &&
+                sentMessageOf(item, options.commandLooks, options.toolLooks) === null &&
+                runCardOf(item, options.toolLooks) === null
+            );
+        case 'assistant':
+            return (
+                !item.streaming &&
+                item.phase !== 'final_answer' &&
+                !standing.has(item.id) &&
+                !item.ui?.length &&
+                !item.text.includes('```') &&
+                isShort(item.text)
+            );
+        case 'approval':
+            return item.decision !== 'deny';
+        default:
+            return false;
+    }
+}
+
+/* The last call of the run a card draws from `start` on. What follows that call stands under the card, until another call of it comes. */
+function endOfCard(
+    items: readonly ChatThreadItem[],
+    start: number,
+    card: ToolRunCard,
+    todos: TodosRow | null,
+    standing: ReadonlySet<string>,
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>
+): number {
+    let end = start;
+
+    for (let i = start + 1; i < items.length; i++) {
+        const item = items[i]!;
+
+        if (drawsNothing(item, items, options, limited) || item.kind === 'thinking') {
+            continue;
+        }
+
+        if (item.kind === 'tool' && todosOf(item) !== null) {
+            if (item.id === todos?.id) {
+                break;
+            }
+        } else if (item.kind === 'tool' && runCardOf(item, options.toolLooks) === card) {
+            end = i;
+        } else if (limited.has(item.id) || card.gathers !== true || !passes(item, standing, options)) {
+            break;
+        }
+    }
+
+    return end;
+}
+
+/* A run as one card. Thoughts between two calls are steps of it, and anything else between them is the rows it would be outside. */
+function cardRowOf(
+    items: readonly ChatThreadItem[],
+    card: ToolRunCard,
+    options: TimelineOptions,
+    limited: ReadonlyMap<string, LimitRow | null>,
+    trace?: TurnTrace
+): CardRow {
+    const steps: CardRow['items'] = [];
+    const between: NonNullable<CardRow['between']>[number][] = [];
+    let passed: ChatThreadItem[] = [];
+
+    for (const item of items) {
+        if (drawsNothing(item, items, options, limited)) {
+            continue;
+        }
+
+        if (item.kind !== 'tool' || runCardOf(item, options.toolLooks) !== card) {
+            passed.push(item);
+
+            continue;
+        }
+
+        const rows = passed.every((other) => other.kind === 'thinking')
+            ? []
+            : rowsForItems(
+                  passed.filter((other) => other.kind !== 'thinking' || other.text.trim() !== ''),
+                  null,
+                  options,
+                  new Map(),
+                  limited,
+                  true,
+                  trace
+              );
+
+        if (rows.length > 0) {
+            between.push({ after: steps.at(-1)!.id, rows });
+        } else {
+            steps.push(...passed.filter((other) => other.kind === 'thinking'));
+        }
+
+        steps.push(item);
+        passed = [];
+    }
+
+    const id = `card-${steps[0]!.id}`;
+    // A call a person opened stays in sight when the card goes on over it, as it does in a group. The key names the last
+    // of them, so closing the card counts for the calls that were open then and not for one opened later.
+    const opened = between
+        .flatMap(({ rows }) => rows.flatMap(toolsOf))
+        .filter((tool) => options.openCalls?.has(tool.id) === true)
+        .at(-1);
+    const opens = opened !== undefined;
+    const toggleId = opens ? openByItself(`${id}:${opened.id}`) : id;
+    const toggled = options.expandedGroups.has(toggleId);
+    trace?.groupStates.push({ id: toggleId, expanded: toggled });
+
+    return { kind: 'work-card', id, card, items: steps, expanded: toggled !== opens, toggleId, ...(between.length === 0 ? {} : { between }) };
 }
 
 function isImageRow(row: TimelineRow): boolean {
@@ -504,22 +658,44 @@ function rowsForItems(
     todos: TodosRow | null,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
+    limited: ReadonlyMap<string, LimitRow | null>,
+    settled: boolean,
     trace?: TurnTrace
 ): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const work: ToolRun = { thought: null, tools: [] };
-    let run: CardRun | null = null;
+    const standing = standingReplies(items, settled);
 
     const flush = (): void => flushTools(work, rows, options, trace);
 
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]!;
+
         if (parentOf(item) !== null) {
+            continue;
+        }
+
+        const refused = limited.get(item.id);
+
+        if (refused === null) {
+            continue;
+        }
+
+        if (refused !== undefined) {
+            flush();
+            const previous = rows.at(-1);
+
+            if (previous?.kind === 'limit') {
+                rows[rows.length - 1] = joinLimits(previous, refused);
+            } else {
+                rows.push(refused);
+            }
+
             continue;
         }
 
         if (item.kind === 'tool' && todosOf(item) !== null) {
             if (item.id === todos?.id) {
-                run = flushCard(run, rows, options, trace);
                 flush();
                 rows.push(todos);
             }
@@ -530,32 +706,19 @@ function rowsForItems(
         // Without tool lines there is no card either, and a thought between two calls stands by itself.
         const card = item.kind === 'tool' && options.hideTools !== true ? runCardOf(item, options.toolLooks) : null;
 
-        if (item.kind === 'tool' && card !== null) {
+        if (card !== null) {
             flush();
-
-            if (run !== null && run.card !== card) {
-                run = flushCard(run, rows, options, trace);
-            }
-
-            run ??= { card, items: [], thoughts: [] };
-            run.items.push(...run.thoughts, item);
-            run.thoughts = [];
+            const end = endOfCard(items, i, card, todos, standing, options, limited);
+            rows.push(cardRowOf(items.slice(i, end + 1), card, options, limited, trace));
+            i = end;
 
             continue;
         }
 
-        if (run !== null && item.kind === 'thinking') {
-            run.thoughts.push(item);
-
-            continue;
-        }
-
-        // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
+        // An answered request to run a call of a card shows in that card.
         if (options.hideTools !== true && item.kind === 'approval' && approvesCard(item, items, options)) {
             continue;
         }
-
-        run = flushCard(run, rows, options, trace);
 
         const report = handbackReportOf(item);
         const sent = item.kind === 'tool' ? sentMessageOf(item, options.commandLooks, options.toolLooks) : null;
@@ -684,7 +847,6 @@ function rowsForItems(
         }
     }
 
-    flushCard(run, rows, options, trace);
     flush();
 
     return rows;
@@ -740,8 +902,12 @@ function isReply(row: TimelineRow): row is AssistantRow {
     return row.kind === 'assistant' && row.item.text.trim() !== '' && row.item.phase !== 'commentary';
 }
 
+function isShort(text: string): boolean {
+    return text.trim().length < WRAP_UP_LENGTH;
+}
+
 function isWrapUp(row: AssistantRow): boolean {
-    return row.item.text.trim().length < WRAP_UP_LENGTH;
+    return isShort(row.item.text);
 }
 
 /*
@@ -777,6 +943,7 @@ function trailingRows(rows: readonly TimelineRow[]): Set<TimelineRow> {
         rows.filter(
             (row) =>
                 row.kind === 'note' ||
+                row.kind === 'limit' ||
                 isImageRow(row) ||
                 (row.kind === 'approval' && row.item.decision === 'deny') ||
                 (row.kind === 'work' && refused.has(row.tool.toolUseId)) ||
@@ -811,7 +978,7 @@ interface TurnChunk {
 }
 
 /* Items grouped by turn, in order of first appearance; runs of turnless items keep their place. */
-function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
+export function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
     const chunks: TurnChunk[] = [];
     const byTurn = new Map<string, ChatThreadItem[]>();
 
@@ -864,14 +1031,17 @@ function opensUnderItsMessages(turn: ChatThreadTurn, rows: readonly TimelineRow[
     return from.every((id) => senders.has(id));
 }
 
-function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, underMessages: boolean): TimelineRow[] {
+/* What right above a turn already says why the agent went on: the messages that woke it, or the line of a limit when the turn joins that. */
+type ToldBy = 'messages' | 'limit' | null;
+
+function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, told: boolean): TimelineRow[] {
     const rows: TimelineRow[] = [];
 
     if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
         rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
     }
 
-    if (turn?.origin === 'agent' && !underMessages) {
+    if (turn?.origin === 'agent' && !told) {
         // The agent started this one itself, so there is no message of the person to show above it.
         rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
     }
@@ -879,14 +1049,45 @@ function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousS
     return rows;
 }
 
-/* What a turn draws rows of. */
-function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[] {
-    const asked = questionCallsOf(chunkItems);
+/* Why the agent went on, on a header that took in the line that says so. */
+export function startOf(row: TimelineRow): TurnStart | undefined {
+    return row.kind === 'turn-fold' || row.kind === 'working' ? row.start : undefined;
+}
 
-    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id));
+/*
+ * The line of why the agent went on, taken into the header of its work right under it, so the turn
+ * opens on one line. Words the agent said before it started working keep the two apart.
+ */
+function joinStart(rows: TimelineRow[]): TimelineRow[] {
+    const index = rows.findIndex((row) => row.kind === 'turn-start');
+    const start = rows[index];
+    const header = rows[index + 1];
+
+    if (start?.kind !== 'turn-start' || (header?.kind !== 'turn-fold' && header?.kind !== 'working')) {
+        return rows;
+    }
+
+    return [...rows.slice(0, index), { ...header, start: { turn: start.turn, label: start.label } }, ...rows.slice(index + 2)];
+}
+
+/* What a turn draws rows of. */
+function conversationOf(chunkItems: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ChatThreadItem[] {
+    const asked = questionCallsOf(chunkItems);
+    const delegated = taskCallsIn(chunkItems, toolLooks);
+
+    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id) && !delegated.has(item.id));
+}
+
+/*
+ * The calls of a thread that draw no line because the rows of the tasks they opened say it all, by item id, each
+ * with the id of the row that stands for it.
+ */
+export function taskCallsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ReadonlyMap<string, string> {
+    return new Map(chunksByTurn(items).flatMap((chunk) => [...taskCallsIn(chunk.items, toolLooks)]));
 }
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set();
+const NONE_LIMITED: ReadonlyMap<string, LimitRow | null> = new Map();
 
 /* The runs of a thread that a card draws, folded turns included, each as the steps its card gets. */
 export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ToolRunStep[][] {
@@ -899,8 +1100,9 @@ export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly
     };
 
     return chunksByTurn(items).flatMap((chunk) => {
-        const conversation = conversationOf(chunk.items);
-        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map());
+        const conversation = conversationOf(chunk.items, toolLooks);
+        const settled = chunk.items.every((item) => item.kind !== 'turn' || item.state !== 'running');
+        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map(), NONE_LIMITED, settled);
 
         return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
     });
@@ -911,20 +1113,21 @@ function deriveActiveChunk(
     turn: ChatThreadTurn | undefined,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     active: boolean,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
-    const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = conversationOf(chunkItems);
+    const rows = openingRows(turnId, turn, previousSelection, toldBy === 'messages');
+    const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const live = active || (turn === undefined && options.running === true);
     const todos = todosRowOf(conversation, live, options);
     const start = active ? workStart(conversation) : 0;
     const work = conversation.slice(start);
+    const limited = limitFailuresOf(turn, conversation);
 
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, !live), options)));
 
     if (active) {
         rows.push({
@@ -936,9 +1139,9 @@ function deriveActiveChunk(
         });
     }
 
-    rows.push(...shownRows(rowsForItems(work, todos, options, children), options));
+    rows.push(...shownRows(rowsForItems(work, todos, options, children, limited, !live), options));
 
-    return rows;
+    return joinStart(rows);
 }
 
 function deriveSettledTurn(
@@ -946,20 +1149,27 @@ function deriveSettledTurn(
     turn: ChatThreadTurn,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     trace: TurnTrace
 ): TimelineRow[] {
-    const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = conversationOf(chunkItems);
+    const conversation = conversationOf(chunkItems, options.toolLooks);
+    const limited = limitFailuresOf(turn, conversation);
 
     const todos = todosRowOf(conversation, false, options, trace);
 
     const start = workStart(conversation);
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, trace), options)));
     const rest = conversation.slice(start);
-    const work = rowsForItems(rest, todos, options, children, trace);
+    const refused = onlyHitLimit(turn, rest, limited);
+    const told = toldBy === 'messages' || (refused && toldBy === 'limit');
+    const rows = openingRows(turnId, turn, previousSelection, told);
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, true, trace), options)));
+    // A turn the host took up again keeps the messages and tasks of the one before it, and its header names those first.
+    const headedByLabel = turn.origin === 'agent' && Boolean(turn.label) && (turn.messageFrom ?? []).length === 0 && (turn.taskIds ?? []).length === 0;
+    const saysRetry = refused && (toldBy === 'limit' || headedByLabel);
+    const drawn = saysRetry ? withoutRetryNotices(rest, limited) : { work: rest, limited };
+    const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, true, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -974,10 +1184,14 @@ function deriveSettledTurn(
     // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
     // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
     const visible = (row: TimelineRow): boolean =>
+        // Such a turn has no header to open.
+        refused ||
         kept.includes(row) ||
         trailing.has(row) ||
         row === failure ||
         (row.kind === 'note' && row.stays === true) ||
+        // A turn the limit stopped shows so, also when it had said something before.
+        (row.kind === 'limit' && row.failures.some((failure) => failure.turn !== undefined)) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
         row.kind === 'todos' ||
@@ -991,7 +1205,7 @@ function deriveSettledTurn(
     const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
 
     // A turn that ended badly says so, also when nothing is behind its header.
-    if (hidden.length > 0 || turn.state !== 'done') {
+    if (!refused && (hidden.length > 0 || turn.state !== 'done')) {
         rows.push({
             kind: 'turn-fold',
             id: `fold-${turnId}`,
@@ -1005,7 +1219,10 @@ function deriveSettledTurn(
     }
 
     // The fold counts the tool lines it would hide, so a turn of only tools still says how long it worked.
-    rows.push(...work.filter(shows));
+    const shown = work.filter(shows);
+    // Last of the turn, so it stands beside the failures that came right after and gathers them.
+    const stoppedOn = shown.at(-1)?.kind === 'limit' ? shown.pop() : undefined;
+    rows.push(...shown);
     const changed = changedFilesRow(turn, conversation);
 
     if (changed) {
@@ -1016,7 +1233,11 @@ function deriveSettledTurn(
         rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
     }
 
-    return rows;
+    if (stoppedOn !== undefined) {
+        rows.push(stoppedOn);
+    }
+
+    return joinStart(rows);
 }
 
 /* The whole thread as rows; items without a turn (older records) are shown as they are. */
@@ -1090,7 +1311,7 @@ export function createRowKeeper(): (rows: TimelineRow[]) => TimelineRow[] {
 interface CachedTurn {
     items: readonly ChatThreadItem[];
     previousSelection: ModelSelection | null;
-    underMessages: boolean;
+    toldBy: ToldBy;
     expandedTurn: boolean;
     forked: boolean;
     hideTools: boolean;
@@ -1110,7 +1331,7 @@ function cachedTurnMatches(
     chunkItems: readonly ChatThreadItem[],
     previousSelection: ModelSelection | null,
     hasSelection: boolean,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     turnId: string,
@@ -1119,7 +1340,7 @@ function cachedTurnMatches(
 ): boolean {
     if (
         (hasSelection && !sameValue(cached.previousSelection, previousSelection)) ||
-        cached.underMessages !== underMessages ||
+        cached.toldBy !== toldBy ||
         cached.expandedTurn !== options.expandedTurns.has(turnId) ||
         cached.forked !== (options.forkedTurns?.has(turnId) === true) ||
         cached.hideTools !== (options.hideTools === true) ||
@@ -1191,9 +1412,10 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
-                const conversation = conversationOf(chunk.items);
+                const conversation = conversationOf(chunk.items, options.toolLooks);
                 const todos = todosRowOf(conversation, options.running === true, options);
-                const shown = shownRows(rowsForItems(conversation, todos, options, children), options);
+                const limited = limitFailuresOf(undefined, conversation);
+                const shown = shownRows(rowsForItems(conversation, todos, options, children, limited, options.running !== true), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
 
                 for (const row of kept) {
@@ -1215,14 +1437,21 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             // A turn a message opened needs no line of its own when that message stands right above it.
-            const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
+            const woken = !switches && turn?.origin === 'agent';
+            const toldBy: ToldBy = !woken
+                ? null
+                : opensUnderItsMessages(turn, rows)
+                  ? 'messages'
+                  : turn.limit !== undefined && wokenByRefusal(turn, chunk.items, rows, items)
+                    ? 'limit'
+                    : null;
             const active = turnId === options.activeTurnId || turn?.state === 'running';
 
             if (!turn || active) {
                 const prior = turnCache.get(turnId);
                 const priorTurn = prior === undefined ? undefined : new Map(prior.rows.map((row) => [row.id, row]));
                 const kept = keepChunkRows(
-                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children),
+                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, toldBy, active, options, children),
                     uncachedById,
                     priorTurn
                 );
@@ -1241,7 +1470,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
             if (
                 cached !== undefined &&
-                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, underMessages, options, children, turnId, language, locale)
+                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, toldBy, options, children, turnId, language, locale)
             ) {
                 rows.push(...cached.rows);
 
@@ -1249,14 +1478,14 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             const trace: TurnTrace = { groupStates: [], callStates: [], subagentStates: [], subagentChildren: [] };
-            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children, trace);
+            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, toldBy, options, children, trace);
             const kept =
                 cached === undefined ? keepChunkRows(raw, uncachedById) : keepChunkRows(raw, new Map(cached.rows.map((row) => [row.id, row])), uncachedById);
 
             turnCache.set(turnId, {
                 items: chunk.items,
                 previousSelection: hasSelection ? previousSelection : null,
-                underMessages,
+                toldBy,
                 expandedTurn: options.expandedTurns.has(turnId),
                 forked: options.forkedTurns?.has(turnId) === true,
                 hideTools: options.hideTools === true,
@@ -1281,13 +1510,16 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
         }
 
         uncachedById = nextUncached;
+        const gathered = gatherLimits(rows, items, options.expandedGroups);
+        // Gathering makes the rows of a run anew, after the caches of the turns they come from.
+        const drawn = gathered === rows ? rows : keepUnchangedRows(previousRows, gathered);
 
-        if (sameItems(rows, previousRows)) {
+        if (sameItems(drawn, previousRows)) {
             return previousRows;
         }
 
-        previousRows = rows;
+        previousRows = drawn;
 
-        return rows;
+        return drawn;
     };
 }

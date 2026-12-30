@@ -135,6 +135,8 @@ interface UsageRow {
     limits: UsageLimitsSnapshot | null;
     /* The host did not answer the last read of its limits. */
     limitsFailed: boolean;
+    /* The `limitsTurn` of the last read of the limits that settled, failed or not. */
+    limitsTurn: number;
 }
 
 /* A row of a provider a newer host reads is left off: this version has no name, color or price basis for it. */
@@ -168,8 +170,15 @@ function knownLimits(limits: Tolerant<UsageLimitsSnapshot>): UsageLimitsSnapshot
     return { providers: limits.providers.filter(knownKind) };
 }
 
+let turns = 0;
+
+/* The place of a request for limits among everything that brings them, taken as it is sent. */
+export function limitsTurn(): number {
+    return ++turns;
+}
+
 /* One object for a host nothing was read from yet, so a selector gets a stable snapshot. */
-const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null, limitsFailed: false };
+const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null, limitsFailed: false, limitsTurn: 0 };
 
 interface UsageStore extends Preferences {
     byScope: Record<string, UsageRow>;
@@ -185,10 +194,32 @@ interface UsageStore extends Preferences {
     setLoading(scopeId: string, loading: boolean): void;
     receive(scopeId: string, asked: string, summary: Tolerant<UsageSummaryResult>): void;
     fail(scopeId: string): void;
-    setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>): void;
-    failLimits(scopeId: string): void;
+    /*
+     * `turn` is that of the request this settles; without one it is what the host says now. Only the order of
+     * asking counts, so the outcome of a request from before the last settled one is dropped.
+     */
+    setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>, turn?: number): void;
+    /* The same for a request that failed. With `marked` off the limits still read as current. */
+    failLimits(scopeId: string, turn?: number, marked?: boolean): void;
     /* A host that is forgotten takes its numbers with it; the three preferences are the viewer's and stay. */
     forget(scopeId: string): void;
+}
+
+const lifetimes = new Map<string, AbortController>();
+
+/*
+ * Runs from the first ask until the host is forgotten, which aborts it. A host that comes back under the same id has a new
+ * one, so whoever asked a host something takes this along and drops an answer that comes in after it aborted.
+ */
+export function usageLifetime(scopeId: string): AbortSignal {
+    let lifetime = lifetimes.get(scopeId);
+
+    if (lifetime === undefined) {
+        lifetime = new AbortController();
+        lifetimes.set(scopeId, lifetime);
+    }
+
+    return lifetime.signal;
 }
 
 /* Reads the period, metric and currency again, once another window of the same origin wrote them. */
@@ -205,6 +236,12 @@ export const useUsageStore = createChatStore<UsageStore>(
 
         const patchRow = (scopeId: string, change: Partial<UsageRow>): void => {
             set({ byScope: { ...get().byScope, [scopeId]: { ...(get().byScope[scopeId] ?? EMPTY), ...change } } });
+        };
+
+        const settleLimits = (scopeId: string, turn: number, change: Partial<UsageRow>): void => {
+            if (turn >= (get().byScope[scopeId] ?? EMPTY).limitsTurn) {
+                patchRow(scopeId, { ...change, limitsTurn: turn });
+            }
         };
 
         return {
@@ -238,13 +275,15 @@ export const useUsageStore = createChatStore<UsageStore>(
             fail(scopeId) {
                 patchRow(scopeId, { loading: false, failed: true });
             },
-            setLimits(scopeId, limits) {
-                patchRow(scopeId, { limits: knownLimits(limits), limitsFailed: false });
+            setLimits(scopeId, read, turn = limitsTurn()) {
+                settleLimits(scopeId, turn, { limits: knownLimits(read), limitsFailed: false });
             },
-            failLimits(scopeId) {
-                patchRow(scopeId, { limitsFailed: true });
+            failLimits(scopeId, turn = limitsTurn(), marked = true) {
+                settleLimits(scopeId, turn, marked ? { limitsFailed: true } : {});
             },
             forget(scopeId) {
+                lifetimes.get(scopeId)?.abort();
+                lifetimes.delete(scopeId);
                 const { [scopeId]: _gone, ...rest } = get().byScope;
                 set({ byScope: rest });
             }

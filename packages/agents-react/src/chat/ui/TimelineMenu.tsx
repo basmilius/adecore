@@ -38,7 +38,8 @@ export function TimelineMenuPopup({
     const providers = useProviders((host) => host);
     const forkBlocked = useChatRow(chatId ?? '', (row) => (turnId === null ? null : forkRefusal(row?.info ?? null, row?.structure[turnId], providers)));
     const markdown = target.row === null ? null : markdownOf(target.row);
-    const markable = chatId !== null && (target.row?.kind === 'user' || target.row?.kind === 'assistant') ? target.row.id : null;
+    const markable =
+        chatId !== null && ((target.row?.kind === 'user' && target.row.delivery === undefined) || target.row?.kind === 'assistant') ? target.row.id : null;
     const lookup = useReferenceLookup(chatId ?? '');
     const { fork, fileLinks } = useChatHost();
     const openFileLink = useOpenFileLink();

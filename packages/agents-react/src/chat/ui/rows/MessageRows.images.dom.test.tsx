@@ -70,10 +70,16 @@ test('same text in two messages keeps URLs, focus and hover local to each pictur
 });
 
 test('a quote with a source keeps its text while the answer points to its own picture', async () => {
-    const row = await mountRows([{ ...message('> Earlier [Image #1]\n\nSee [Image #1] and [Image #2]', [file('new')]), quoteSource: { itemId: 'original' } }]);
-    const [quote, body] = row.querySelectorAll('.chat-markdown');
+    const row = await mountRows([
+        {
+            ...message('> Earlier [Image #1]\n\nSee [Image #1] and [Image #2]', [file('new')]),
+            quotes: [{ from: 0, to: 20, answer: { from: 22, to: 53 }, source: { kind: 'reply', itemId: 'original' } }]
+        }
+    ]);
+    const quote = [...row.querySelectorAll('button')].find((button) => button.textContent === 'Earlier [Image #1]');
+    const body = row.querySelector('.chat-markdown');
 
-    expect(quote?.textContent).toBe('Earlier [Image #1]');
+    expect(quote).toBeDefined();
     expect(quote?.querySelector(pill)).toBeNull();
     expect(sources(body!, pill)).toEqual(['blob:chat/new']);
     expect(body?.textContent).toContain('and [Image #2]');

@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
-import { notResumedNote } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, notResumedNote } from '@adecore/agent-contracts';
 import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
-import type { CommandLook, ToolLook } from '../../host/host';
+import type { CommandLook, ToolLook, ToolLookCall } from '../../host/host';
 import { AGENTS_LOCALES } from '../../locales';
+import { summarizeAside } from './card-rows';
 import { questionCallsOf } from './question-calls';
 import {
     agentTurnLabel,
@@ -16,6 +17,7 @@ import {
     keepUnchangedRows,
     latestCardOf,
     summarizeGroup,
+    taskCallsOf,
     turnCounts,
     turnLabel
 } from './timeline';
@@ -341,7 +343,7 @@ describe('deriveTimelineRows', () => {
         expect(rows[2]).toMatchObject({ summary: '2 commands', expanded: false });
     });
 
-    test('a turn the agent started itself opens with a header line instead of a user bubble', () => {
+    test('a turn the agent started itself opens on one line that says why it went on and how its work went', () => {
         const turn: ChatTurnItem = {
             id: 'ta',
             kind: 'turn',
@@ -362,11 +364,17 @@ describe('deriveTimelineRows', () => {
             { id: 'a9', kind: 'assistant', createdAt: 3000, turnId: 'ta', text: 'The report is ready.', streaming: false }
         ];
         const rows = deriveTimelineRows(items, options);
-        expect(rows.map((row) => row.kind)).toEqual(['turn-start', 'turn-fold', 'assistant']);
-        expect(rows[0]).toMatchObject({ label: 'Went on, "Report written" is done' });
+        expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
+        expect(rows[0]).toMatchObject({ id: 'fold-ta', label: 'Worked, 3s', start: { turn, label: 'Continued, "Report written" is done' } });
 
         const running: ChatThreadItem[] = [{ ...turn, state: 'running', endedAt: null }, work];
-        expect(deriveTimelineRows(running, { ...options, activeTurnId: 'ta' }).map((row) => row.kind)).toEqual(['turn-start', 'working', 'work']);
+        const live = deriveTimelineRows(running, { ...options, activeTurnId: 'ta' });
+        expect(live.map((row) => row.kind)).toEqual(['working', 'work']);
+        expect(live[0]).toMatchObject({ start: { label: 'Continued, "Report written" is done' } });
+
+        // With nothing folded behind it, the turn has no header to take the line in.
+        const answer: ChatThreadItem[] = [turn, items[2]!];
+        expect(deriveTimelineRows(answer, options).map((row) => row.kind)).toEqual(['turn-start', 'assistant']);
     });
 
     test('a message another node sent is said to the chat, and the turn it opened needs no line of its own', () => {
@@ -757,15 +765,16 @@ describe('labels', () => {
 
     test('agentTurnLabel', () => {
         const turn = { id: 't', kind: 'turn' as const, createdAt: 0, turnId: 't', state: 'done' as const, endedAt: 1, costUsd: 0 };
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'slept', taskToolUseId: 'toolu_agent' })).toBe('Went on, "slept" is done');
-        expect(agentTurnLabel({ ...turn, origin: 'agent' })).toBe('Went on by itself');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', wakeup: true })).toBe('Went on at a scheduled wake-up');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskIds: ['task-1'] })).toBe('Went on, "Lexer" is done');
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer, Docs', taskIds: ['task-1', 'task-2'] })).toBe('Went on, 2 tasks are done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'slept', taskToolUseId: 'toolu_agent' })).toBe('Continued, "slept" is done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskToolUseId: 'toolu_agent', taskFailed: true })).toBe('Continued, "Lexer" failed');
+        expect(agentTurnLabel({ ...turn, origin: 'agent' })).toBe('Continued by itself');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', wakeup: true })).toBe('Continued at a scheduled wake-up');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer', taskIds: ['task-1'] })).toBe('Continued, "Lexer" is done');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Lexer, Docs', taskIds: ['task-1', 'task-2'] })).toBe('Continued, 2 tasks are done');
 
-        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Message from Lexer', messageFrom: ['chat-2'] })).toBe('Went on after a message');
+        expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Message from Lexer', messageFrom: ['chat-2'] })).toBe('Continued after a message');
         expect(agentTurnLabel({ ...turn, origin: 'agent', label: 'Messages from Lexer, Docs', messageFrom: ['chat-2', 'chat-3'] })).toBe(
-            'Went on after 2 messages'
+            'Continued after 2 messages'
         );
     });
 
@@ -846,7 +855,7 @@ describe('labels', () => {
             options
         );
 
-        expect(rows.find((row) => row.kind === 'turn-start')).toMatchObject({ label: 'Went on, "Run sleep" is done' });
+        expect(rows.find((row) => row.kind === 'turn-start')).toMatchObject({ label: 'Continued, "Run sleep" is done' });
     });
 });
 
@@ -1115,6 +1124,140 @@ describe('runs of a tool look', () => {
     });
 });
 
+describe('a call that opened tasks', () => {
+    const row = (taskId: string, turnId: string | null = 't1'): ChatSubagentItem => ({
+        id: `task-${taskId}`,
+        kind: 'subagent',
+        createdAt: 2,
+        turnId,
+        toolUseId: `task-${taskId}`,
+        description: taskId,
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 2,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        origin: HOST_TASK_ORIGIN
+    });
+    const call = (id: string, name: string, output: string, over: Partial<ChatToolItem> = {}): ChatToolItem => ({ ...tool(id, name, {}), output, ...over });
+
+    /* An invented server whose `crew_` tools answer `task` lines, and a `warning` line a person has to see. */
+    const openedTasks = ({ tool: name, output }: ToolLookCall): string[] | null => {
+        const lines = (output ?? '').split('\n').map((line) => line.split('\t'));
+
+        return !name.startsWith('crew_') || lines.some(([word]) => word === 'warning')
+            ? null
+            : lines.flatMap(([word, id]) => (word === 'task' && id !== undefined ? [id] : []));
+    };
+    const CREW: ToolLook = { server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), openedTasks };
+    const LOOKS = [CREW];
+
+    const rowsOf = (items: ChatThreadItem[], toolLooks: readonly ToolLook[] = LOOKS) =>
+        deriveTimelineRows(items, { ...options, activeTurnId: 't1', expandedGroups: new Set(['group-list', 'group-start', 'group-refused']), toolLooks });
+    const idsOf = (items: ChatThreadItem[], toolLooks?: readonly ToolLook[]): string[] => rowsOf(items, toolLooks).map(({ id }) => id);
+
+    const start = call('start', 'mcp__orbit__crew_start', 'task\ttask-1\nnext\tEnd your turn');
+    const team = call('team', 'orbit/crew_team', 'task\ttask-2\ntask\ttask-3');
+
+    test('gives way to their rows, in the thread and in the count of steps', () => {
+        const items = [start, row('task-1'), team, row('task-2'), row('task-3')];
+
+        expect(idsOf(items)).toEqual(['working-t1', 'task-task-1', 'task-task-2', 'task-task-3']);
+        expect(rowsOf(items)[0]).toMatchObject({ counts: { steps: 0, tasks: 3 } });
+    });
+
+    test('is one the host says opened them, so a call that only names a task keeps its line', () => {
+        const list = call('list', 'mcp__orbit__task_list', 'task\ttask-1\topen');
+        const refused = call('refused', 'mcp__orbit__crew_start', 'refused\tagent-busy\ttask-1 is still open');
+
+        expect(rowsOf([list, start, row('task-1')])[0]).toMatchObject({ counts: { steps: 1, tasks: 1 } });
+        expect(taskCallsOf([list, refused, start, row('task-1')], LOOKS)).toEqual(new Map([['start', 'task-task-1']]));
+        // A host that names no such tools sees every call.
+        expect(idsOf([start, row('task-1')], [{ ...CREW, openedTasks: undefined }])).toEqual(['working-t1', 'start', 'task-task-1']);
+    });
+
+    test('keeps its line until every task it opened has a row below it', () => {
+        expect(idsOf([team, row('task-2')])).toContain('team');
+        expect(idsOf([start])).toContain('start');
+        expect(idsOf([row('task-1'), start])).toContain('start');
+        expect(idsOf([start, row('task-12')])).toContain('start');
+    });
+
+    test('keeps its line while it runs, when it failed, and when its answer is cut off or says more than the rows', () => {
+        const kept: Array<Partial<ChatToolItem>> = [
+            { state: 'running', output: null },
+            { state: 'running' },
+            { state: 'error' },
+            { outcomeUnknown: true },
+            { outputRef: { id: 'whole', bytes: 90_000 } },
+            { output: `${start.output}\nwarning\t.env was not copied` }
+        ];
+
+        for (const over of kept) {
+            expect(idsOf([{ ...start, ...over }, row('task-1')])).toContain('start');
+        }
+    });
+
+    test('keeps its line when the envelope of its answer does not say it went well, whatever the host reads in the text', () => {
+        const failed = [
+            { content: [{ type: 'text', text: start.output }], isError: true },
+            { type: 'MCP', output: { ErrorOutput: start.output } },
+            { type: 'MCP', output: { PartialOutput: start.output } }
+        ];
+
+        for (const envelope of failed) {
+            expect(idsOf([{ ...start, output: JSON.stringify(envelope) }, row('task-1')])).toContain('start');
+        }
+
+        const fine = [
+            { content: [{ type: 'text', text: start.output }], isError: false },
+            { type: 'MCP', output: { OkayOutput: start.output } }
+        ];
+
+        for (const envelope of fine) {
+            expect(idsOf([{ ...start, output: JSON.stringify(envelope) }, row('task-1')])).not.toContain('start');
+        }
+    });
+
+    test('is named with the row that stands for it, per turn as the thread draws them', () => {
+        const later = { ...start, id: 'later', output: 'task\ttask-9' };
+
+        expect(taskCallsOf([start, row('task-1'), team, row('task-2'), row('task-3'), later, row('task-9', 't2')], LOOKS)).toEqual(
+            new Map([
+                ['start', 'task-task-1'],
+                ['team', 'task-task-2']
+            ])
+        );
+        expect(taskCallsOf([start, row('task-1')], undefined).size).toBe(0);
+    });
+
+    test('of a subagent stays among the work of that subagent', () => {
+        // The thread draws no row for a parent id that is empty either, so it stands for no call.
+        expect(idsOf([start, { ...row('task-1'), parentToolUseId: '' }])).toEqual(['working-t1', 'start']);
+        expect(taskCallsOf([{ ...start, parentToolUseId: 'toolu_1' }, row('task-1')], LOOKS).size).toBe(0);
+    });
+
+    test('has its answer read once, however often the thread changes', () => {
+        const read = mock(openedTasks);
+        const looks = [{ ...CREW, openedTasks: read }];
+        const derive = createTimelineDeriver();
+        const items: ChatThreadItem[] = [start, row('task-1')];
+
+        for (let i = 0; i < 3; i++) {
+            items.push(row(`task-more-${i}`));
+            derive([...items], { ...options, activeTurnId: 't1', toolLooks: looks });
+        }
+
+        expect(read).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('a run of calls the host draws as a card', () => {
     const card = { takes: (name: string) => name !== 'apps', Card: () => null };
     const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: card }];
@@ -1153,6 +1296,24 @@ describe('a run of calls the host draws as a card', () => {
 
         expect(rows.map((row) => row.kind)).toEqual(['work-card', 'assistant', 'work-card', 'work', 'work-card', 'work']);
         expect(latestCardOf(rows)).toBe('card-4');
+    });
+
+    test('leaves the calls as lines when the card fails to say whether it takes them', () => {
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        const takes = (): boolean => {
+            throw new Error('broken');
+        };
+
+        try {
+            const broken = { ...options, toolLooks: [{ ...looks[0]!, runCard: { ...card, takes } }] };
+            const rows = deriveTimelineRows([at('1', 'mcp__orbit__state'), reply, at('2', 'mcp__orbit__act')], broken);
+
+            expect(rows.map((row) => row.kind)).toEqual(['work', 'assistant', 'work']);
+            expect(logged).toHaveBeenCalledTimes(1);
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     test('leaves out the answered requests to run its calls', () => {
@@ -1222,6 +1383,149 @@ describe('a run of calls the host draws as a card', () => {
             'work-card',
             'assistant'
         ]);
+    });
+});
+
+describe('a card that gathers', () => {
+    const card = { takes: (name: string) => name !== 'apps', gathers: true, Card: () => null };
+    const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: card }];
+    const open = { ...options, toolLooks: looks, expandedTurns: new Set(['t1']) };
+    const running = { ...open, activeTurnId: 't1' };
+
+    const turn = (state: string): ChatThreadItem =>
+        ({ id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state, endedAt: state === 'running' ? null : 13_000, costUsd: 0 }) as ChatThreadItem;
+    const act = (id: string): ChatThreadItem => tool(id, 'mcp__orbit__act', {});
+    const says = (id: string, text = 'Now the next window.'): ChatThreadItem => ({
+        id,
+        kind: 'assistant',
+        createdAt: 5000,
+        turnId: 't1',
+        text,
+        streaming: false
+    });
+    const thinks = (id: string, text: string): ChatThreadItem => ({
+        id,
+        kind: 'thinking',
+        createdAt: 2000,
+        turnId: 't1',
+        text,
+        streaming: false,
+        endedAt: 2500
+    });
+
+    /* The rows as their ids, a card with what is in it in order. */
+    const shape = (items: ChatThreadItem[], how: Parameters<typeof deriveTimelineRows>[1] = open): string[] =>
+        deriveTimelineRows(items, how).flatMap((row) =>
+            row.kind !== 'work-card'
+                ? row.kind === 'turn-fold' || row.kind === 'working'
+                    ? []
+                    : [row.id]
+                : [
+                      `card(${row.items
+                          .flatMap((item) => [
+                              item.id,
+                              ...(row.between ?? []).flatMap(({ after, rows }) => (after === item.id ? rows.map(({ id }) => id) : []))
+                          ])
+                          .join(' ')})`
+                  ]
+        );
+
+    test('goes on over commands and short replies, and keeps what happened in order', () => {
+        const items = [turn('done'), act('1'), tool('2', 'Bash', { command: 'ls' }), act('3'), says('a1'), act('4'), says('a2', 'Done.')];
+
+        expect(shape(items)).toEqual(['card(1 2 3 a1 4)', 'a2']);
+        expect(shape(items, { ...open, expandedTurns: new Set() })).toEqual(['a2']);
+    });
+
+    test('leaves what follows its last call below it until another call comes', () => {
+        const items = [turn('running'), act('1'), says('a1'), tool('2', 'Bash', { command: 'ls' })];
+
+        expect(shape(items, running)).toEqual(['card(1)', 'a1', '2']);
+        expect(shape([...items, act('3')], running)).toEqual(['card(1 a1 2 3)']);
+    });
+
+    test('keeps a command a person opened in sight when it goes on over it, until they close the card', () => {
+        const items = [turn('running'), act('1'), tool('2', 'Bash', { command: 'ls' }), act('3')];
+        const opened = { ...running, openCalls: new Set(['2']) };
+        const cardIn = (how: typeof opened) => deriveTimelineRows(items, how).find((row) => row.kind === 'work-card')!;
+
+        expect(cardIn(opened)).toMatchObject({ expanded: true, toggleId: 'card-1:2:open', between: [{ rows: [{ id: '2', open: true }] }] });
+        const closed = { ...opened, expandedGroups: new Set(['card-1:2:open']) };
+        expect(cardIn(closed).expanded).toBe(false);
+
+        items.push(tool('4', 'Bash', { command: 'pwd' }), act('5'));
+        expect(cardIn(closed).expanded).toBe(false);
+        expect(cardIn({ ...closed, openCalls: new Set(['2', '4']) }).expanded).toBe(true);
+    });
+
+    test('keeps the reply a turn ended on in sight, also when a call came after it', () => {
+        const items = [act('1'), says('a1', 'All set.'), act('2')];
+
+        expect(shape([turn('running'), ...items], running)).toEqual(['card(1 a1 2)']);
+        expect(shape([turn('done'), ...items])).toEqual(['card(1)', 'a1', 'card(2)']);
+    });
+
+    test('ends at what a person has to see', () => {
+        const breaks = [
+            says('x', 'A longer finding. '.repeat(20)),
+            says('x', 'See ```ui\n{}\n```'),
+            { id: 'x', kind: 'note', createdAt: 3000, turnId: 't1', level: 'error', text: 'The request failed' },
+            { id: 'x', kind: 'compaction', createdAt: 3000, turnId: 't1', preTokens: 100 },
+            { id: 'x', kind: 'user', createdAt: 3000, turnId: 't1', text: 'Stop there' }
+        ] as ChatThreadItem[];
+
+        for (const item of breaks) {
+            expect(shape([turn('running'), act('1'), item, act('2')], { ...running, expandedTurns: new Set() })).toEqual(['card(1)', 'x', 'card(2)']);
+        }
+    });
+
+    test('goes on over a request a person allowed, and ends at one they turned down', () => {
+        const asked = (decision: string): ChatThreadItem =>
+            ({
+                id: 'p1',
+                kind: 'approval',
+                createdAt: 3000,
+                turnId: 't1',
+                requestId: 'r1',
+                toolName: 'Bash',
+                toolUseId: 'other',
+                input: {},
+                decision
+            }) as ChatThreadItem;
+
+        expect(shape([turn('running'), act('1'), asked('allow'), act('2')], running)).toEqual(['card(1 p1 2)']);
+        expect(shape([turn('running'), act('1'), asked('pending'), act('2')], running)).toEqual(['card(1 2)']);
+        expect(shape([turn('running'), act('1'), asked('deny'), act('2')], running)).toEqual(['card(1)', 'p1', 'card(2)']);
+    });
+
+    test('never goes on into another turn', () => {
+        const next = [{ ...turn('done'), id: 't2' }, act('2'), says('a2', 'Done.')].map((item) => ({ ...item, turnId: 't2' }) as ChatThreadItem);
+        const items = [turn('done'), act('1'), says('a1', 'Done.'), ...next];
+
+        expect(shape(items, { ...open, expandedTurns: new Set(['t1', 't2']) })).toEqual(['card(1)', 'a1', 'card(2)', 'a2']);
+    });
+
+    test('leaves out a thought without words beside a command, and titles the command with one that has them', () => {
+        expect(shape([turn('running'), act('1'), thinks('h1', ''), tool('2', 'Bash', { command: 'ls' }), act('3')], running)).toEqual(['card(1 2 3)']);
+        expect(shape([turn('running'), act('1'), thinks('h1', 'Look first'), tool('2', 'Bash', { command: 'ls' }), act('3')], running)).toEqual([
+            'card(1 group-2 3)'
+        ]);
+    });
+
+    test('gives a find the same runs', () => {
+        const items = [act('1'), says('a1', 'All set.'), act('2')];
+        const runs = (state: string): string[][] => cardRunsOf([turn(state), ...items], looks).map((run) => run.map((step) => step.id));
+
+        expect(runs('running')).toEqual([['1', '2']]);
+        expect(runs('done')).toEqual([['1'], ['2']]);
+    });
+
+    test('counts the calls it went on over and keeps the last words between them', () => {
+        const failed = { ...tool('3', 'Bash', { command: 'false' }), state: 'error' } as ChatThreadItem;
+        const items = [turn('running'), act('1'), says('a1', 'Now the **next** window.'), tool('2', 'Bash', { command: 'ls' }), failed, act('4')];
+        const row = deriveTimelineRows(items, { ...running, expandedGroups: new Set(['group-2']) }).find((candidate) => candidate.kind === 'work-card');
+
+        expect(row?.kind === 'work-card' && summarizeAside(row.between![0]!.rows)).toEqual({ calls: 2, failed: 1, said: 'Now the next window.' });
     });
 });
 

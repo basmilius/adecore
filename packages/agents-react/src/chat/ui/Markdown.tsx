@@ -707,7 +707,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     });
 
     return (
-        <div className="chat-markdown prose prose-sm max-w-none text-sm">
+        <div className="chat-markdown chat-message prose prose-sm max-w-none text-sm">
             {named ? <MessagePictures value={{ image: pictures ?? [], file: files ?? [] }}>{message}</MessagePictures> : message}
         </div>
     );

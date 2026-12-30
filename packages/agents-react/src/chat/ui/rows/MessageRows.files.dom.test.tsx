@@ -134,10 +134,16 @@ test('an older message with no label keeps the plain cards, and a label in code 
 });
 
 test('a quote with a source keeps its text while the answer points to its own file', async () => {
-    const row = await mountRows([{ ...message('> Earlier [File #1]\n\nSee [File #1]', [file('new', 'new.pdf')]), quoteSource: { itemId: 'original' } }]);
-    const [quote, body] = row.querySelectorAll('.chat-markdown');
+    const row = await mountRows([
+        {
+            ...message('> Earlier [File #1]\n\nSee [File #1]', [file('new', 'new.pdf')]),
+            quotes: [{ from: 0, to: 19, answer: { from: 21, to: 34 }, source: { kind: 'reply', itemId: 'original' } }]
+        }
+    ]);
+    const quote = [...row.querySelectorAll('button')].find((button) => button.textContent === 'Earlier [File #1]');
+    const body = row.querySelector('.chat-markdown');
 
-    expect(quote?.textContent).toBe('Earlier [File #1]');
+    expect(quote).toBeDefined();
     expect(quote?.querySelector(pill)).toBeNull();
     expect(labels(body!, pill)).toEqual(['[File #1]']);
 });

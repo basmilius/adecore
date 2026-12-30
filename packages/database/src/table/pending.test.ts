@@ -10,6 +10,7 @@ import {
     removeInsert,
     dropEdits,
     revertRow,
+    valuesEqual,
     revertRows,
     rowKeyOf,
     setEdit,
@@ -43,6 +44,16 @@ const loaded = {
         [{ kind: 'longText', preview: 'k', length: 900 }, 'Linus', null]
     ] as Cell[][]
 };
+
+describe('valuesEqual', () => {
+    test('takes a boolean for the 1 or 0 a server keeps it as', () => {
+        expect(valuesEqual(true, 1)).toBe(true);
+        expect(valuesEqual(0, false)).toBe(true);
+        expect(valuesEqual(true, 0)).toBe(false);
+        expect(valuesEqual(false, null)).toBe(false);
+        expect(valuesEqual(true, '1')).toBe(false);
+    });
+});
 
 describe('setEdit', () => {
     test('keeps an edit by row and column', () => {

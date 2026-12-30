@@ -81,8 +81,10 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                     mentions: payload.mentions,
                     skills: payload.skills,
                     chats: payload.chats,
-                    quoteSource: payload.quoteSource,
-                    references: payload.references
+                    quotes: payload.quotes,
+                    references: payload.references,
+                    referenceNames: payload.referenceNames,
+                    listed: payload.listed
                 },
                 payload.attachments,
                 payload.requestId
@@ -97,10 +99,23 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                 payload.chatId,
                 payload.messageId,
                 payload.text,
-                { mentions: payload.mentions, skills: payload.skills, chats: payload.chats, references: payload.references },
+                {
+                    mentions: payload.mentions,
+                    skills: payload.skills,
+                    chats: payload.chats,
+                    quotes: payload.quotes,
+                    references: payload.references,
+                    referenceNames: payload.referenceNames
+                },
                 payload.attachments
             )
         }),
+        'chat.moveQueued': (payload) => ({ moved: chats.moveQueued(payload.chatId, payload.messageId, payload.after) }),
+        'chat.stopQueue': (payload) => {
+            chats.stopQueue(payload.chatId, payload.stops, payload.seq);
+
+            return {};
+        },
         'chat.sendNow': (payload) => {
             chats.sendNow(payload.chatId, payload.messageId);
 

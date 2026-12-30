@@ -483,10 +483,10 @@ export class CodexBackend implements ChatBackend {
     }
 
     /*
-     * `/goal` through the app-server's goal calls, as Codex's own TUI does. A new objective or a resume
-     * starts the first goal turn itself, with this chat's settings, and only then makes the goal active:
-     * Codex opens every later turn on its own, and one it opened before this turn would take the old
-     * settings. Every other form settles at once with a reply, no turn of the model's. A Stop ends the command where it is.
+     * `/goal` through the app-server's goal calls, as Codex's own TUI does. A new objective or a resume starts the first
+     * goal turn itself, with this chat's settings, and only then makes the goal active: Codex opens every later turn on its
+     * own, and one it opened before this turn would take the old settings. Every other form settles at once with a reply,
+     * no turn of the model's.
      */
     private async runGoalCommand(command: GoalCommand, input: TurnInput): Promise<void> {
         const transport = this.transport;

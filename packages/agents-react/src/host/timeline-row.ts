@@ -6,8 +6,10 @@ import type {
     ChatQuestionItem,
     ChatSecretItem,
     ChatSubagentItem,
+    ChatSubagentStatus,
     ChatThinkingItem,
     ChatToolItem,
+    ChatTurnLimit,
     ChatUnknownItem,
     ChatUserItem,
     ChatVisual,
@@ -54,13 +56,39 @@ export interface TurnCounts {
     failedTasks?: readonly string[];
 }
 
+/* Why the agent went on by itself, on the header of the turn's work when nothing stands between the two lines. */
+export interface TurnStart {
+    turn: ChatThreadTurn;
+    label: string;
+}
+
+/* One request a limit refused. */
+export interface LimitFailure {
+    /* The first note that says so. */
+    id: string;
+    at: number;
+    text: string;
+
+    /* Every item of the thread this says it for, which draws no row of its own. */
+    itemIds: string[];
+
+    /* The Agent call of the sub-agent whose request it was. */
+    toolUseId?: string;
+    /* The chat's own turn the limit stopped. */
+    turn?: ChatThreadTurn;
+    /* The sub-agent of the request, or the one whose end woke `turn`; absent while the thread does not hold it. */
+    agent?: { name: string; startedAt: number; status: ChatSubagentStatus; stopped?: true };
+}
+
 /*
  * What the thread shows, row by row. Items are what the host knows; rows are what a reader
  * wants: one line per tool call, runs of tool calls folded into a summary, a header over the work
  * of every turn that folds it once the turn is done, and the file changes of a turn gathered into one card.
  */
 export type TimelineRow =
-    | { kind: 'user'; id: string; item: ChatUserItem }
+    // `delivery` is set while the message is still in the queue under `messageId`, and the thread holds no item for it: the running
+    // turn did not take it in yet (`waiting`), or it goes out only when the person sends it (`unsent`, `unsure`).
+    | { kind: 'user'; id: string; item: ChatUserItem; delivery?: { messageId: string; state: 'waiting' | 'unsent' | 'unsure' } }
     | { kind: 'turn-start'; id: string; turn: ChatThreadTurn; label: string }
     | { kind: 'assistant'; id: string; item: ChatAssistantItem }
     // A subagent's `SubagentHandback` call, drawn as the report it carries rather than as a tool call.
@@ -83,8 +111,16 @@ export type TimelineRow =
       }
     // `thought` is what led to an image generation, read on the line of that call.
     | { kind: 'work-live'; id: string; tool: ChatToolItem; nested?: true; open?: true; holds?: string; thought?: ChatThinkingItem }
-    // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`).
-    | { kind: 'work-card'; id: string; card: ToolRunCard; items: Array<ChatToolItem | ChatThinkingItem>; expanded: boolean }
+    // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`). `between` holds what else a card that gathers went on over, and `toggleId` opens or closes it.
+    | {
+          kind: 'work-card';
+          id: string;
+          card: ToolRunCard;
+          items: Array<ChatToolItem | ChatThinkingItem>;
+          expanded: boolean;
+          toggleId: string;
+          between?: ReadonlyArray<{ /* The id of the item in `items` they follow. */ readonly after: string; readonly rows: readonly TimelineRow[] }>;
+      }
     // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.
     | { kind: 'todos'; id: string; tool: ChatToolItem; todos: TodoItem[]; running: boolean; expanded: boolean; toggleId: string }
     // A Workflow call the machine reports phases and agents for, drawn with them under it.
@@ -105,6 +141,18 @@ export type TimelineRow =
           stops?: string;
           signIn?: { account: string };
           stays?: true;
+      }
+    // A run of requests a limit refused, gathered on one line. `recovered` is set when the turn went on after its own.
+    // `toggleIds` are what opens it, or all that has to close for it to close.
+    // A null `limit` is one no item names yet, which only a row on its way through the derivation has.
+    | {
+          kind: 'limit';
+          id: string;
+          limit: ChatTurnLimit['kind'] | (string & {}) | null;
+          failures: LimitFailure[];
+          expanded: boolean;
+          toggleIds: string[];
+          recovered?: true;
       }
     // A message another node sent the chat, drawn under the name of its sender. `opens` is set for one that opened its turn, and not for one that came in while it ran.
     | { kind: 'message'; id: string; message: ChatNoteMessage; createdAt: number; opens?: true }
@@ -128,11 +176,21 @@ export type TimelineRow =
           // Set when `diff` holds back the diffs past its first few, which the host answers whole.
           heldBack?: boolean;
       }
-    // The header of a settled turn, which folds the work under it.
-    | { kind: 'turn-fold'; id: string; turn: ChatThreadTurn; label: string; counts: TurnCounts; hiddenCount: number; expanded: boolean; expandable: boolean }
+    // The header of a settled turn, which folds the work under it. `start` stands in for the `turn-start` it took in.
+    | {
+          kind: 'turn-fold';
+          id: string;
+          turn: ChatThreadTurn;
+          label: string;
+          counts: TurnCounts;
+          hiddenCount: number;
+          expanded: boolean;
+          expandable: boolean;
+          start?: TurnStart;
+      }
     | { kind: 'forks'; id: string; turnId: string }
     // The header of a running turn, in the place its `turn-fold` takes once it is done.
-    | { kind: 'working'; id: string; turnId: string; startedAt: number; counts: TurnCounts }
+    | { kind: 'working'; id: string; turnId: string; startedAt: number; counts: TurnCounts; start?: TurnStart }
     // A card of the app's own (`thread-cards.ts`), never derived from an item.
     | { kind: 'app-card'; id: string; card: ThreadCard }
     // A page an agent published, placed by when it was published (`thread-cards.ts`), never derived from an item.

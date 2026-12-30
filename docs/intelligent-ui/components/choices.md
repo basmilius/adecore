@@ -15,15 +15,22 @@ Optional follow-ups after finished work. A question the turn waits on (a missing
 
 ## Choices and Choice
 
-`Choices` has no props and holds only `Choice`. A `Choice` stands only inside `Choices`; its children are the label.
+`Choices` holds only `Choice`. A `Choice` stands only inside `Choices`; its children are the label.
+
+| Choices prop | Type   | Required | Notes                                               |
+| ------------ | ------ | -------- | --------------------------------------------------- |
+| `layout`     | string | No       | `tiles` weighs a few options beside each other      |
+| `title`      | string | No       | What the choices answer, over them                  |
+
+The primary choice, or else the first, stands out over the others, which are short buttons under it. The instructions for the agent do not name `layout` and `title` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
 
 | Prop       | Type    | Required | Notes                                                                 |
 | ---------- | ------- | -------- | --------------------------------------------------------------------- |
-| `context`  | string  | No       | The message it sends, shown under the label; the label without one   |
+| `context`  | string  | No       | The message it sends; the label without one                          |
 | `primary`  | boolean | No       | The recommended step; it stands first                                 |
 | `disabled` | boolean | No       | Shown, but cannot be picked                                           |
 
-Write a short label and a precise context. The context is the agent's next prompt, so it must make sense without the block. Both are visible before a person picks.
+Write a short label and a precise context. The context is the agent's next prompt, so it must make sense without the block. Both are visible before a person picks: the context under the label, or in the tooltip of a short button.
 
 The label and the context may read state, evaluated with the values on screen at the pick:
 

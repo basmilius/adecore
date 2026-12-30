@@ -227,9 +227,8 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
 }
 
 /*
- * The row of an image generation: a line while it is made, with the thought that led to it, and after that
- * a card that stands open, since the image is the result a person came for. It opens large in the lightbox
- * and offers what the host lets a person do with it. A failure is a failed tool line, with the reason as its detail.
+ * A line while the image is made, and after that a card that stands open, since the image is the result a person
+ * came for. A failure is a failed tool line, with the reason as its detail.
  */
 export function GeneratedImageRow({ chatId, tool: derived, thought }: { chatId: string; tool: ChatToolItem; thought?: ChatThinkingItem | undefined }) {
     const { t } = useTranslation('agent-chat');

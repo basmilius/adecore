@@ -28,7 +28,9 @@ const packages: { directory: string; options: DesignOptions }[] = [
         directory: 'packages/agents-react/src',
         options: {
             // A diagram receives the theme's tokens as the colors the engine computed for them, so it cannot name a token.
-            colorExempt: ['chat/ui/MermaidBlock.tsx']
+            colorExempt: ['chat/ui/MermaidBlock.tsx'],
+            // This follows a held Option or Alt to say what the send button does with it, without binding a shortcut.
+            keyListeners: ['chat/ui/composer/use-alt-held.ts']
         }
     },
     {

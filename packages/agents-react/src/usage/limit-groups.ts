@@ -16,6 +16,9 @@ import { PROVIDER_LABELS } from './format';
 
 const MINUTE = 60_000;
 
+/* The host reads an account in use every five minutes, so older numbers missed a read. */
+const OLD_AFTER_MS = 10 * MINUTE;
+
 export interface LimitAccount {
     id: string;
     kind: UsageProvider;
@@ -196,8 +199,25 @@ export function checkedAge(entry: UsageLimitsProvider, now: number): number | nu
     return Math.max(0, now - entry.checkedAt);
 }
 
+/* Whether the numbers may no longer be right, since nobody read them for a while. */
+export function isOld(entry: UsageLimitsProvider, now: number): boolean {
+    return (checkedAge(entry, now) ?? 0) >= OLD_AFTER_MS;
+}
+
+/* The age of numbers that may no longer be right, in words; null while they are recent. */
+export function oldAge(entry: UsageLimitsProvider, now: number): string | null {
+    const age = checkedAge(entry, now);
+
+    return age !== null && isOld(entry, now) ? formatAgo(age) : null;
+}
+
+/* The numbers are from before a read that failed. */
+export function isLastKnown(entry: UsageLimitsProvider | null): boolean {
+    return entry?.unavailable?.reason === 'failed' && entry.windows.length > 0;
+}
+
 export function showsWindows(entry: UsageLimitsProvider | null): boolean {
-    return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || entry.unavailable.reason === 'failed');
+    return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || isLastKnown(entry));
 }
 
 /* A snapshot kept after the host did not answer: every entry reads as one whose own read failed. */

@@ -1461,6 +1461,82 @@ describe('ClaudeProtocol', () => {
         });
     }
 
+    test('the note about a refused request names the limit and the subagent that made it', () => {
+        const protocol = new ClaudeProtocol(null, () => 1_000_000);
+        const text = "You've hit your 5-hour limit · resets 12pm (Europe/Amsterdam)";
+
+        const noteOf = (error: string, said: string) =>
+            protocol
+                .handle({ type: 'assistant', parent_tool_use_id: 'toolu_a', message: { id: 'm1', content: [{ type: 'text', text: said }] }, error })
+                .find((event) => event.type === 'note');
+
+        expect(noteOf('rate_limit', text)).toMatchObject({ level: 'error', limit: { kind: 'usage' }, parentRef: 'toolu_a' });
+        expect(noteOf('overloaded', 'Overloaded')).toMatchObject({ limit: { kind: 'overload' } });
+
+        protocol.handle({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } });
+        expect(noteOf('invalid_request', 'Prompt is too long')).not.toHaveProperty('limit');
+    });
+
+    describe('a turn with a limit', () => {
+        const rejected = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 900 } };
+        const failed = (error: string) => ({ type: 'assistant', message: { id: 'm1', model: '<synthetic>', content: [{ type: 'text', text: error }] }, error });
+        const reply = { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Reading on.' }] } };
+        const started = { type: 'stream_event', event: { type: 'message_start', message: { id: 'm2' } } };
+        const child = { type: 'assistant', parent_tool_use_id: 'child', message: { id: 'm2', content: [] } };
+
+        const doneOf = (frames: unknown[], status: number | null): unknown => {
+            const protocol = new ClaudeProtocol(null, () => 0);
+            frames.forEach((frame) => protocol.handle(frame));
+
+            return protocol.handle({ type: 'result', is_error: true, api_error_status: status, result: 'It broke' })[0];
+        };
+
+        test('says when its error is about something else', () => {
+            const others: [unknown[], number | null][] = [
+                [[rejected, failed('authentication_failed')], 429],
+                [[rejected, failed('invalid_request')], 400],
+                [[rejected], null],
+                [[failed('overloaded'), reply], null],
+                [[failed('overloaded'), started], null],
+                [[failed('overloaded')], 400]
+            ];
+
+            for (const [frames, status] of others) {
+                expect(doneOf(frames, status)).toMatchObject({ limit: {}, otherError: true });
+            }
+        });
+
+        test('says nothing more when its error is the limit', () => {
+            const refusals: [unknown[], number | null][] = [
+                [[failed('overloaded')], null],
+                [[failed('overloaded'), child], 529],
+                [[rejected, failed('rate_limit')], 429],
+                [[rejected], 429]
+            ];
+
+            for (const [frames, status] of refusals) {
+                expect(doneOf(frames, status)).toHaveProperty('limit');
+                expect(doneOf(frames, status)).not.toHaveProperty('otherError');
+            }
+        });
+    });
+
+    test('a login the API turned away plans no retry, also with the status of a limit', () => {
+        const done = refused(new ClaudeProtocol(), 'authentication_failed', 'Please /login again')[0];
+
+        expect(done).toMatchObject({ signIn: true });
+        expect(done).not.toHaveProperty('limit');
+    });
+
+    test('a spent window the CLI names without the kind of its error keeps its reset', () => {
+        const protocol = new ClaudeProtocol(null, () => 0);
+        protocol.handle({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 900 } });
+
+        expect(protocol.handle({ type: 'result', is_error: true, result: "You've hit your 5-hour limit" })[0]).toMatchObject({
+            limit: { kind: 'usage', resetsAt: 900_000 }
+        });
+    });
+
     for (const error of ['authentication_failed', 'rate_limit', 'overloaded']) {
         test(`only an explicit main-chain authentication failure replaces the process: ${error}`, () => {
             const protocol = new ClaudeProtocol();
@@ -2243,7 +2319,7 @@ describe('goals', () => {
             const events = protocol.handle({ type: 'system', subtype: 'informational', level: 'warning', content });
             expect(events).toEqual([
                 { type: 'goal', goal: expect.objectContaining({ objective: 'tests pass', status: 'paused', checks: sentBack ? 9 : 8 }) },
-                { type: 'note', level: 'warning', text: expect.stringContaining('stopped working toward the goal') }
+                { type: 'note', level: 'warning', text: expect.stringContaining('paused the goal') }
             ]);
 
             const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });

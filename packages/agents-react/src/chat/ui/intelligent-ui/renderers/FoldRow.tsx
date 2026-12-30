@@ -31,14 +31,14 @@ export function FoldRow({
                 data-ui-reveal={revealId}
                 aria-expanded={open}
                 aria-controls={contentId}
-                className="group/line flex w-full min-w-0 items-start gap-2 px-3.5 py-2 text-left text-xs text-text-muted hover:bg-surface-hover"
+                className="group/line flex w-full min-w-0 items-start gap-2 px-4 py-2 text-left text-xs text-text-muted hover:bg-surface-hover"
                 onClick={onToggle}
             >
                 <LineChevron open={open} />
                 <span className="min-w-0 grow font-medium wrap-break-word text-text">{title}</span>
                 {side}
             </button>
-            <div id={contentId} hidden={!open} className={clsx('chat-ui-inset chat-ui-nodes flex flex-col gap-3 pr-3.5 pb-3 pl-8.5')}>
+            <div id={contentId} hidden={!open} className={clsx('chat-ui-inset chat-ui-nodes flex flex-col gap-3 pr-4 pb-3 pl-9')}>
                 {children}
             </div>
         </section>

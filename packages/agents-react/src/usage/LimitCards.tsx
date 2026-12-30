@@ -9,7 +9,7 @@ import { useChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
 import { ChartLogo } from './ChartLogo';
 import { PROVIDER_LABELS } from './format';
-import { accountNote, isSignedOut, limitAccountKey, showsWindows, type LimitAccount, type LimitGroup } from './limit-groups';
+import { accountNote, isLastKnown, isSignedOut, limitAccountKey, showsWindows, type LimitAccount, type LimitGroup } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
 import { WindowMeter } from './LimitsList';
 
@@ -81,7 +81,10 @@ function LimitCard({ account, named, now, login }: { account: LimitAccount; name
                 ) : (
                     <>
                         {note !== null && <p className="text-xs text-text-muted">{note}</p>}
-                        {showsWindows(account.entry) && account.entry?.windows.map((window) => <WindowMeter key={window.id} window={window} now={now} />)}
+                        {showsWindows(account.entry) &&
+                            account.entry?.windows.map((window) => (
+                                <WindowMeter key={window.id} window={window} now={now} lastKnown={isLastKnown(account.entry)} />
+                            ))}
                     </>
                 )}
             </Card.Body>

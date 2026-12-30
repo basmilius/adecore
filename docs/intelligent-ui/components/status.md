@@ -30,11 +30,11 @@ The result in one sentence, as its children. A Summary that opens the block is t
 
 | Prop     | Type     | Required | Notes                              |
 | -------- | -------- | -------- | ---------------------------------- |
-| `tone`   | `UiTone` | No       | Gives the sentence an icon         |
-| `badge`  | string   | No       | A short label at the end, as a tag |
+| `tone`   | `UiTone` | No       | The color of the badge             |
+| `badge`  | string   | No       | How it stands, over the sentence   |
 | `detail` | string   | No       | A line under the sentence          |
 
-A `badge` of up to 24 characters is a tag at the end of the row, in the tone. A longer one stands under the sentence, since a tag does not wrap.
+A `badge` of up to 32 characters is the large head of the block, in the tone, and the sentence explains it. A longer one is as small as the sentence. Without a badge the sentence is the head.
 
 ## Callout
 
@@ -42,10 +42,10 @@ A note that needs attention. Its children are the note.
 
 | Prop    | Type     | Required | Notes                                    |
 | ------- | -------- | -------- | ---------------------------------------- |
-| `tone`  | `UiTone` | No       | The icon and its color; `info` without one |
-| `title` | string   | No       | The first words of the note, in bold     |
+| `tone`  | `UiTone` | No       | The icon and the color; `info` without one |
+| `title` | string   | No       | What to notice, over the note            |
 
-Only the icon has the color of the tone. A screen reader hears a success, a warning and a danger as a word before the note.
+The icon and the title have the color of the tone, and the note never does. A screen reader hears a success, a warning and a danger as a word before the note.
 
 ## Tag
 
@@ -63,10 +63,11 @@ Progress with a label. Its children are the label. Without `value` the progress 
 | -------- | -------- | -------- | ----------------------------------------------- |
 | `value`  | number   | No       | Zero or more                                    |
 | `max`    | number   | No       | Above zero                                      |
-| `tone`   | `UiTone` | No       | Colors the reading and gives it the tone's icon |
-| `detail` | string   | No       | A faint line under the bar                      |
+| `tone`   | `UiTone` | No       | Colors the count and the bar                    |
+| `detail` | string   | No       | A muted line under the bar                      |
+| `layout` | string   | No       | `count` or `segments`; `count` without one      |
 
-The bar keeps the accent color whatever the tone. A screen reader hears the tone as a word after the reading.
+The count leads over a thin bar. With `segments` the share does, over one segment for each step of the whole, up to twenty. A screen reader hears the tone as a word after the reading. The instructions for the agent do not name `layout` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
 
 For a value against a limit that is no work in progress, use a [Meter](/intelligent-ui/components/data#meter).
 
@@ -77,10 +78,10 @@ An ordered sequence. `Steps` has no props and holds only `Step`. A `Step` stands
 | Prop     | Type   | Required | Notes                                                                      |
 | -------- | ------ | -------- | -------------------------------------------------------------------------- |
 | `state`  | string | No       | `done`, `running`, `pending`, `failed` or `skipped`; `pending` without one |
-| `detail` | string | No       | Faint text at the end of the row, such as a file or a time                 |
+| `detail` | string | No       | Muted text under the label, such as a file or a time                       |
 | `until`  | string | No       | What makes the step done, on a line under it                               |
 
-Each step is a row with its state as an icon. A detail that does not fit beside the label moves under it. A `failed` step also says its state in a word; a screen reader hears the state of every step. A `running` step spins while the block streams or reads live data, and is a still dot after that. The instructions for the agent do not name `until` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+The steps stand on one rail with their state as an icon, under how many of them are done. A `skipped` step, and one that failed or runs without a detail, also says its state in a word; a screen reader hears the state of every step. A `running` step spins while the block streams or reads live data, and is a still dot after that. The instructions for the agent do not name `until` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
 
 A list of tasks written as Markdown (`- [x] Build`) between the parts of a block reads as Steps.
 
@@ -92,7 +93,9 @@ Events in time order. `Timeline` has no props and holds only `Event`, at least o
 | -------- | -------- | -------- | ---------------------------------------------------------------------- |
 | `at`     | string   | Yes      | `HH:MM[:SS]`, `YYYY-MM-DD` or an ISO date-time with an optional offset |
 | `tone`   | `UiTone` | No       | The color of the dot; the tone is also spoken to a screen reader       |
-| `detail` | string   | No       | Faint text under the title                                             |
+| `detail` | string   | No       | Muted text under the title                                             |
+
+Events with a date and a time are grouped by day, under a heading such as "Today", so each row shows only its time. Where no event has a time, each row names its day.
 
 The host formats the time for the reader's language and region, with the year when it is not the current one. Without an offset, a time, date or date-time reads as written in every time zone. A lone `HH:MM:SS` keeps its seconds; fractions are dropped. With an offset (`Z`, `+02:00`, from `-12:00` to `+14:00`), it is an instant shown in the reader's time zone. Other offsets are refused.
 
@@ -123,6 +126,55 @@ How something works, as numbered hops in order. `Flow` has no props and holds on
 <Hop at="0 s" detail="This happens on every train ride.">The phone reports a new network</Hop>
 <Hop at="+2 s" aside="With an answer nothing changes">The app asks whether the route still works</Hop>
 </Flow>
+```
+
+## Countdown
+
+The time left until a moment, counted by the reader's clock, so it stays right in a block that was written hours ago. Its children say what it leads to.
+
+| Prop    | Type   | Required | Notes                                                                                |
+| ------- | ------ | -------- | ------------------------------------------------------------------------------------ |
+| `until` | string | Yes      | `HH:MM` for today, `YYYY-MM-DD`, or both with a `T` between and an optional offset  |
+| `from`  | string | No       | The start of the period, written the same way; with it the block shows how far it is |
+
+A period of up to two hours is drawn as blocks of about ten minutes, a longer one as a bar.
+
+```ui
+<Countdown until="2027-01-29" from="2026-12-01">The site goes live</Countdown>
+```
+
+## Schedule and Run
+
+What is planned or runs by itself, a line per run. `Schedule` has no props and holds only `Run`, 1 to 50 of them. The children of a `Run` are its title.
+
+| Run prop | Type                                                       | Required | Notes                                                          |
+| -------- | ---------------------------------------------------------- | -------- | -------------------------------------------------------------- |
+| `at`     | string                                                     | Yes      | A time or date as an [Event](#timeline-and-event) takes, or words |
+| `state`  | `planned`, `running`, `done`, `failed` or `paused` | No       | `planned` without it, which only a screen reader hears         |
+| `detail` | string                                                     | No       | At the end of the line                                         |
+| `project` | string                                                    | No       | The id of its [Project](/intelligent-ui/components/links#projects-and-project), as a chip |
+
+```ui
+<Schedule>
+<Run at="03:00" state="running">Backups</Run>
+<Run at="Every Monday" detail="read only">Dependency updates</Run>
+</Schedule>
+```
+
+## Lines and Line
+
+A few short remarks, a line each behind an icon. `Lines` has no props and holds only `Line`, 1 to 20 of them. The children of a `Line` are the remark.
+
+| Line prop | Type     | Required | Notes                                                                                                     |
+| --------- | -------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `icon`    | string   | No       | `calendar`, `clock`, `commit`, `merge`, `message`, `moon`, `person`, `release` or `sun`; else that of the tone |
+| `tone`    | `UiTone` | No       | Colors the icon                                                                                           |
+
+```ui
+<Lines>
+<Line tone="success">The release is live</Line>
+<Line icon="merge">Six pull requests merged</Line>
+</Lines>
 ```
 
 ## Checks and Check

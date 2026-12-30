@@ -48,6 +48,19 @@ export function withCurrentText(rows: TimelineRow[], items: Record<string, ChatT
     });
 }
 
+/* The row `id` names, also one a card holds between its calls. */
+function rowWithId(rows: readonly TimelineRow[], id: string | undefined): TimelineRow | null {
+    for (const row of rows) {
+        const inner = row.kind === 'work-card' ? row.between?.flatMap((entry) => entry.rows).find((entry) => entry.id === id) : undefined;
+
+        if (row.id === id || inner !== undefined) {
+            return inner ?? row;
+        }
+    }
+
+    return null;
+}
+
 export function readTimelineTarget(element: HTMLElement, scroller: HTMLElement | null, rows: TimelineRow[]): TimelineTarget {
     const id = element.closest<HTMLElement>('[data-item-id]')?.dataset.itemId;
     const file = element.closest<HTMLElement>('[data-file-path]');
@@ -59,7 +72,7 @@ export function readTimelineTarget(element: HTMLElement, scroller: HTMLElement |
 
     return {
         selection: selectionWithin(scroller),
-        row: rows.find((row) => row.id === id) ?? null,
+        row: rowWithId(rows, id),
         code: element.closest('pre')?.textContent ?? null,
         path,
         link: href !== null && OUTSIDE_LINK.test(href) ? href : null,
@@ -114,6 +127,19 @@ export function uiReplyJump(
     }
 
     return item.turnId && !expandedTurns.has(item.turnId) ? { kind: 'turn', turnId: item.turnId } : { kind: 'missing' };
+}
+
+/* Scrolls to a row a card holds between its calls, once the open card has drawn it. */
+export function revealRow(scroller: HTMLElement, id: string): boolean {
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-item-id]')).find((element) => element.dataset.itemId === id);
+
+    if (row === undefined) {
+        return false;
+    }
+
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+
+    return true;
 }
 
 export function revealUiReplyBlock(scroller: HTMLElement, target: UiReplyTarget): boolean {

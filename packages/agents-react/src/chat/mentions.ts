@@ -396,7 +396,7 @@ export interface TextRange {
 }
 
 /* `value` is the path, the skill's name, a reference's id or a named chip's `namedChipValue`; the range spans the name. */
-interface ChipRange extends TextRange {
+export interface ChipRange extends TextRange {
     kind: 'mention' | 'skill' | 'reference' | NamedChipKind;
     value: string;
 }
@@ -457,6 +457,39 @@ function trimmedId(id: string): string {
     return id.slice(0, end);
 }
 
+/* Whether a range overlaps one of these, asked for many ranges at the cost of one sort. */
+function overlapping(ranges: readonly TextRange[]): (from: number, to: number) => boolean {
+    const apart: TextRange[] = [];
+
+    for (const { from, to } of [...ranges].sort((a, b) => a.from - b.from)) {
+        const last = apart.at(-1);
+
+        if (last !== undefined && from <= last.to) {
+            last.to = Math.max(last.to, to);
+        } else {
+            apart.push({ from, to });
+        }
+    }
+
+    return (from, to) => {
+        let low = 0;
+        let high = apart.length;
+
+        // The first one that ends behind `from` is the only one that can decide it.
+        while (low < high) {
+            const middle = (low + high) >> 1;
+
+            if (apart[middle]!.to > from) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+
+        return low < apart.length && apart[low]!.from < to;
+    };
+}
+
 /*
  * Where the text spells a model or an account, found by the pattern alone, so these chips need no list
  * in a draft or on an item. The token opens a word or follows an opening bracket or quote; one that
@@ -464,6 +497,7 @@ function trimmedId(id: string): string {
  */
 export function namedChipRanges(text: string, excluded: readonly TextRange[] = []): ChipRange[] {
     const ranges: ChipRange[] = [];
+    const isExcluded = overlapping(excluded);
 
     for (const found of text.matchAll(NAMED_CHIP)) {
         const from = found.index;
@@ -477,7 +511,7 @@ export function namedChipRanges(text: string, excluded: readonly TextRange[] = [
             continue;
         }
 
-        if ((from > 0 && !REFERENCE_OPENER.test(text[from - 1]!)) || excluded.some((range) => from < range.to && to > range.from)) {
+        if ((from > 0 && !REFERENCE_OPENER.test(text[from - 1]!)) || isExcluded(from, to)) {
             continue;
         }
 
@@ -525,7 +559,20 @@ export function chipRanges(
         ...references.filter((token) => token.name !== '').map((token) => ({ sigil: '#', kind: 'reference' as const, spelled: token.name, value: token.id }))
     ].sort((a, b) => b.spelled.length - a.spelled.length);
 
-    const allowed = (from: number, to: number): boolean => !excluded.some((range) => from < range.to && to > range.from);
+    const isExcluded = overlapping(excluded);
+
+    const nextOf = ({ sigil, spelled }: (typeof tokens)[number], from: number): number => {
+        let index = findToken(text, sigil, spelled, from);
+
+        while (index >= 0 && isExcluded(index, index + spelled.length + 1)) {
+            index = findToken(text, sigil, spelled, index + 1);
+        }
+
+        return index < 0 ? Infinity : index;
+    };
+
+    // Each token keeps the place found for it until the cursor is past that, so the text is read once for each.
+    const nextPlaces = tokens.map((token) => nextOf(token, 0));
 
     const ranges: ChipRange[] = [];
     let cursor = 0;
@@ -533,16 +580,15 @@ export function chipRanges(
     while (cursor < text.length) {
         let best: ChipRange | null = null;
 
-        for (const token of tokens) {
-            const length = token.spelled.length + 1;
-            let index = findToken(text, token.sigil, token.spelled, cursor);
-
-            while (index >= 0 && !allowed(index, index + length)) {
-                index = findToken(text, token.sigil, token.spelled, index + 1);
+        for (const [position, token] of tokens.entries()) {
+            if (nextPlaces[position]! < cursor) {
+                nextPlaces[position] = nextOf(token, cursor);
             }
 
-            if (index >= 0 && (best === null || index < best.from)) {
-                best = { from: index, to: index + length, kind: token.kind, value: token.value };
+            const from = nextPlaces[position]!;
+
+            if (from < (best?.from ?? Infinity)) {
+                best = { from, to: from + token.spelled.length + 1, kind: token.kind, value: token.value };
             }
         }
 

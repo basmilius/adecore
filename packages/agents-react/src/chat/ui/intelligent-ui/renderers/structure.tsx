@@ -26,7 +26,7 @@ export function TabsRenderer({ node, children, context }: UiRendererProps<UiProp
 
     return (
         <Tabs.Root value={value} onValueChange={(next) => setPicked(String(next))} className="chat-ui-bleed flex flex-col">
-            <Tabs.List variant="pill" overflow="scroll" className="w-full border-b border-border-soft px-2 py-1.5">
+            <Tabs.List overflow="scroll" className="w-full px-4">
                 {tabs.map((tab) => (
                     <Tabs.Tab key={tab.id} value={tab.id} data-ui-reveal={tab.id}>
                         {tab.props.title}
@@ -120,7 +120,7 @@ export function PaneRenderer({ node, children }: UiRendererProps<UiProps<'Pane'>
     return (
         <section
             aria-labelledby={named ? titleId : undefined}
-            className="chat-ui-inset chat-ui-nodes -mt-px -ml-px flex min-w-0 flex-col gap-1.5 border-t border-l border-border-soft px-3.5 py-3"
+            className="chat-ui-inset chat-ui-nodes -mt-px -ml-px flex min-w-0 flex-col gap-1.5 border-t border-l border-border-soft px-4 py-3"
         >
             {named && (
                 <div id={titleId} className="text-2xs text-text-muted">

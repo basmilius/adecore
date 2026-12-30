@@ -12,7 +12,7 @@ import { Markdown, MessageMarkdown, ReplyMarkdown } from '@adecore/agents-react/
 
 Three renderers of GitHub-flavored Markdown with the typography plugin's `prose` styles. None renders raw HTML.
 
-- `MessageMarkdown({ text, mentions?, skills? })` draws what a person sent. Line breaks stay, a typed tag stays text, and picked files and skills become chips.
+- `MessageMarkdown({ text, mentions?, skills? })` draws what a person sent. Line breaks stay, a typed tag stays text, and picked files and skills become chips. A blockquote is muted, with the text after it right under it, like a question in the composer.
 - `ReplyMarkdown({ text, streaming, arriving? })` draws a reply, parsing one block at a time. While `streaming`, new words fade in and an open code fence highlights as it grows; `arriving` fades in whole blocks instead.
 - The rows of a reply read the CLI and chat they belong to (`{ provider, chatId? }`) from the reply they are in; a subagent's conversation sets its own.
 - `Markdown({ text, breaks?, fileLinks?, muted?, rehypePlugins?, componentOverrides? })` draws any other text. `breaks` keeps line breaks, `fileLinks` (on by default) links paths through the host's `fileLinks`, and `muted` dims the text like a thought.

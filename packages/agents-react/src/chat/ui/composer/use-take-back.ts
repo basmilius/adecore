@@ -8,8 +8,7 @@ import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
 import { failedSendOutcome } from '../../composer-send';
-import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
-import { fromWire } from '../../image-refs';
+import { sentDraft, takeBackIntoDraft } from '../../drafts';
 import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
 
@@ -26,20 +25,6 @@ export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => 
     const scope = useChatScope();
 
     return (message) => readStoredAttachments((attachment) => host.attachments.read(scope.id, chatId, attachment.id), message.attachments ?? []);
-}
-
-/* A queued message as a draft; its labels become pills of its own files again. */
-export function queuedDraft(message: ChatQueuedMessage, uploads: ChatAttachmentUpload[]): ChatDraft {
-    return {
-        ...fromWire(message.text, uploads),
-        mentions: message.mentions ?? [],
-        skills: message.skills ?? [],
-        chats: message.chats ?? [],
-        attachments: uploads,
-        quote: '',
-        quoteSource: null,
-        references: message.references ?? []
-    };
 }
 
 export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: TakeBackInput) {
@@ -76,7 +61,7 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
                 return;
             }
 
-            const taken = queuedDraft(message, uploads);
+            const taken = sentDraft(message, uploads);
 
             // A file that would not fit is refused here, while the message still holds it on the machine.
             const wouldReject = takeBackIntoDraft(latest.current, taken).rejected[0];

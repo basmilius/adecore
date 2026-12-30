@@ -1,5 +1,5 @@
 import { parseUiEventTime, type UiComponentName, type UiProps, type UiViewNode } from '@adecore/intelligent-ui';
-import { formatClock, formatDateTime, formatDay, formatDayClock, formatDayClockWithYear, formatDayWithYear } from '@adecore/ui/format';
+import { formatClock, formatDateTime, formatDay, formatDayClock, formatDayClockWithYear, formatDayWithYear, formatWeekdayClock } from '@adecore/ui/format';
 import type { TFunction } from 'i18next';
 import type { UiLiveStatus } from './render-context';
 
@@ -167,4 +167,26 @@ export function uiEventTime(at: string): string {
     }
 
     return withYear ? formatDayClockWithYear(moment.date, zone) : formatDayClock(moment.date, zone);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/* The `at` of a planned run: its time alone within a day of now, with the day of the week within a week, else as an event says it. */
+export function uiRunTime(at: string, now: number): string {
+    const moment = parseUiEventTime(at);
+
+    if (moment === null || moment.kind !== 'datetime') {
+        return uiEventTime(at);
+    }
+
+    const { date, written } = moment;
+
+    // Written without an offset it is the reader's own clock, which the date holds as if it were UTC.
+    const local = written
+        ? new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes()).getTime()
+        : date.getTime();
+
+    const away = Math.abs(local - now);
+
+    return away < DAY_MS ? formatClock(local) : away < 7 * DAY_MS ? formatWeekdayClock(local) : uiEventTime(at);
 }

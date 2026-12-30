@@ -199,7 +199,16 @@ export type BackendEvent =
     | { type: 'tool.started'; ref: string; name: string; input: unknown; parentRef: string | null; changes?: ChatFileChange[] }
     | { type: 'tool.progress'; ref: string; startedAt: number | null; description: string | null }
     | { type: 'tool.output'; ref: string; text: string }
-    | { type: 'tool.done'; ref: string; output: string | null; state: 'done' | 'error'; changes?: ChatFileChange[]; stopped?: boolean }
+    | {
+          type: 'tool.done';
+          ref: string;
+          output: string | null;
+          state: 'done' | 'error';
+          changes?: ChatFileChange[];
+          stopped?: boolean;
+          // The CLI calls it done, with an outcome nobody here knows.
+          outcomeUnknown?: boolean;
+      }
     | {
           type: 'approval.requested';
           requestId: string;
@@ -271,7 +280,8 @@ export type BackendEvent =
     | { type: 'goal'; goal: ChatGoal | null }
     // `replaces` is set when the CLI moved the session off that pick for good, so a chat still on it follows to `model`.
     | { type: 'model'; model: string; replaces?: string }
-    | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string }
+    // `limit` is set on a request a limit refused, and `parentRef` names the subagent that made it.
+    | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string; limit?: ChatTurnLimit; parentRef?: string }
     // Every MCP server this process could not use so far, said again as the list grows.
     | { type: 'mcp.unavailable'; servers: readonly UnavailableMcpServer[] }
     // The CLI may go quiet now without ending the turn (a retry it runs itself, a prompt sent); the next event of any kind is word from it.
@@ -289,6 +299,8 @@ export type BackendEvent =
           code?: string;
           native?: { turnId?: string; lastUuid?: string };
           limit?: ChatTurnLimit;
+          // Set beside `limit` when `error` is no refusal by it, or may not be, so a client keeps that error on a line of its own.
+          otherError?: boolean;
           // The next prompt needs fresh process credentials, once native work and requests have settled.
           replaceProcess?: boolean;
           // The API no longer takes the CLI's login, which a person renews by logging in again.

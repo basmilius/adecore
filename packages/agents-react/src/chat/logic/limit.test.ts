@@ -25,7 +25,7 @@ test('a usage limit whose reset has passed no longer says limited until', () => 
     expect(limitView({ limit: { kind: 'usage', resetsAt: NOW }, activeTurnId: null }, LATER)).toEqual({
         pill: 'Limit reset',
         title: 'Stopped on a usage limit',
-        detail: 'The limit has reset. Send a message to go on.'
+        detail: 'The limit has reset. Send a message to continue.'
     });
 });
 

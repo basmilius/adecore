@@ -70,7 +70,7 @@ if (existing !== null && !definitionRunsProgram(existing, spec.program)) {
 if (manager.install(serviceDefinition(process.platform, spec))) {
     await manager.restart();
 } else {
-    manager.start();
+    await manager.start();
 }
 ```
 
@@ -93,5 +93,5 @@ manager.uninstall();
 - The managers get the spec, or the same `label` and `logFile`, as `service`.
 - On Windows, the spec has `user` and `scriptDirectory`.
 - The app refuses a definition that runs another program before it installs over it.
-- Only one change runs at a time, and `restart()` is awaited.
+- Only one change runs at a time, and `start()` and `restart()` are awaited.
 - On Linux, lingering is turned on only after the person agreed ([Lingering](/service/managers#lingering)).

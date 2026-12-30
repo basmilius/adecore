@@ -9,7 +9,7 @@ const host = await AgentHost.open({ dataDir });
 const disconnect = host.connect(port);
 ```
 
-`AgentHost.open(options)` reads the accounts. Unless `background` is `false`, it also starts periodic checks of sign-ins and plan limits. `host.chats`, `providers`, `accounts`, `usage` and `limits` are the services. `host.close()` drops every client, writes every thread and ends every CLI. It settles once they exited, and a second call returns the same promise.
+`AgentHost.open(options)` reads the accounts. Unless `background` is `false`, it also starts periodic checks of sign-ins and plan limits. `host.chats`, `providers`, `accounts`, `usage` and `limits` are the services. `host.close()` drops every client, writes every thread and ends every CLI. From its start no chat loads anymore: that is refused with `host-closing`. A host that stops something of its own before `ChatCore.shutdown()` calls `stopLoading()` first. `close` settles once they exited, and a second call returns the same promise.
 
 ## Options
 
@@ -106,6 +106,7 @@ const host = await AgentHost.open({ dataDir, core: (options) => new ChatCore({ .
 | `hiddenFor(chatId)`                                                     | Leaves the chat out of every list.                                                                                                                                                                                                                     |
 | `openingNotes`, `opened`, `recordExtras`                                | What the host lays down in a loaded chat above its task rows and below them, and keeps in its record beside the thread.                                                                                                                                |
 | `taskRows(chatId)`                                                      | The tasks a chat gave. The core lays a [row](/agents/chats#task-rows) for each when the chat opens and hides them for good on a clear. While one still owes the chat a wake, a goal's check does not send the agent on ([goals](/agents/chats#goals)). |
+| `taskOf(taskId)`                                                        | A task by its id, whichever chat gave it. A fork's copy of a [row](/agents/chats#task-rows) then follows the agent that has the task, and cannot stop it. |
 | `clearing`, `cleared`, `forgotten`, `deleted`, `removed`, `broadcasted` | What goes along with a clear, with the record of a chat nobody loaded (`deleted`) or a removal, and a look at every event.                                                                                                                             |
 | `endedAt`, `unownedReason`, `resumeWords`                               | Taking up a turn the host went down in; see [Restarts](/agents/chats#restarts).                                                                                                                                                                        |
 | `lostWork(chatId, lost)`                                                | Background work a restart took from a chat that no resumed turn tells; see [Restarts](/agents/chats#restarts).                                                                                                                                         |

@@ -1,16 +1,17 @@
 import { expect, spyOn, test } from 'bun:test';
-import type { ProviderInfo } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, type ChatToolItem, type ProviderInfo } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
-import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook } from '../../host/host';
+import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook, type ToolRunCard } from '../../host/host';
 import { lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../scope';
 import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { useProvidersStore } from '../../state/providers';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
+import { useTimelineFlash } from '../timeline-flash';
 import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
@@ -554,7 +555,7 @@ test('tool groups keep the host program branding, and opening a single call reve
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', '(Bash)ls -la']);
+            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', '*Command*ls -la']);
             expect(page.host.querySelectorAll('[data-mark="orbit"]')).toHaveLength(2);
             const group = page.host.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]')[1]!;
             await act(async () => group.click());
@@ -651,7 +652,7 @@ test('without looks every shell run reads as a command group', async () => {
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['(Bash)sleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', '(Bash)ls -la']);
+            expect(linesOf(page.host)).toEqual(['*Command*sleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', '*Command*ls -la']);
             expect(page.host.querySelector('[data-mark]')).toBeNull();
         },
         { items: shellThread() }
@@ -769,6 +770,105 @@ test('a failed call leaves its group and its line in their own tone and says so 
             expect(failed.map((line) => line.querySelector('span.text-status-error:last-of-type')?.textContent)).toEqual(['failed', 'failed']);
         },
         { items: [link('a', 'error', 1), link('b', 'done', 2), link('c', 'error', 3)], host: LOOKS_HOST }
+    );
+});
+
+test('a jump to a call that gave way to the row of its task, or to a request a limit refused, lands on the row that stands for it', async () => {
+    const callOf = (id: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 1,
+        turnId: 't',
+        toolUseId: id,
+        name: 'mcp__orbit__crew_start',
+        input: {},
+        output: 'task-1',
+        state: 'done',
+        parentToolUseId: null
+    });
+
+    const turn: ChatThreadItem = { id: 't', kind: 'turn', createdAt: 0, turnId: 't', state: 'done', endedAt: 9, costUsd: 0 };
+    const other: ChatThreadItem = { ...callOf('other'), name: 'Bash', input: { command: 'ls' } };
+    const reply: ChatThreadItem = { id: 'reply', kind: 'assistant', createdAt: 8, turnId: 't', text: 'Under way.', streaming: false };
+
+    const task: ChatThreadItem = {
+        id: 'task-task-1',
+        kind: 'subagent',
+        createdAt: 2,
+        turnId: 't',
+        toolUseId: 'task-task-1',
+        description: 'Check the deck',
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 2,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        origin: HOST_TASK_ORIGIN
+    };
+
+    const refused: ChatThreadItem = {
+        id: 'refused',
+        kind: 'note',
+        createdAt: 10,
+        turnId: null,
+        level: 'error',
+        text: 'The request failed: rate limit',
+        limit: { kind: 'usage' },
+        parentToolUseId: 'task-task-1'
+    };
+
+    const limit = { kind: 'usage' as const };
+
+    const gathered: ChatThreadItem[] = [
+        { id: 't2', kind: 'turn', createdAt: 11, turnId: 't2', state: 'error', endedAt: 12, costUsd: 0, limit },
+        { id: 't2-error', kind: 'note', createdAt: 12, turnId: 't2', level: 'error', text: 'Usage limit', limit }
+    ];
+
+    const CREW: ToolLook = {
+        server: 'orbit',
+        Mark: () => null,
+        describe: (label) => ({ label }),
+        openedTasks: ({ output }) => (output === null ? null : [output])
+    };
+
+    let missing = 0;
+
+    await mounted(
+        { rowHeights: [40, 40, 56, 40], composerHeight: 0 },
+        null,
+        async () => {
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'start', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('task-task-1');
+
+            await act(async () => {
+                jumpToTimelineTurn(KEY, 't2', 'prompt');
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'other', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).not.toBe('limit-refused');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'refused', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
+            expect(missing).toBe(0);
+        },
+        { items: [turn, other, callOf('start'), task, reply, refused, ...gathered], host: { toolLooks: [CREW] } }
     );
 });
 
@@ -1213,5 +1313,60 @@ test('an older page that arrives while a reply streams leaves a reader at the en
             expect(timelineAtEnd('chat')).toBe(true);
         },
         { items: newestPage('running', true) }
+    );
+});
+
+test('a card that gathers draws what it went on over as the thread does, and a menu there finds its row', async () => {
+    const card: ToolRunCard = {
+        takes: () => true,
+        gathers: true,
+        Card: ({ steps, expanded, onToggle }) => (
+            <div>
+                <button type="button" data-card onClick={onToggle}>
+                    {steps.map((step) => (step.kind === 'aside' ? `${step.said} (${step.calls}, ${step.failed})` : step.id)).join(', ')}
+                </button>
+                {expanded && steps.map((step) => step.kind === 'aside' && <section key={step.id}>{step.content}</section>)}
+            </div>
+        )
+    };
+    const call = (id: string, name: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        turnId: 'turn-g',
+        createdAt: 1,
+        toolUseId: id,
+        name,
+        input: { command: 'ls -la' },
+        output: 'src',
+        state: 'done',
+        parentToolUseId: null
+    });
+    const items: ChatThreadItem[] = [
+        call('look', 'mcp__orbit__look'),
+        { id: 'said', kind: 'assistant', turnId: 'turn-g', createdAt: 1, text: 'Now the **next** window.', streaming: false },
+        call('shell', 'Bash'),
+        call('act', 'mcp__orbit__act')
+    ];
+
+    await mounted(
+        { rowHeights: [40, 60], composerHeight: 0 },
+        'turn-g',
+        async ({ page }) => {
+            const button = page.host.querySelector('[data-card]')!;
+            expect(button.textContent).toBe('look, Now the next window. (1, 0), act');
+            expect(page.host.querySelector('[data-item-id="shell"]')).toBeNull();
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            const drawn = [...page.host.querySelectorAll<HTMLElement>('section [data-item-id]')];
+            expect(drawn.map((row) => row.dataset.itemId)).toEqual(['said', 'shell']);
+            expect(drawn[0]!.querySelector('strong')?.textContent).toBe('next');
+            expect(drawn[1]!.textContent).toContain('ls -la');
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            expect(page.host.querySelector('section')).toBeNull();
+            await act(async () => void jumpToTimelineItem(KEY, 'said', { flash: true }));
+            expect(page.host.querySelector('section [data-item-id="said"] .chat-flash')).not.toBeNull();
+        },
+        { items, host: { toolLooks: [{ server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), runCard: card }] } }
     );
 });

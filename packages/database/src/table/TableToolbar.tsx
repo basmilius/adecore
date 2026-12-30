@@ -205,7 +205,7 @@ export function TableToolbar({
                                     </Menu.Popup>
                                 </Menu.SubmenuRoot>
                                 {transfer.onImport !== undefined && (
-                                    <Menu.Item onClick={transfer.onImport}>
+                                    <Menu.Item disabled={busy} onClick={transfer.onImport}>
                                         <Icon icon={FileInput} size={14} />
                                         {t('table.import.menu')}
                                     </Menu.Item>

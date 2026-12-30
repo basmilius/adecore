@@ -4,7 +4,7 @@ import type {
     ChatAttachResult,
     ChatBookmark,
     ChatPreferencesPayload,
-    ChatQuoteSource,
+    ChatQuote,
     ChatSkill,
     ChatVisual,
     ModelSelection,
@@ -34,6 +34,8 @@ interface ChatOpenOptions {
 
 export interface ChatSendExtras {
     delivery?: 'steer' | 'queue';
+    /* Puts the message on the list also where it would go to the agent; a machine that does not know the field drops it. */
+    listed?: boolean;
     /* Paths picked with `@`; they also sit in the text, this is what the timeline highlights. */
     mentions?: string[];
     /* Skills picked with `$`; they also sit in the text, this is what the timeline chips. */
@@ -41,10 +43,12 @@ export interface ChatSendExtras {
     /* Chats of the project picked with `@`; only their ids travel, the agent reads them itself. */
     chats?: string[];
     /* The reply a quote at the head of the text was taken from. */
-    quoteSource?: ChatQuoteSource;
+    quotes?: ChatQuote[];
     attachments?: ChatAttachmentUpload[];
     /* Views and nodes picked with `#`; a machine that does not know the field drops it. */
     references?: string[];
+    /* The name the text spells each of `chats` and `references` by, by id; a machine that does not know the field drops it. */
+    referenceNames?: Record<string, string>;
 }
 
 interface Mounted extends ChatOpenOptions, MountedEntry {
@@ -261,12 +265,14 @@ export class ChatClient {
             chatId,
             text,
             delivery: extras.delivery,
+            ...(extras.listed === true ? { listed: true } : {}),
             mentions: extras.mentions,
             skills: extras.skills,
             chats: extras.chats,
-            quoteSource: extras.quoteSource,
+            quotes: extras.quotes,
             attachments: extras.attachments,
             references: extras.references,
+            referenceNames: extras.referenceNames,
             requestId: crypto.randomUUID()
         };
 

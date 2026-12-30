@@ -66,6 +66,7 @@ export function useComposerMenus({ chatId, info, capabilities, providerName, dra
         // A CLI that does not expand `@path` gets the text as it is, so the picker stays out of the way.
         cwd: capabilities?.mentions === false ? null : info.cwd,
         skills: runsSkills ? skills : NO_SKILLS,
+        runsSkills,
         hostSkills,
         slashCommands: info.slashCommands,
         localCommands: LOCAL_COMMANDS,

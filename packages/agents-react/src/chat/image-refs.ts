@@ -5,9 +5,11 @@ import {
     numberedFiles,
     numberedImages,
     type ChatAttachmentKind,
-    type ChatAttachmentUpload
+    type ChatAttachmentUpload,
+    type ChatQuote
 } from '@adecore/agent-contracts';
 import { labelPills } from './label-pills';
+import { movedQuotes, type DraftQuote } from './quote';
 
 /*
  * A file named in a draft is a marked range over this readable text, never a pattern the text is
@@ -48,6 +50,8 @@ export interface ImageRef {
 export interface DraftImages {
     attachments: readonly ChatAttachmentUpload[];
     refs: readonly ImageRef[];
+    /* The quotes in the text, which the editor keeps beside the files. */
+    quotes?: readonly DraftQuote[];
 }
 
 /* A range as a stored draft keeps it: the place of its upload among the stored files, since a key only lives as long as the page. */
@@ -185,9 +189,9 @@ function analyzed(text: string, refs: readonly ImageRef[], attachments: readonly
     const valid = validImageRefs(text, refs, attachments);
     const uploads = new Map(attachments.map((upload) => [uploadKey(upload), upload]));
     // Where a label stands decides whether it names a file, not its kind or its number: every range as one label, read as the text will be sent.
-    const probe = labeled(text, valid, () => imageToken(1));
+    const probe = rewritten(text, valid, () => imageToken(1));
     const drawn = new Set(valid.length === 0 ? [] : labelPills(probe.text, { images: 1, files: 0 }).map((range) => range.from));
-    const mentions = valid.filter((_, index) => drawn.has(probe.starts[index]!));
+    const mentions = valid.filter((ref) => drawn.has(probe.at(ref.from)));
     const order = mentionOrder(
         mentions.map((ref) => uploads.get(ref.key)!),
         attachments
@@ -246,19 +250,51 @@ export function imageNumbers(text: string, refs: readonly ImageRef[], attachment
     return namedImages(text, refs, attachments).numbers;
 }
 
-function labeled(text: string, refs: readonly ImageRef[], labelOf: (key: string) => string): { text: string; starts: number[] } {
-    const starts: number[] = [];
+/* How many of the line ends before a place are two characters, of which the editor holds one. */
+export function carriageReturns(text: string, place: number): number {
+    return text.slice(0, place).split('\r\n').length - 1;
+}
+
+/* A text with some of its ranges written as another text, and where a place in the one stands in the other. */
+interface Rewritten {
+    text: string;
+    at(place: number): number;
+}
+
+/* The ranges are in reading order and apart. A place that an empty range inserts at stays before what is inserted. */
+export function rewritten(text: string, ranges: readonly { from: number; to: number }[], write: (index: number) => string): Rewritten {
+    const words = ranges.map((_, index) => write(index));
+    // How far a place moves once the first n ranges stand before it.
+    const shifts = [0];
     let out = '';
     let cursor = 0;
 
-    for (const ref of refs) {
-        out += text.slice(cursor, ref.from);
-        starts.push(out.length);
-        out += labelOf(ref.key);
-        cursor = ref.to;
-    }
+    ranges.forEach(({ from, to }, index) => {
+        out += text.slice(cursor, from) + words[index]!;
+        shifts.push(shifts[index]! + words[index]!.length - (to - from));
+        cursor = to;
+    });
 
-    return { text: out + text.slice(cursor), starts };
+    return {
+        text: out + text.slice(cursor),
+        at: (place) => {
+            let low = 0;
+            let high = ranges.length;
+
+            while (low < high) {
+                const middle = (low + high) >> 1;
+                const { from, to } = ranges[middle]!;
+
+                if (from < place && to <= place) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+
+            return place + shifts[low]!;
+        }
+    };
 }
 
 /*
@@ -270,41 +306,35 @@ function labeled(text: string, refs: readonly ImageRef[], labelOf: (key: string)
  * it, so it stays text and names none of these files. A draft without a range or such a label
  * leaves exactly as it is. No key or range is in what this returns.
  */
-export function toWire(draft: { text: string; attachments: readonly ChatAttachmentUpload[]; imageRefs?: readonly ImageRef[] }): {
+export function toWire(draft: { text: string; attachments: readonly ChatAttachmentUpload[]; imageRefs?: readonly ImageRef[]; quotes?: readonly ChatQuote[] }): {
     text: string;
     attachments: ChatAttachmentUpload[];
+    quotes?: ChatQuote[];
 } {
     const named = namedImages(draft.text, draft.imageRefs ?? [], draft.attachments);
     const counts = { images: numberedImages(draft.attachments).length, files: numberedFiles(draft.attachments).length };
 
-    if (named.refs.length === 0) {
-        return { text: escapedLabels(draft.text, [], counts), attachments: draft.attachments as ChatAttachmentUpload[] };
-    }
+    const wire = rewritten(draft.text, named.refs, (index) => {
+        const { key } = named.refs[index]!;
 
-    const label = (key: string): string => tokenOf(kindOf(named.uploads.get(key)!), named.numbers.get(key)!);
-    const wire = labeled(draft.text, named.refs, label);
+        return tokenOf(kindOf(named.uploads.get(key)!), named.numbers.get(key)!);
+    });
 
-    return { text: escapedLabels(wire.text, wire.starts, counts), attachments: named.order };
-}
+    const own = new Set(named.refs.map((ref) => wire.at(ref.from)));
+    // Every label a pill would be drawn for that is not one of the draft's own.
+    const typed = labelPills(wire.text, counts).filter((range) => !own.has(range.from));
 
-/* The text with a backslash before every label a pill would be drawn for that is not one of the draft's own, at `ours`. */
-function escapedLabels(text: string, ours: readonly number[], counts: { images: number; files: number }): string {
-    const own = new Set(ours);
-    const typed = labelPills(text, counts).filter((range) => !own.has(range.from));
+    const escaped = rewritten(
+        wire.text,
+        typed.map(({ from }) => ({ from, to: from })),
+        () => '\\'
+    );
 
-    if (typed.length === 0) {
-        return text;
-    }
-
-    let out = '';
-    let cursor = 0;
-
-    for (const range of typed) {
-        out += `${text.slice(cursor, range.from)}\\`;
-        cursor = range.from;
-    }
-
-    return out + text.slice(cursor);
+    return {
+        text: escaped.text,
+        attachments: named.refs.length === 0 ? (draft.attachments as ChatAttachmentUpload[]) : named.order,
+        ...movedQuotes(draft.quotes, (place) => escaped.at(wire.at(place)))
+    };
 }
 
 /*
@@ -314,25 +344,25 @@ function escapedLabels(text: string, ours: readonly number[], counts: { images: 
  * stash) never goes through here, so a label in it stays text beside whatever the draft already holds. The text
  * comes out with line feeds alone, as the editor holds it, so every range stands where it draws.
  */
-export function fromWire(wire: string, attachments: readonly ChatAttachmentUpload[]): { text: string; imageRefs: ImageRef[] } {
+export function fromWire(
+    wire: string,
+    attachments: readonly ChatAttachmentUpload[],
+    quotes?: readonly ChatQuote[]
+): { text: string; imageRefs: ImageRef[]; quotes?: ChatQuote[] } {
     const text = withLineFeeds(wire).text;
     const images = numberedImages(attachments);
     const files = numberedFiles(attachments);
-    const imageRefs: ImageRef[] = [];
-    let out = '';
-    let cursor = 0;
+    const pills = labelPills(text, { images: images.length, files: files.length });
+    const uploads = pills.map((pill) => (pill.kind === 'image' ? images : files)[pill.n - 1]!);
+    const draft = rewritten(text, pills, (index) => placeholderOf(uploads[index]!));
 
-    for (const range of labelPills(text, { images: images.length, files: files.length })) {
-        const upload = (range.kind === 'image' ? images : files)[range.n - 1]!;
-        const placeholder = placeholderOf(upload);
+    const imageRefs = pills.map((pill, index) => {
+        const from = draft.at(pill.from);
 
-        out += text.slice(cursor, range.from);
-        imageRefs.push({ from: out.length, to: out.length + placeholder.length, key: uploadKey(upload) });
-        out += placeholder;
-        cursor = range.to;
-    }
+        return { from, to: from + placeholderOf(uploads[index]!).length, key: uploadKey(uploads[index]!) };
+    });
 
-    return { text: out + text.slice(cursor), imageRefs };
+    return { text: draft.text, imageRefs, ...movedQuotes(quotes, (place) => draft.at(place - carriageReturns(wire, place))) };
 }
 
 /*
@@ -340,17 +370,18 @@ export function fromWire(wire: string, attachments: readonly ChatAttachmentUploa
  * words its pill shows, so the sentence stays whole and nobody reads a bracket. A label that stays text
  * keeps the characters it was sent with.
  */
-export function readableLabels(wire: string, attachments: readonly { mime: string }[], wordOf: (kind: ChatAttachmentKind, n: number) => string): string {
-    const counts = { images: numberedImages(attachments).length, files: numberedFiles(attachments).length };
-    let out = '';
-    let cursor = 0;
+export function readableLabels(
+    wire: string,
+    attachments: readonly { mime: string }[],
+    wordOf: (kind: ChatAttachmentKind, n: number) => string,
+    quotes?: readonly ChatQuote[]
+): { text: string; quotes?: ChatQuote[] } {
+    const text = withLineFeeds(wire).text;
+    const pills = labelPills(text, { images: numberedImages(attachments).length, files: numberedFiles(attachments).length });
 
-    for (const range of labelPills(wire, counts)) {
-        out += wire.slice(cursor, range.from) + wordOf(range.kind, range.n);
-        cursor = range.to;
-    }
+    const read = rewritten(text, pills, (index) => wordOf(pills[index]!.kind, pills[index]!.n));
 
-    return out + wire.slice(cursor);
+    return { text: read.text, ...movedQuotes(quotes, (place) => read.at(place - carriageReturns(wire, place))) };
 }
 
 /*
@@ -393,10 +424,6 @@ export function draftFiles(text: string, refs: readonly ImageRef[], attachments:
     });
 
     return named.files;
-}
-
-export function shiftImageRefs(refs: readonly ImageRef[], by: number): ImageRef[] {
-    return by === 0 ? [...refs] : refs.map((ref) => ({ ...ref, from: ref.from + by, to: ref.to + by }));
 }
 
 /* The ranges of a draft as its stored record keeps them, beside the files they point into. */

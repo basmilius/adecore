@@ -82,6 +82,18 @@ describe('ThreadProjector', () => {
         expect(thread.get('2:msg_1:t0')).toMatchObject({ text: 'other' });
     });
 
+    test('a call says nobody knows how it ended only while its last answer does', () => {
+        const { thread, project } = setup();
+        project({ type: 'tool.started', ref: 'c', name: 'mcp__host__start', input: {}, parentRef: null });
+        project({ type: 'tool.done', ref: 'c', output: 'a', state: 'done', outcomeUnknown: true });
+        expect(thread.get('1:c')).toMatchObject({ state: 'done', output: 'a', outcomeUnknown: true });
+        // An agent may still change the arguments of a call that has answered.
+        project({ type: 'tool.started', ref: 'c', name: 'mcp__host__start', input: { title: 'b' }, parentRef: null });
+        expect(thread.get('1:c')).toMatchObject({ input: { title: 'b' }, state: 'done', output: 'a', outcomeUnknown: true });
+        project({ type: 'tool.done', ref: 'c', output: 'b', state: 'done' });
+        expect(thread.get('1:c')).not.toHaveProperty('outcomeUnknown');
+    });
+
     test('a tool call keeps its native id, collects progress and output, and drops both when it settles', () => {
         const { thread, project } = setup();
         project({ type: 'tool.started', ref: 'toolu_1', name: 'Bash', input: { command: 'sleep 30' }, parentRef: null });
@@ -158,6 +170,36 @@ describe('ThreadProjector', () => {
         project({ type: 'turn.done', state: 'done', costUsd: 0.02 });
         expect(thread.get(turn?.id ?? '')).toMatchObject({ state: 'done', endedAt: expect.any(Number) });
         expect(thread.info).toMatchObject({ status: 'idle', activeTurnId: null, usage: { turns: 1 } });
+    });
+
+    test('a turn a failed agent woke goes by the name of that agent and says it failed', () => {
+        const { project, openTurn } = idleSetup();
+        project({ type: 'task.started', ref: 'toolu_agent', description: 'Review the parser', subagentType: null, prompt: null, background: true });
+        project({ type: 'task.done', ref: 'toolu_agent', summary: 'Agent terminated early due to an API error', ok: false });
+        project({ type: 'text.delta', ref: 'msg_9:t0', text: 'It failed' });
+
+        expect(openTurn()).toMatchObject({ label: 'Review the parser', taskToolUseId: 'toolu_agent', taskFailed: true });
+    });
+
+    test('the notes of a refused request keep the limit and whose request it was', () => {
+        const { thread, project } = setup();
+        const limit = { kind: 'usage' as const };
+        project({ type: 'note', level: 'error', text: 'refused', limit, parentRef: 'toolu_agent' });
+        project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Limit hit', limit });
+
+        expect(thread.list().filter((item) => item.kind === 'note')).toMatchObject([
+            { text: 'refused', limit, parentToolUseId: 'toolu_agent' },
+            { text: 'Limit hit', limit }
+        ]);
+    });
+
+    test('an error that is about something else than the limit of its turn is a note without it', () => {
+        const { thread, project } = setup();
+        const limit = { kind: 'usage' as const };
+        project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Prompt is too long', limit, otherError: true });
+
+        expect(thread.list().find((item) => item.kind === 'turn')).toMatchObject({ state: 'error', limit });
+        expect(thread.list().find((item) => item.kind === 'note')).not.toHaveProperty('limit');
     });
 
     test('an agent that handed its report over in a call says that report, and one without any goes by its name', () => {

@@ -89,6 +89,13 @@ export interface ChatActions {
      * `useCanEditQueued` says the chat's machine does not answer it, Edit takes the message back into the draft.
      */
     editQueued?(chatId: string, messageId: string, edit: QueuedEdit): Promise<ChatQueuedMessage | null>;
+    /*
+     * Puts a queued message behind the one `after` names, or first; false when it went out meanwhile. Absent, or where
+     * `useCanOrderQueue` says the chat's machine does not answer it, a task keeps its place.
+     */
+    moveQueued?(chatId: string, messageId: string, after: string | null): Promise<boolean>;
+    /* Keeps the queue from going on after the running task, or lets it go on. Offered beside `moveQueued`, and only with it. */
+    stopQueue?(chatId: string, stops: boolean): Promise<void>;
     sendNow(chatId: string, messageId: string): Promise<void>;
     /* Sends a prompt as the person from outside the composer; absent where the host offers none, which leaves such a button out. */
     send?(chatId: string, text: string): Promise<void>;
@@ -407,15 +414,15 @@ export interface CommandLook {
 export interface ToolLookMatch {
     /* Drawn where the tool name is, after the brand; empty draws the brand alone. */
     label: string;
-    /* Words before the input, such as what the tool does. */
+    /* What the tool does, drawn after the label in the same type. */
     lead?: string;
-    /* The fields of the input drawn after the lead as `field=value`, in this order; left out, every field in the input's own order. */
+    /* The fields of the input shown while the line is hovered or focused, as `field=value`, in this order; left out, every field in the input's own order. */
     fields?: readonly string[];
     /* Calls with the same key read as one sentence in a group or a folded turn. */
     group?: { key: string; sentence(count: number): string };
 }
 
-/* A call of a look's MCP server that may be a message, as `ToolLook.sent` gets it. */
+/* A call of a look's MCP server with its answer, as `ToolLook.sent` and `ToolLook.openedTasks` get it. */
 export interface ToolLookCall {
     /* The tool's name on its server, without the server. */
     readonly tool: string;
@@ -425,7 +432,7 @@ export interface ToolLookCall {
     readonly output: string | null;
 }
 
-/* One step of a run a card draws: a call, or what the agent thought between two of them. */
+/* One step of a run a card draws: a call, what the agent thought between two of them, or the other work a card that gathers went on over. */
 export type ToolRunStep =
     | {
           readonly kind: 'call';
@@ -438,7 +445,19 @@ export type ToolRunStep =
           readonly output: string | null;
           readonly createdAt: number;
       }
-    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number };
+    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number }
+    | {
+          readonly kind: 'aside';
+          readonly id: string;
+          /* How many calls it holds, and how many of them failed. */
+          readonly calls: number;
+          readonly failed: number;
+          /* The last thing the agent said in it, without markup; null when it said nothing. */
+          readonly said: string | null;
+          /* Everything in it, drawn as the thread draws it elsewhere. */
+          readonly content: ReactNode;
+          readonly createdAt: number;
+      };
 
 /* What the card of a run gets. The thread keeps whether it is open, so it stays that way while its row is out of view. */
 export interface ToolRunCardProps {
@@ -456,6 +475,11 @@ export interface ToolRunCardProps {
 export interface ToolRunCard {
     /* Whether the card draws calls of this tool; a run ends at a call it does not, at a reply and at the end of a turn, and not at a thought. */
     takes(tool: string): boolean;
+    /*
+     * Goes on over other calls and short replies between two of its own, which the card then gets as `aside` steps and has
+     * to draw. An error, a refusal, a longer reply and the reply a turn ends on still end the run.
+     */
+    readonly gathers?: boolean;
     /* Drawn in the thread's column, and only while it is on screen. */
     Card: ComponentType<ToolRunCardProps>;
 }
@@ -480,6 +504,12 @@ export interface ToolLook {
     useNames?(scopeId: string, chatId: string): (word: string, option: string | null) => CommandName | null;
     /* The message a call sent; null leaves it a tool line. Asked again as the call goes on. */
     sent?(call: ToolLookCall): CommandLookSent | null;
+    /*
+     * The ids of the tasks a finished call opened, as `taskRowId` got them. The call draws no line once each of them
+     * has its row below it. Null keeps the line: for a call that opened none, such as one that lists tasks or was
+     * refused, and for an answer with something a person has to see. Asked once per answer, and never for one that is cut off or failed.
+     */
+    openedTasks?(call: ToolLookCall): readonly string[] | null;
     /* Draws a run of some of its calls as a card, which folds away with its turn; left out, every call is a line. */
     runCard?: ToolRunCard;
 }
@@ -511,6 +541,14 @@ export interface AgentMark {
     viewBox?: string;
     /* `evenodd` for a path whose holes are subpaths inside its shape; `nonzero` when absent. */
     fillRule?: 'nonzero' | 'evenodd';
+}
+
+/* A project as the host shows it: its name, its color and its icon, and how to open it. */
+export interface UiProject {
+    name: string;
+    color?: string;
+    mark?: ReactNode;
+    open?(): void;
 }
 
 /*
@@ -589,6 +627,8 @@ export interface ChatHost {
         /* The change of the file an open Diff names, read from git; left out, an open Diff stays the chip a closed one is. */
         diff?(scopeId: string, payload: ChatUiDiffPayload): Promise<ChatUiDiffReading>;
         openUrl?(scopeId: string, url: string): void;
+        /* The projects a Project and a Run may name, by id; null for one the host does not know. Left out, a project is its name in plain words. */
+        useProjects?(scopeId: string): (id: string) => UiProject | null;
         query?(scopeId: string, payload: ChatUiQueryPayload): Promise<ChatUiQueryReading>;
         sendChoice(scopeId: string, payload: ChatUiChoicePayload): Promise<'sent' | 'queued'>;
     };
@@ -711,6 +751,11 @@ export interface ChatHost {
      * it stands. Left out, it does not: a machine from before the request would refuse it.
      */
     useCanEditQueued?(scopeId: string, chatId: string): boolean;
+    /*
+     * Whether the machine of a chat answers `chat.moveQueued` and `chat.stopQueue`, so a person can put the
+     * waiting tasks in another order and pause them. Left out, it does not, and neither is offered.
+     */
+    useCanOrderQueue?(scopeId: string, chatId: string): boolean;
     /*
      * What the project of a chat says about its accounts: per CLI the account its new chats start on and
      * the accounts it never offers. Left out, or null, every account that is on is offered.

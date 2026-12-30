@@ -200,7 +200,7 @@ export function SubagentTimeline({
                                         const previous = index > 0 ? rows[index - 1]! : null;
 
                                         return (
-                                            <div key={row.id} data-item-id={row.id} className={rowRhythm(row, previous, saidBy !== undefined)}>
+                                            <div key={row.id} data-item-id={row.id} className={rowRhythm(row, previous, saidBy !== undefined, false)}>
                                                 <Row
                                                     row={row}
                                                     chatId={chatId}
@@ -215,8 +215,8 @@ export function SubagentTimeline({
                                             </div>
                                         );
                                     })}
-                                    {state.live && <div className="chat-live-text pt-1 text-xs">{t('subagents.working')}</div>}
-                                    {stale && <div className="pt-1 text-xs text-text-faint">{t('subagents.stale')}</div>}
+                                    {state.live && <div className="chat-live-text pt-(--chat-block-gap) text-xs">{t('subagents.working')}</div>}
+                                    {stale && <div className="pt-(--chat-block-gap) text-xs text-text-faint">{t('subagents.stale')}</div>}
                                 </ContextMenu.Trigger>
                                 <TimelineMenuPopup target={target} thread={threadRef} />
                             </ContextMenu.Root>

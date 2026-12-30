@@ -52,6 +52,12 @@ Tools an agent calls back into, their input schemas and refusals. See [Tools](/a
 
 <ExportTable entry="@adecore/agents/context" />
 
+## `@adecore/agents/mcp`
+
+Serving tools over MCP, in your own HTTP server or on a port of this computer. Needs the optional peer `@modelcontextprotocol/server`. See [Tools](/agents/tools#serving-over-mcp).
+
+<ExportTable entry="@adecore/agents/mcp" />
+
 ## `@adecore/agents/testing`
 
 CLIs, a clock, a watcher and accounts for tests. See [Testing](/agents/testing).
