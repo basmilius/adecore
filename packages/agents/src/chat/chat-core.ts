@@ -1220,10 +1220,11 @@ export class ChatCore {
     }
 
     /*
-     * Stops a running subagent, through `stopNode` for a host task, on the agent that has the task now. With the
-     * `taskRows` hook a task this chat did not give is refused, since a fork copies the rows of its original. The CLI that started its own subagent
-     * ends it with `stop_task` and the parent keeps working. Without such a process the row is only
-     * marked, and only while no turn runs, since stopping that turn is the composer's Stop.
+     * Stops a running subagent, through `stopNode` for a host task, on the agent that has the task now.
+     * With the `taskRows` hook a task this chat did not give is refused, since a fork copies the rows of
+     * its original. The CLI that started its own subagent ends it with `stop_task` and the parent keeps
+     * working. Without such a process the row is only marked, and only while no turn runs, since stopping
+     * that turn is the composer's Stop.
      */
     async stopSubagent(chatId: string, toolUseId: string, stopNode?: (nodeId: string, reason: string) => Promise<void>): Promise<void> {
         await this.loaded(chatId);
