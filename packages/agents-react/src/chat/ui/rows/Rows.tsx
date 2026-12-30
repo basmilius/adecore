@@ -141,7 +141,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                 />
             );
         case 'limit':
-            return <LimitRunRow row={row} onToggle={() => toggleGroup(row.toggleId)} onOpenAgent={openSubagent} />;
+            return <LimitRunRow row={row} onToggle={() => row.toggleIds.forEach(toggleGroup)} onOpenAgent={openSubagent} />;
         case 'todos':
             return <TodosRow id={row.id} todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
         case 'subagent':

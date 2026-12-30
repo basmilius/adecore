@@ -251,8 +251,15 @@ const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed
 // A refused key is reported as a failed login too, and logging in again does not replace it.
 const API_KEY_ERROR = /\bapi[- ]key\b/i;
 
-/* The kind of an error only the result of a turn tells of, by the status the API answered with. */
-function kindOfStatus(status: unknown): string | null {
+/*
+ * The kind of the error a turn ended on as far as a limit goes: by the status the API answered its last request with,
+ * and by the error the CLI named last where the result has no status.
+ */
+function endingKind(status: unknown, named: string | null): string | null {
+    if (typeof status !== 'number' || status < 400) {
+        return named;
+    }
+
     return status === 429 ? 'rate_limit' : status === 529 ? 'overloaded' : null;
 }
 
@@ -1073,6 +1080,7 @@ export class ClaudeProtocol {
             // A message the CLI asks for again starts over without closing the blocks of the one that broke off.
             this.breakInputs(events);
             this.beginTurn(events);
+            this.apiError = null;
             const message = isRecord(event.message) ? event.message : {};
             this.noteCache(str(message.id), message.usage, events);
             this.streamMessageId = str(message.id);
@@ -1208,8 +1216,9 @@ export class ClaudeProtocol {
             this.beginTurn(events);
         }
 
-        if (!parentRef && typeof frame.error === 'string') {
-            this.apiError = frame.error;
+        if (!parentRef) {
+            // An answer without an error means the turn went on after the one before it.
+            this.apiError = str(frame.error);
         }
 
         const error = str(frame.error);
@@ -1663,7 +1672,7 @@ export class ClaudeProtocol {
         const errors = Array.isArray(frame.errors) ? frame.errors.filter((error): error is string => typeof error === 'string') : [];
         const lastUuid = this.lastUuid;
         this.lastUuid = null;
-        const limit = failed ? this.limit(this.apiError ?? kindOfStatus(frame.api_error_status), [str(frame.result), ...errors].join('\n')) : null;
+        const limit = failed ? this.limit(endingKind(frame.api_error_status, this.apiError), [str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
         const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 

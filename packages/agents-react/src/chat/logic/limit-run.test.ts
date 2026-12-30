@@ -3,8 +3,9 @@ import { HOST_TASK_ORIGIN, type ChatNoteItem, type ChatSubagentItem, type ChatTo
 import type { ChatThreadItem } from '../../chat-sink';
 import type { ToolLook } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
+import { bookmarkRows } from './bookmarks';
 import { agentsRefused, limitRowsOf, type LimitRow } from './limit-run';
-import { rowOfTick } from './scrubber';
+import { rowOfTick, ticksOf } from './scrubber';
 import { createTimelineDeriver, deriveTimelineRows, taskCallsOf } from './timeline';
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Amsterdam)";
@@ -67,15 +68,11 @@ const asked: ChatThreadItem[] = [
 
 const refusedAgent = (id: string, at: number): ChatNoteItem => note(`note-${id}`, at, { limit: { kind: 'usage' }, parentToolUseId: id });
 const kinds = (rows: readonly TimelineRow[]): string[] => rows.map((row) => row.kind);
+const FAILED_WAKE: Partial<ChatTurnItem> = { origin: 'agent', label: 'Review the parser', taskToolUseId: 'a1', taskFailed: true };
 const limitRows = (rows: readonly TimelineRow[]): LimitRow[] => rows.filter((row) => row.kind === 'limit');
 
 describe('a run of requests a limit refused', () => {
-    const items = [
-        ...asked,
-        refusedAgent('a1', 5000),
-        ...refusedTurn('t2', 5100, { origin: 'agent', label: 'Review the parser', taskToolUseId: 'a1', taskFailed: true }),
-        refusedAgent('a2', 6000)
-    ];
+    const items = [...asked, refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE), refusedAgent('a2', 6000)];
 
     test('is one line under the reply, over the turns it goes on in', () => {
         const rows = deriveTimelineRows(items, options);
@@ -115,7 +112,7 @@ describe('a run of requests a limit refused', () => {
     });
 
     test('of a host that does not mark them is gathered by the turn that names the limit', () => {
-        const rows = deriveTimelineRows([...asked, note('n1', 5000), ...refusedTurn('t2', 5100, { origin: 'agent' }, false), note('n2', 6000)], options);
+        const rows = deriveTimelineRows([...asked, note('n1', 5000), ...refusedTurn('t2', 5100, {}, false), note('n2', 6000)], options);
 
         expect(limitRows(rows)).toHaveLength(1);
         expect(limitRows(rows)[0]!.failures).toHaveLength(3);
@@ -192,13 +189,13 @@ describe('refusals in one turn', () => {
         const settled = [turn('t1', 100, { state: 'error', limit }), ...live.slice(1), note('n3', 130, { turnId: 't1', text: LIMIT, limit })];
         const derive = createTimelineDeriver();
         const [before] = limitRows(derive(live, { ...options, activeTurnId: 't1' }));
-        const [after] = limitRows(derive(settled, { ...options, expandedGroups: new Set([before!.toggleId]) }));
+        const [after] = limitRows(derive(settled, { ...options, expandedGroups: new Set(before!.toggleIds) }));
 
         expect(before!.failures).toHaveLength(2);
         expect(after).toMatchObject({ id: before!.id, expanded: true, failures: [{ id: 'n1' }, { id: 'n2', text: LIMIT, turn: { id: 't1' } }] });
     });
 
-    test('that become one line keep it open, whichever of them was opened', () => {
+    test('that become one line keep it open, and close it at once', () => {
         const limit = { kind: 'usage' as const };
         const live = [
             turn('t1', 100, { state: 'running', endedAt: undefined }),
@@ -206,21 +203,25 @@ describe('refusals in one turn', () => {
             reply('r2', 't1', 115, LIMIT),
             note('n2', 120, { turnId: 't1', limit })
         ];
-        const second = limitRows(deriveTimelineRows(live, { ...options, activeTurnId: 't1' }))[1]!;
+        const rows = limitRows(deriveTimelineRows(live, { ...options, activeTurnId: 't1' }));
         const settled = [turn('t1', 100, { state: 'error', limit }), ...live.slice(1), note('n3', 130, { turnId: 't1', text: LIMIT, limit })];
-        const after = limitRows(deriveTimelineRows(settled, { ...options, expandedGroups: new Set([second.toggleId]) }));
 
-        expect(after).toHaveLength(1);
-        expect(after[0]).toMatchObject({ expanded: true, toggleId: second.toggleId });
+        for (const opened of [rows.slice(1), rows]) {
+            const ids = opened.flatMap((row) => row.toggleIds);
+            const after = limitRows(deriveTimelineRows(settled, { ...options, expandedGroups: new Set(ids) }));
+
+            expect(after).toHaveLength(1);
+            expect(after[0]).toMatchObject({ expanded: true, toggleIds: ids });
+        }
     });
 });
 
 test('counts sub-agents only while each of them failed', () => {
-    const count = (status: ChatSubagentItem['status']): number | null => {
+    const count = (extra: Partial<ChatSubagentItem>): number | null => {
         const items = [
             turn('t1', 1),
             agent('a1', 't1', 'Review the parser'),
-            agent('a2', 't1', 'Check CI', { status }),
+            agent('a2', 't1', 'Check CI', extra),
             refusedAgent('a1', 5000),
             refusedAgent('a2', 5100)
         ];
@@ -228,7 +229,56 @@ test('counts sub-agents only while each of them failed', () => {
         return agentsRefused(limitRows(deriveTimelineRows(items, options))[0]!.failures);
     };
 
-    expect((['failed', 'running', 'done'] as const).map(count)).toEqual([2, null, null]);
+    expect(count({ status: 'failed' })).toBe(2);
+    expect(count({ status: 'running' })).toBeNull();
+    expect(count({ status: 'done' })).toBeNull();
+    expect(count({ status: 'failed', stopped: true })).toBeNull();
+});
+
+describe('the header of a turn a limit stopped at once', () => {
+    const headerOf = (items: ChatThreadItem[]): string[] =>
+        deriveTimelineRows(items, options).flatMap((row) => (row.kind === 'turn-start' ? [row.turn.id] : []));
+
+    test('goes when the line names the refused sub-agent that woke it', () => {
+        expect(headerOf([...asked, refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual([]);
+    });
+
+    test('stays when the line does not say why the chat went on', () => {
+        const otherFailure = note('n1', 5000, { text: 'The request failed: invalid request', parentToolUseId: 'a1' });
+
+        expect(headerOf([...asked, ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
+        expect(headerOf([...asked, otherFailure, ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
+        expect(headerOf([...asked, refusedAgent('a2', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
+        expect(headerOf([refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)])).toEqual(['t2']);
+        expect(headerOf([...asked, refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, { origin: 'agent', taskIds: ['one'] })])).toEqual(['t2']);
+    });
+
+    test('stays when a reset took the chat up, before an overload stopped it', () => {
+        const limit = { kind: 'overload' as const };
+        const again = [
+            turn('t2', 5100, { state: 'error', origin: 'agent', limit, label: 'the usage limit reset' }),
+            note('t2-again', 5100, { turnId: 't2', level: 'info', text: 'Resumed after the usage limit reset' }),
+            note('t2-error', 5200, { turnId: 't2', text: 'Overloaded', limit })
+        ];
+        const rows = deriveTimelineRows([...refusedTurn('t1', 100), ...again], options);
+
+        expect(kinds(rows)).toEqual(['limit', 'turn-start', 'limit']);
+        expect(limitRows(rows).map((row) => row.limit)).toEqual(['usage', 'overload']);
+
+        // Without a header the notice is all that says so.
+        const unnamed = deriveTimelineRows([...refusedTurn('t1', 100), { ...again[0]!, origin: undefined } as ChatThreadItem, ...again.slice(1)], options);
+        expect(kinds(unnamed)).toEqual(['limit', 'note', 'limit']);
+    });
+});
+
+test('a bookmark and a wake keep their ticks once their items load', () => {
+    const items = [...asked, ...refusedTurn('t2', 5100, { origin: 'agent', taskIds: ['one'], label: 'Review the parser' })];
+    const bookmark = { itemId: 't2-reply', excerpt: LIMIT, createdAt: 5100 };
+    const marks = bookmarkRows(deriveTimelineRows(items, options), [bookmark], Object.fromEntries(items.map((item) => [item.id, item])));
+    const kindsOf = (ticks: ReturnType<typeof ticksOf>): string[] => ticks.map((tick) => tick.kind);
+
+    expect(kindsOf(ticksOf([], new Map(), items, [bookmark]))).toEqual(['person', 'wake', 'bookmark']);
+    expect(kindsOf(ticksOf(deriveTimelineRows(items, options), marks))).toEqual(['person', 'wake', 'bookmark']);
 });
 
 describe('a jump to a refused request', () => {
@@ -244,7 +294,7 @@ describe('a jump to a refused request', () => {
     });
 
     test('and to the header of a turn it took in lands there, not on a message before it', () => {
-        const woken = refusedTurn('t2', 5100, { origin: 'agent', taskIds: ['one'], label: 'Review the parser' });
+        const woken = [refusedAgent('a1', 5000), ...refusedTurn('t2', 5100, FAILED_WAKE)];
         const message = note('m1', 50, { level: 'info', text: '', message: { from: 'node', title: 'Other chat', text: 'Hello' } });
         const thread = [message, ...asked, ...woken];
         const rows = deriveTimelineRows(thread, options);
@@ -329,12 +379,12 @@ describe('a turn a limit stopped', () => {
     });
 
     test('gathers the tries over an overloaded model without the lines between them', () => {
-        const attempt = (id: string, at: number): ChatThreadItem[] => [
-            turn(id, at, { state: 'error', origin: 'agent', limit: { kind: 'overload' }, label: 'Overloaded model' }),
-            note(`${id}-again`, at, { turnId: id, level: 'info', text: 'Tried again after the model was overloaded' }),
+        const attempt = (id: string, at: number, again: boolean): ChatThreadItem[] => [
+            turn(id, at, { state: 'error', limit: { kind: 'overload' }, ...(again ? { origin: 'agent', label: 'Overloaded model' } : {}) }),
+            ...(again ? [note(`${id}-again`, at, { turnId: id, level: 'info', text: 'Tried again after the model was overloaded' })] : []),
             note(`${id}-error`, at, { turnId: id, text: 'Overloaded', limit: { kind: 'overload' } })
         ];
-        const rows = deriveTimelineRows([...attempt('t1', 100), ...attempt('t2', 200)], options);
+        const rows = deriveTimelineRows([...attempt('t1', 100, false), ...attempt('t2', 200, true)], options);
 
         expect(kinds(rows)).toEqual(['limit']);
         expect(rows[0]).toMatchObject({ limit: 'overload', failures: [{ turn: { id: 't1' } }, { turn: { id: 't2' } }] });

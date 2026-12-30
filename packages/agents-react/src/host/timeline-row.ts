@@ -76,10 +76,8 @@ export interface LimitFailure {
     toolUseId?: string;
     /* The chat's own turn the limit stopped. */
     turn?: ChatThreadTurn;
-    /* Set when `turn` was the host taking up one a limit stopped before. */
-    retried?: true;
     /* The sub-agent of the request, or the one whose end woke `turn`; absent while the thread does not hold it. */
-    agent?: { name: string; startedAt: number; status: ChatSubagentStatus };
+    agent?: { name: string; startedAt: number; status: ChatSubagentStatus; stopped?: true };
 }
 
 /*
@@ -137,6 +135,7 @@ export type TimelineRow =
           stays?: true;
       }
     // A run of requests a limit refused, gathered on one line. `recovered` is set when the turn went on after its own.
+    // `toggleIds` are what opens it, or all that has to close for it to close.
     // A null `limit` is one no item names yet, which only a row on its way through the derivation has.
     | {
           kind: 'limit';
@@ -144,7 +143,7 @@ export type TimelineRow =
           limit: ChatTurnLimit['kind'] | (string & {}) | null;
           failures: LimitFailure[];
           expanded: boolean;
-          toggleId: string;
+          toggleIds: string[];
           recovered?: true;
       }
     // A message another node sent the chat, drawn under the name of its sender. `opens` is set for one that opened its turn, and not for one that came in while it ran.

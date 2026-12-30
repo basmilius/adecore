@@ -16,7 +16,7 @@ async function draw(row: Partial<LimitRow>, look: (host: HTMLElement) => void | 
         await act(async () =>
             root.render(
                 <LimitRunRow
-                    row={{ kind: 'limit', id: 'limit-1', limit: 'usage', failures: [], expanded: false, toggleId: 'limit-1', ...row }}
+                    row={{ kind: 'limit', id: 'limit-1', limit: 'usage', failures: [], expanded: false, toggleIds: ['limit-1'], ...row }}
                     onToggle={() => undefined}
                     onOpenAgent={onOpenAgent}
                 />
@@ -65,12 +65,10 @@ test('counts requests while a sub-agent goes on, and says no more of it than tha
     });
 });
 
-test('says why the agent went on in a turn whose line it took the place of', async () => {
-    const turn = { id: 't3', kind: 'turn' as const, createdAt: 65_000, turnId: 't3', state: 'error' as const, endedAt: 66_000, costUsd: 0 };
-    const woken: LimitFailure = { id: 'n4', itemIds: ['n4'], at: 66_000, text: refused, turn: { ...turn, origin: 'agent', messageFrom: ['node'] } };
+test('does not call a sub-agent that was stopped a failed one', async () => {
+    const stopped = failures.with(0, { ...failures[0]!, agent: { ...parser, stopped: true } });
 
-    await draw({ failures: [woken], expanded: true }, (host) => expect(host.textContent).toContain('Went on after a messagefailed after 1s'));
-    await draw({ failures: [{ ...woken, retried: true }], expanded: true }, (host) => expect(host.textContent).toContain('This chatfailed after 1s'));
+    await draw({ failures: stopped, expanded: true }, (host) => expect(host.textContent).toContain('Review the parsera request failed after 1m'));
 });
 
 test('opened it names every failure, says each error once and leads to a sub-agent', async () => {

@@ -9,7 +9,7 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
-import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, withoutRetryNotices, type LimitRow } from './limit-run';
+import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, withoutRetryNotices, wokenByRefusal, type LimitRow } from './limit-run';
 import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
@@ -893,14 +893,17 @@ function opensUnderItsMessages(turn: ChatThreadTurn, rows: readonly TimelineRow[
     return from.every((id) => senders.has(id));
 }
 
-function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, underMessages: boolean): TimelineRow[] {
+/* What right above a turn already says why the agent went on: the messages that woke it, or the line of a limit when the turn joins that. */
+type ToldBy = 'messages' | 'limit' | null;
+
+function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, told: boolean): TimelineRow[] {
     const rows: TimelineRow[] = [];
 
     if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
         rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
     }
 
-    if (turn?.origin === 'agent' && !underMessages) {
+    if (turn?.origin === 'agent' && !told) {
         // The agent started this one itself, so there is no message of the person to show above it.
         rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
     }
@@ -971,12 +974,12 @@ function deriveActiveChunk(
     turn: ChatThreadTurn | undefined,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     active: boolean,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
-    const rows = openingRows(turnId, turn, previousSelection, underMessages);
+    const rows = openingRows(turnId, turn, previousSelection, toldBy === 'messages');
     const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const live = active || (turn === undefined && options.running === true);
@@ -1007,7 +1010,7 @@ function deriveSettledTurn(
     turn: ChatThreadTurn,
     chunkItems: ChatThreadItem[],
     previousSelection: ModelSelection | null,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     trace: TurnTrace
@@ -1020,10 +1023,11 @@ function deriveSettledTurn(
     const start = workStart(conversation);
     const rest = conversation.slice(start);
     const refused = onlyHitLimit(turn, rest, limited);
-    // The line about the limit says what woke a turn it stopped at once.
-    const rows = openingRows(turnId, turn, previousSelection, underMessages || refused);
+    const told = toldBy === 'messages' || (refused && toldBy === 'limit');
+    const rows = openingRows(turnId, turn, previousSelection, told);
     rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, limited, trace), options)));
-    const drawn = refused ? withoutRetryNotices(rest, limited) : { work: rest, limited };
+    const saysRetry = refused && (told || (turn.origin === 'agent' && Boolean(turn.label)));
+    const drawn = saysRetry ? withoutRetryNotices(rest, limited) : { work: rest, limited };
     const work = rowsForItems(drawn.work, todos, options, children, drawn.limited, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
@@ -1166,7 +1170,7 @@ export function createRowKeeper(): (rows: TimelineRow[]) => TimelineRow[] {
 interface CachedTurn {
     items: readonly ChatThreadItem[];
     previousSelection: ModelSelection | null;
-    underMessages: boolean;
+    toldBy: ToldBy;
     expandedTurn: boolean;
     forked: boolean;
     hideTools: boolean;
@@ -1186,7 +1190,7 @@ function cachedTurnMatches(
     chunkItems: readonly ChatThreadItem[],
     previousSelection: ModelSelection | null,
     hasSelection: boolean,
-    underMessages: boolean,
+    toldBy: ToldBy,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
     turnId: string,
@@ -1195,7 +1199,7 @@ function cachedTurnMatches(
 ): boolean {
     if (
         (hasSelection && !sameValue(cached.previousSelection, previousSelection)) ||
-        cached.underMessages !== underMessages ||
+        cached.toldBy !== toldBy ||
         cached.expandedTurn !== options.expandedTurns.has(turnId) ||
         cached.forked !== (options.forkedTurns?.has(turnId) === true) ||
         cached.hideTools !== (options.hideTools === true) ||
@@ -1291,14 +1295,21 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             // A turn a message opened needs no line of its own when that message stands right above it.
-            const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
+            const woken = !switches && turn?.origin === 'agent';
+            const toldBy: ToldBy = !woken
+                ? null
+                : opensUnderItsMessages(turn, rows)
+                  ? 'messages'
+                  : turn.limit !== undefined && wokenByRefusal(turn, chunk.items, rows, items)
+                    ? 'limit'
+                    : null;
             const active = turnId === options.activeTurnId || turn?.state === 'running';
 
             if (!turn || active) {
                 const prior = turnCache.get(turnId);
                 const priorTurn = prior === undefined ? undefined : new Map(prior.rows.map((row) => [row.id, row]));
                 const kept = keepChunkRows(
-                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children),
+                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, toldBy, active, options, children),
                     uncachedById,
                     priorTurn
                 );
@@ -1317,7 +1328,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
             if (
                 cached !== undefined &&
-                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, underMessages, options, children, turnId, language, locale)
+                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, toldBy, options, children, turnId, language, locale)
             ) {
                 rows.push(...cached.rows);
 
@@ -1325,14 +1336,14 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             }
 
             const trace: TurnTrace = { groupStates: [], callStates: [], subagentStates: [], subagentChildren: [] };
-            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children, trace);
+            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, toldBy, options, children, trace);
             const kept =
                 cached === undefined ? keepChunkRows(raw, uncachedById) : keepChunkRows(raw, new Map(cached.rows.map((row) => [row.id, row])), uncachedById);
 
             turnCache.set(turnId, {
                 items: chunk.items,
                 previousSelection: hasSelection ? previousSelection : null,
-                underMessages,
+                toldBy,
                 expandedTurn: options.expandedTurns.has(turnId),
                 forked: options.forkedTurns?.has(turnId) === true,
                 hideTools: options.hideTools === true,

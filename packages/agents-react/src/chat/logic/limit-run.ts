@@ -15,8 +15,9 @@ const UNMARKED_REFUSALS = new Map<string, LimitRow['limit']>([
 
 const REQUEST_FAILED = 'The request failed: ';
 
-// What a host writes over a turn that takes up one a limit stopped. The line says as much with the tries it counts.
-const RETRY_NOTICES: ReadonlySet<string> = new Set(['Resumed after the usage limit reset', 'Tried again after the model was overloaded']);
+// What a host writes in a turn that takes up one a limit stopped.
+const TRIED_AGAIN = 'Tried again after the model was overloaded';
+const RETRY_NOTICES: ReadonlySet<string> = new Set(['Resumed after the usage limit reset', TRIED_AGAIN]);
 
 function refusalOf(note: NoteItem): LimitRow['limit'] | undefined {
     return note.limit === undefined ? UNMARKED_REFUSALS.get(note.text) : note.limit.kind;
@@ -130,7 +131,7 @@ export function limitFailuresOf(turn: ChatThreadTurn | undefined, items: readonl
             limit: stopped ? turn!.limit!.kind : refusal,
             failures: [failure],
             expanded: false,
-            toggleId: id,
+            toggleIds: [id],
             // Without a mark it can be the request of a sub-agent, and the end of the turn says nothing about that one.
             ...(turn?.state === 'done' && item.limit !== undefined && item.parentToolUseId === undefined ? { recovered: true } : {})
         });
@@ -164,7 +165,42 @@ export function onlyHitLimit(turn: ChatThreadTurn, work: readonly ChatThreadItem
     );
 }
 
-/* What to draw of a turn that did nothing before the limit stopped it: everything but the notice that it is a retry, which the failure keeps. */
+/*
+ * Whether the rows right above a turn already gathered why the agent went on: the refused request of the sub-agent that
+ * failed, or the overload the host tries again after. Any other reason is on no line, so the turn keeps its header.
+ */
+export function wokenByRefusal(
+    turn: ChatThreadTurn,
+    turnItems: readonly ChatThreadItem[],
+    above: readonly TimelineRow[],
+    items: readonly ChatThreadItem[]
+): boolean {
+    const failures: LimitFailure[] = [];
+
+    for (let i = above.length - 1; i >= 0; i--) {
+        const row = above[i]!;
+
+        if (row.kind !== 'limit') {
+            break;
+        }
+
+        failures.unshift(...row.failures);
+    }
+
+    if (turn.taskFailed === true && turn.taskToolUseId !== undefined) {
+        // The line can only name an agent the thread holds.
+        return (
+            failures.some((failure) => failure.toolUseId === turn.taskToolUseId) &&
+            items.some((item) => item.kind === 'subagent' && item.toolUseId === turn.taskToolUseId)
+        );
+    }
+
+    const before = failures.findLast((failure) => failure.turn !== undefined)?.turn;
+
+    return before?.limit?.kind === 'overload' && turnItems.some((item) => item.kind === 'note' && item.level === 'info' && item.text === TRIED_AGAIN);
+}
+
+/* What to draw of a turn that did nothing before the limit stopped it, without the notice that it is a retry, which its header or the line says too. */
 export function withoutRetryNotices(
     work: readonly ChatThreadItem[],
     limited: ReadonlyMap<string, LimitRow | null>
@@ -175,8 +211,7 @@ export function withoutRetryNotices(
         return { work: [...work], limited };
     }
 
-    const kept = (failure: LimitFailure): LimitFailure =>
-        failure.turn === undefined ? failure : { ...failure, itemIds: [...failure.itemIds, ...notices], retried: true };
+    const kept = (failure: LimitFailure): LimitFailure => (failure.turn === undefined ? failure : { ...failure, itemIds: [...failure.itemIds, ...notices] });
 
     return {
         work: work.filter((item) => !notices.includes(item.id)),
@@ -192,7 +227,14 @@ function asNotes(row: LimitRow): TimelineRow[] {
 function withAgent(failure: LimitFailure, agents: ReadonlyMap<string, ChatSubagentItem>): LimitFailure {
     const agent = agents.get(failure.toolUseId ?? failure.turn?.taskToolUseId ?? '');
 
-    return agent === undefined ? failure : { ...failure, agent: { name: agent.description, startedAt: agent.startedAt, status: agent.status } };
+    if (agent === undefined) {
+        return failure;
+    }
+
+    return {
+        ...failure,
+        agent: { name: agent.description, startedAt: agent.startedAt, status: agent.status, ...(agent.stopped === true ? { stopped: true } : {}) }
+    };
 }
 
 /*
@@ -228,10 +270,10 @@ export function gatherLimits(rows: TimelineRow[], items: readonly ChatThreadItem
         }
 
         // Two rows a person could open can become one, once an answer between them turns out to repeat the error.
-        const opened = row.failures.map(limitRowId).find((id) => expandedGroups.has(id));
+        const opened = row.failures.map(limitRowId).filter((id) => expandedGroups.has(id));
         const failures = row.failures.map((failure) => withAgent(failure, agents));
 
-        return [{ ...row, failures, expanded: opened !== undefined, toggleId: opened ?? row.id }];
+        return [{ ...row, failures, expanded: opened.length > 0, toggleIds: opened.length > 0 ? opened : [row.id] }];
     });
 }
 
@@ -264,6 +306,11 @@ export function limitRowsOf(rows: readonly TimelineRow[]): ReadonlyMap<string, s
     return found;
 }
 
+/* A sub-agent somebody stopped did not fail, as the counter of a turn has it too. */
+export function agentFailed(agent: LimitFailure['agent']): boolean {
+    return agent?.status === 'failed' && agent.stopped !== true;
+}
+
 /*
  * How many sub-agents failed in a run, or null when it cannot be told so. A refused request does not fail its agent: one
  * that still runs or finished after it counts as a request, and so does one the thread does not hold.
@@ -271,7 +318,7 @@ export function limitRowsOf(rows: readonly TimelineRow[]): ReadonlyMap<string, s
 export function agentsRefused(failures: readonly LimitFailure[]): number | null {
     const others = failures.filter((failure) => failure.turn === undefined);
 
-    if (others.length === 0 || others.some((failure) => failure.agent?.status !== 'failed')) {
+    if (others.length === 0 || others.some((failure) => !agentFailed(failure.agent))) {
         return null;
     }
 

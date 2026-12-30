@@ -4,8 +4,7 @@ import clsx from 'clsx';
 import { Bot, Hourglass, MessageSquare, RotateCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LimitFailure, TimelineRow } from '../../../host/timeline-row';
-import { agentsRefused } from '../../logic/limit-run';
-import { agentTurnLabel } from '../../logic/timeline';
+import { agentFailed, agentsRefused } from '../../logic/limit-run';
 import { Line } from './Line';
 import { LINE_CHILDREN, LINE_NAME, LINE_OUTPUT, LINE_QUIET, LINE_SIDE } from './line-look';
 
@@ -17,19 +16,18 @@ const TO_THE_SECOND: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-
 function useFailureWords(): (failure: LimitFailure) => { name: string; detail: string } {
     const { t } = useTranslation('agent-chat');
 
-    return ({ at, turn, retried, toolUseId, agent }) => {
+    return ({ at, turn, toolUseId, agent }) => {
         if (turn !== undefined) {
             const duration = formatElapsedShort((turn.endedAt ?? at) - turn.createdAt);
             const label = agent?.name ?? (turn.taskIds === undefined ? undefined : turn.label);
 
             return {
-                // The turn draws no line of why the agent went on, so this one says it.
-                name: label === undefined && turn.origin === 'agent' && retried !== true ? agentTurnLabel(turn) : t('limit.run.chat'),
+                name: t('limit.run.chat'),
                 detail: label === undefined ? t('limit.run.failedAfter', { duration }) : t('limit.run.wentOnFor', { label, duration })
             };
         }
 
-        const requestOnly = toolUseId !== undefined && agent?.status !== 'failed';
+        const requestOnly = toolUseId !== undefined && !agentFailed(agent);
 
         return {
             name: agent?.name ?? t(toolUseId === undefined ? 'limit.run.request' : 'limit.run.agent'),

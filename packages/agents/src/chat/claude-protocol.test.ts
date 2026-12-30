@@ -1449,11 +1449,15 @@ describe('ClaudeProtocol', () => {
         expect(protocol.handle('junk')).toEqual([]);
     });
 
+    const STATUS: Record<string, number> = { rate_limit: 429, overloaded: 529, authentication_failed: 401, invalid_request: 400 };
+
     // The frames Claude Code 2.1.281 writes when the API turns a request away.
     const refused = (protocol: ClaudeProtocol, error: string, text: string): unknown[] => {
         protocol.handle({ type: 'assistant', uuid: 'u-1', message: { id: 'm1', model: '<synthetic>', content: [{ type: 'text', text }] }, error });
 
-        return protocol.handle({ type: 'result', subtype: 'success', is_error: true, api_error_status: 429, result: text, total_cost_usd: 0 });
+        const status = STATUS[error];
+
+        return protocol.handle({ type: 'result', subtype: 'success', is_error: true, api_error_status: status, result: text, total_cost_usd: 0 });
     };
 
     for (const window of ['5-hour', 'weekly', 'session', 'usage']) {
@@ -1518,6 +1522,46 @@ describe('ClaudeProtocol', () => {
         expect(resultOf(429)).toMatchObject({ limit: { kind: 'usage', resetsAt: 900_000 } });
         expect(resultOf(400)).not.toHaveProperty('limit');
         expect(resultOf(null)).not.toHaveProperty('limit');
+    });
+
+    describe('an overloaded request before the one that failed', () => {
+        const overloaded = {
+            type: 'assistant',
+            message: { id: 'm1', model: '<synthetic>', content: [{ type: 'text', text: 'Overloaded' }] },
+            error: 'overloaded'
+        };
+
+        test('is forgotten once the turn goes on', () => {
+            const goneOn = [
+                { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Reading on.' }] } },
+                { type: 'stream_event', event: { type: 'message_start', message: { id: 'm2' } } }
+            ];
+
+            for (const frame of goneOn) {
+                const protocol = new ClaudeProtocol();
+                protocol.handle(overloaded);
+                protocol.handle(frame);
+
+                expect(protocol.handle({ type: 'result', is_error: true, result: 'It broke' })[0]).not.toHaveProperty('limit');
+            }
+        });
+
+        test('gives way to what the result says', () => {
+            const protocol = new ClaudeProtocol();
+            protocol.handle(overloaded);
+            const done = protocol.handle({ type: 'result', is_error: true, api_error_status: 400, result: 'Prompt is too long' })[0];
+
+            expect(done).toMatchObject({ state: 'error', error: 'Prompt is too long' });
+            expect(done).not.toHaveProperty('limit');
+        });
+
+        test('is still the limit of a turn that only a sub-agent went on in', () => {
+            const protocol = new ClaudeProtocol();
+            protocol.handle(overloaded);
+            protocol.handle({ type: 'assistant', parent_tool_use_id: 'child', message: { id: 'm2', content: [] } });
+
+            expect(protocol.handle({ type: 'result', is_error: true, result: 'Overloaded' })[0]).toMatchObject({ limit: { kind: 'overload' } });
+        });
     });
 
     test('a login the API turned away ends the turn as one to sign in for, and says so once', () => {
