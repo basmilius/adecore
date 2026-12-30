@@ -10,9 +10,11 @@ import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
 import { gatherLimits, joinLimits, limitFailuresOf, onlyHitLimit, type LimitRow } from './limit-run';
+import { parentOf } from './parent-call';
 import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
+import { taskCallsIn } from './task-calls';
 import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { cardStepsOf, runCardOf } from './tool-looks';
@@ -278,11 +280,6 @@ export function turnLabel(turn: ChatThreadTurn, items: readonly ChatThreadItem[]
         default:
             return i18next.t('agent-chat:turn.worked', { duration });
     }
-}
-
-// A subagent's own work, and an agent it opened, belong to its row, not to the thread; an old record has no row for it.
-function parentOf(item: ChatThreadItem): string | null {
-    return item.kind === 'tool' || item.kind === 'assistant' || item.kind === 'subagent' ? (item.parentToolUseId ?? null) : null;
 }
 
 // Deeper than the CLI forwards any call; it also ends a chain of rows that would name each other.
@@ -843,7 +840,7 @@ interface TurnChunk {
 }
 
 /* Items grouped by turn, in order of first appearance; runs of turnless items keep their place. */
-function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
+export function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
     const chunks: TurnChunk[] = [];
     const byTurn = new Map<string, ChatThreadItem[]>();
 
@@ -933,10 +930,19 @@ function joinStart(rows: TimelineRow[]): TimelineRow[] {
 }
 
 /* What a turn draws rows of. */
-function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[] {
+function conversationOf(chunkItems: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ChatThreadItem[] {
     const asked = questionCallsOf(chunkItems);
+    const delegated = taskCallsIn(chunkItems, toolLooks);
 
-    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id));
+    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id) && !delegated.has(item.id));
+}
+
+/*
+ * The calls of a thread that draw no line because the rows of the tasks they opened say it all, by item id, each
+ * with the id of the row that stands for it.
+ */
+export function taskCallsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ReadonlyMap<string, string> {
+    return new Map(chunksByTurn(items).flatMap((chunk) => [...taskCallsIn(chunk.items, toolLooks)]));
 }
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set();
@@ -953,7 +959,7 @@ export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly
     };
 
     return chunksByTurn(items).flatMap((chunk) => {
-        const conversation = conversationOf(chunk.items);
+        const conversation = conversationOf(chunk.items, toolLooks);
         const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map(), NONE_LIMITED);
 
         return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
@@ -971,7 +977,7 @@ function deriveActiveChunk(
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = conversationOf(chunkItems);
+    const conversation = conversationOf(chunkItems, options.toolLooks);
 
     const live = active || (turn === undefined && options.running === true);
     const todos = todosRowOf(conversation, live, options);
@@ -1006,7 +1012,7 @@ function deriveSettledTurn(
     children: Map<string, ChatThreadItem[]>,
     trace: TurnTrace
 ): TimelineRow[] {
-    const conversation = conversationOf(chunkItems);
+    const conversation = conversationOf(chunkItems, options.toolLooks);
     const limited = limitFailuresOf(turn, conversation);
 
     const todos = todosRowOf(conversation, false, options, trace);
@@ -1258,7 +1264,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
-                const conversation = conversationOf(chunk.items);
+                const conversation = conversationOf(chunk.items, options.toolLooks);
                 const todos = todosRowOf(conversation, options.running === true, options);
                 const shown = shownRows(rowsForItems(conversation, todos, options, children, limitFailuresOf(undefined, conversation)), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);

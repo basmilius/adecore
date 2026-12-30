@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import type { ProviderInfo } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, type ChatToolItem, type ProviderInfo } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -11,6 +11,7 @@ import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { useProvidersStore } from '../../state/providers';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
+import { useTimelineFlash } from '../timeline-flash';
 import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
@@ -769,6 +770,69 @@ test('a failed call leaves its group and its line in their own tone and says so 
             expect(failed.map((line) => line.querySelector('span.text-status-error:last-of-type')?.textContent)).toEqual(['failed', 'failed']);
         },
         { items: [link('a', 'error', 1), link('b', 'done', 2), link('c', 'error', 3)], host: LOOKS_HOST }
+    );
+});
+
+test('a jump to a call that gave way to the row of its task lands on that row, also in a folded turn', async () => {
+    const callOf = (id: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 1,
+        turnId: 't',
+        toolUseId: id,
+        name: 'mcp__orbit__crew_start',
+        input: {},
+        output: 'task-1',
+        state: 'done',
+        parentToolUseId: null
+    });
+
+    const turn: ChatThreadItem = { id: 't', kind: 'turn', createdAt: 0, turnId: 't', state: 'done', endedAt: 9, costUsd: 0 };
+    const other: ChatThreadItem = { ...callOf('other'), name: 'Bash', input: { command: 'ls' } };
+    const reply: ChatThreadItem = { id: 'reply', kind: 'assistant', createdAt: 8, turnId: 't', text: 'Under way.', streaming: false };
+
+    const task: ChatThreadItem = {
+        id: 'task-task-1',
+        kind: 'subagent',
+        createdAt: 2,
+        turnId: 't',
+        toolUseId: 'task-task-1',
+        description: 'Check the deck',
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 2,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        origin: HOST_TASK_ORIGIN
+    };
+
+    const CREW: ToolLook = {
+        server: 'orbit',
+        Mark: () => null,
+        describe: (label) => ({ label }),
+        openedTasks: ({ output }) => (output === null ? null : [output])
+    };
+
+    let missing = 0;
+
+    await mounted(
+        { rowHeights: [40, 40, 56], composerHeight: 0 },
+        null,
+        async () => {
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'start', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('task-task-1');
+            expect(missing).toBe(0);
+        },
+        { items: [turn, other, callOf('start'), task, reply], host: { toolLooks: [CREW] } }
     );
 });
 

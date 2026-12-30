@@ -183,11 +183,9 @@ export class ChatCompletionsBackend implements ChatBackend {
     }
 
     async start(): Promise<void> {
-        if (this.opened) {
+        if (this.opened || this.disposed) {
             return;
         }
-
-        this.disposed = false;
 
         if (!this.spec.apiKey()) {
             throw new Error(this.spec.words.noKey);
@@ -203,7 +201,8 @@ export class ChatCompletionsBackend implements ChatBackend {
         }
 
         // Read once: a system prompt that changes under a running chat costs its prompt cache.
-        this.projectInstructions = this.launch.projectConfig === false ? null : await readProjectInstructions(this.launch.cwd);
+        this.projectInstructions =
+            this.launch.projectConfig === false ? null : await readProjectInstructions(this.launch.cwd, this.spec.supportsTools(this.launch.selection.model));
 
         // Closed while the files were read.
         if (this.disposed) {

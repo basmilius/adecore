@@ -74,11 +74,15 @@ The parts of an item have their own types:
 - A note about a request a limit refused has that `limit`, a `ChatTurnLimit`, and the `parentToolUseId` of the subagent that made the request. Many can come at once, so gather them.
 - A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
 
+`mcpOutcomeOf(answer)` reads how a call of an MCP tool ended from the envelope around its answer, an MCP result or Grok's: `ok`, `failed`, or `unknown` for an outcome of Grok's that it does not know. An agent may report such a call as completed either way.
+
 `toolFileEdit(name, input)` reads the file an `Edit`, `Write` or `MultiEdit` call changes from its `input`, as a `ToolFileEdit`: the `path`, whether the call is a `write` of the whole file, and its `pieces` (`ToolFileEditPiece`, `{ before, after }`, one per edit). It returns `null` for any other tool, for a call without a `file_path` and for a `MultiEdit` without an `edits` list. It does not read the diffs a provider reports in `changes`. The thread's diffs, the summary of an approval and a host that tracks who wrote which line all read their edits through it, and `@adecore/agents/chat` re-exports it.
 
 A running tool's `progress.output` holds only the last `TOOL_OUTPUT_TAIL` UTF-16 units. A tool `delta` carries only the new text, so grow the output with `appendToolOutput(output, text)`, which cuts it as the host does. Once the call settles, `output` replaces the progress.
 
 A tool in `error` with `stopped` was cut off: a person stopped it, or its turn or process ended while it ran. It did not fail. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+
+A tool in `done` with `outcomeUnknown` ended with an outcome the host does not know. It is no failure, but nothing says it went well either.
 
 A subagent in `failed` with `stopped` was cut off the same way, on its item and in `ChatInfo.subagents`. Draw it as stopped and leave it out of a count of failures. A canceled task of the host carries no `stopped`; the task itself says it was canceled.
 

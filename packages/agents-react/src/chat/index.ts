@@ -52,7 +52,7 @@ export { mcpCallOf } from './logic/tool-looks';
 export { handbackReportOf } from './logic/handback';
 export { limitView } from './logic/limit';
 export { type ChatState, chatStateOf } from './logic/chat-state';
-export { summarizeGroup, deriveTimelineRows, cardRunsOf } from './logic/timeline';
+export { summarizeGroup, deriveTimelineRows, cardRunsOf, taskCallsOf } from './logic/timeline';
 export { questionCallsOf } from './logic/question-calls';
 export { todoListOf, todosOf } from './logic/todos';
 export { type TimelineRow, type SubagentBranch, type TodoItem, type TurnCounts, type TurnStart, type LimitFailure } from '../host/timeline-row';

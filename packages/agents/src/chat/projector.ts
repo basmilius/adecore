@@ -891,6 +891,10 @@ export class ThreadProjector {
             item.stopped = previous.stopped;
         }
 
+        if (previous?.outcomeUnknown) {
+            item.outcomeUnknown = previous.outcomeUnknown;
+        }
+
         const changes = event.changes ?? previous?.changes;
 
         if (changes) {
@@ -925,6 +929,12 @@ export class ThreadProjector {
             settled.stopped = true;
         } else {
             delete settled.stopped;
+        }
+
+        if (event.outcomeUnknown) {
+            settled.outcomeUnknown = true;
+        } else {
+            delete settled.outcomeUnknown;
         }
 
         // A stored whole of an earlier output would answer for this one.

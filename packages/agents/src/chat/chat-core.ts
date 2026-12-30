@@ -45,7 +45,7 @@ import { errorText } from '../error-text.ts';
 import type { AgentEvent, AgentSink } from '../events.ts';
 import { homeFolder } from '../home-folder.ts';
 import type { OutboxOutcome } from '../outbox/outbox-worker.ts';
-import type { Env } from '../providers/accounts/accounts.ts';
+import { cliFolder, type Env } from '../providers/accounts/accounts.ts';
 import { AccountError, definedEnv, isDefaultAccountOf, launchEnv, storedAccount, type AccountLaunches } from '../providers/accounts/launch.ts';
 import { runsClaudeCode } from '../providers/provider.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
@@ -496,8 +496,13 @@ export class ChatCore {
         return folder === null ? '' : join(folder, 'projects');
     }
 
-    /* Where a Claude Code CLI of this provider and account reads its own skills and plugins. */
+    /* Where the CLI of this provider and account reads its own skills and plugins, when that is not the default place. */
     private skillOptionsOf(info: Pick<ChatInfo, 'account' | 'provider'>): SkillListOptions {
+        // The accounts link the skills of this folder into their own, so it holds for every account.
+        if (info.provider === 'antigravity') {
+            return this.env.GEMINI_HOME ? { geminiHome: cliFolder(this.providers.get(info.provider), this.env) } : {};
+        }
+
         const folder = this.claudeConfigDirOf(info);
 
         return folder ? { claudeConfigDir: folder } : {};

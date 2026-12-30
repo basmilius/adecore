@@ -142,6 +142,24 @@ describe('discoverSkills', () => {
         }
     });
 
+    test('Antigravity reads the person`s own skills from GEMINI_HOME, and the index keeps each folder apart', async () => {
+        const own = await mkdtemp(join(tmpdir(), 'antigravity-skills-'));
+
+        try {
+            const geminiHome = join(own, 'gemini');
+            await writeSkill(join(own, '.gemini', 'skills'), 'default', '---\nname: default\n---\n');
+            await writeSkill(join(geminiHome, 'skills'), 'moved', '---\nname: moved\n---\n');
+
+            const index = new SkillIndex({ home: own });
+            const names = async (options = {}) => (await index.list('antigravity', join(own, 'work'), options)).map((skill) => skill.name);
+
+            expect(await names()).toEqual(['default']);
+            expect(await names({ geminiHome })).toEqual(['moved']);
+        } finally {
+            await rm(own, { recursive: true, force: true });
+        }
+    });
+
     test('a folder with nothing in it answers nothing', async () => {
         expect(await discoverSkills('claude', join(home, 'empty'), { home, claudeConfigDir: join(home, 'nowhere') })).toEqual([]);
     });

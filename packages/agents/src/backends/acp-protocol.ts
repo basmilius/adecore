@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentKind, ChatFileChange, ChatQuestion, ChatTurnLimit, RuntimeMode } from '@adecore/agent-contracts';
+import { mcpOutcomeOf, type AgentKind, type ChatFileChange, type ChatQuestion, type ChatTurnLimit, type RuntimeMode } from '@adecore/agent-contracts';
 import { diffLines, type Change } from '@adecore/merge';
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
@@ -1093,11 +1093,14 @@ function commandStreams(raw: Record<string, unknown>): string | null {
     return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
-/* Whether a command ended on another exit code than 0, which agy reports on a call it calls completed. */
-function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
+/*
+ * Whether the output of a call the agent calls completed says it failed: the envelope of an MCP answer, or a command
+ * that ended on another exit code than 0, as agy reports it.
+ */
+function endedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
     const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
 
-    return typeof exitCode === 'number' && exitCode !== 0;
+    return mcpOutcomeOf(tool.rawOutput) === 'failed' || (typeof exitCode === 'number' && exitCode !== 0);
 }
 
 /* What an agent asks permission for, in the plain form the backend judges it by. */
@@ -2140,12 +2143,14 @@ export class AcpProtocol {
 
         if (settle && !tool.settled && (tool.status === 'completed' || tool.status === 'failed')) {
             tool.settled = true;
+            const state = tool.status === 'completed' && !endedOnError(tool) ? 'done' : 'error';
 
             events.push({
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' && !exitedOnError(tool) ? 'done' : 'error',
+                state,
+                ...(state === 'done' && mcpOutcomeOf(tool.rawOutput) === 'unknown' ? { outcomeUnknown: true } : {}),
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

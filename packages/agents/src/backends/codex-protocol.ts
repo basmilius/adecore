@@ -415,7 +415,9 @@ export class CodexProtocol {
     /* The result of `thread/start` or `thread/resume`. The thread id is what a terminal resumes. */
     threadReady(result: unknown, askedSandbox?: string): BackendEvent[] {
         const thread = isRecord(result) && isRecord(result.thread) ? result.thread : {};
-        this.ownThreadId = str(thread.id) ?? this.ownThreadId;
+        // An empty id names no thread, so a turn or a later resume cannot go by it.
+        const threadId = str(thread.id) || null;
+        this.ownThreadId = threadId ?? this.ownThreadId;
         const approvalPolicy = isRecord(result) ? result.approvalPolicy : null;
         const policy = codexPolicyName(approvalPolicy);
         const sandbox = isRecord(result) && isRecord(result.sandbox) ? str(result.sandbox.type) : null;
@@ -426,7 +428,7 @@ export class CodexProtocol {
         return [
             {
                 type: 'session',
-                agentSessionId: str(thread.id),
+                agentSessionId: threadId,
                 model: (isRecord(result) ? str(result.model) : null) ?? str(thread.model),
                 title: cleanTitle(thread.name),
                 ...(policy && sandbox ? { permissionMode: `${policy} / ${sandbox}` } : {}),
@@ -471,7 +473,7 @@ export class CodexProtocol {
         }
 
         // Codex 0.156.1 streams a spawned agent's turns, items and usage here too, under that agent's thread id.
-        const threadId = frame.method === 'thread/started' ? (isRecord(params.thread) ? str(params.thread.id) : null) : str(params.threadId);
+        const threadId = frame.method === 'thread/started' ? (isRecord(params.thread) ? str(params.thread.id) || null : null) : str(params.threadId);
 
         if (threadId !== null && this.ownThreadId !== null && threadId !== this.ownThreadId) {
             if (frame.method === 'turn/started') {

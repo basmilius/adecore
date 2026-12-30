@@ -2,7 +2,9 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
-import { agentTurnLabel, startOf } from './timeline';
+import { parentOf } from './parent-call';
+import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
+import { todosOf } from './todos';
 
 // The strip of ticks at the left edge of a chat view, as numbers; the component only draws what comes out of here.
 
@@ -121,9 +123,36 @@ export function ticksOf(
     return before.length === 0 ? held : [...before, ...held];
 }
 
+/* Whether `row` draws the item `id` among others: a call in a card, or a call or a thought in a folded group. */
+function drawsWithin(row: TimelineRow, id: string): boolean {
+    switch (row.kind) {
+        case 'work-card':
+            return row.items.some((item) => item.id === id);
+        case 'work-group':
+            return row.thought?.id === id || row.tools.some((tool) => tool.id === id);
+        case 'work-live':
+            return row.thought?.id === id;
+        default:
+            return false;
+    }
+}
+
+/* The row of the to-do list that `item` updated, or -1. The timeline draws one list per chunk of the thread. */
+function rowOfTodos(rows: readonly TimelineRow[], item: ChatThreadItem, items: Readonly<Record<string, ChatThreadItem>>, order: readonly string[]): number {
+    if (item.kind !== 'tool' || parentOf(item) !== null || todosOf(item) === null) {
+        return -1;
+    }
+
+    const thread = order.flatMap((id) => items[id] ?? []);
+    const chunk = chunksByTurn(thread).find((candidate) => candidate.items.includes(item));
+
+    return rows.findIndex((row) => row.kind === 'todos' && chunk?.items.some(({ id }) => id === row.id) === true);
+}
+
 /*
- * The row a jump to the tick `id` lands on, or -1 while the thread holds none. A turn that opened under the
- * messages that woke it has no line of its own, so its tick lands on the first of those messages.
+ * The row a jump to the item or tick `id` lands on, or -1 while the thread holds none. An item another row
+ * draws lands on that row. A turn that opened under the messages that woke it has no line of its own, so its tick
+ * lands on the first of those messages.
  */
 export function rowOfTick(
     rows: readonly TimelineRow[],
@@ -133,8 +162,15 @@ export function rowOfTick(
 ): number {
     const own = rows.findIndex((row) => row.id === id);
 
-    if (own !== -1 || !id.startsWith(TURN_START)) {
+    if (own !== -1) {
         return own;
+    }
+
+    if (!id.startsWith(TURN_START)) {
+        const item = items[id];
+        const within = rows.findIndex((row) => drawsWithin(row, id));
+
+        return within !== -1 || item === undefined ? within : rowOfTodos(rows, item, items, order);
     }
 
     const turnId = id.slice(TURN_START.length);
