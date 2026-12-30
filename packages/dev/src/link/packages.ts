@@ -129,7 +129,7 @@ export function statusMode(status: readonly PackageStatus[]): StatusMode {
 
     const linkable = status.filter((pkg) => pkg.name !== LINK_TOOL);
 
-    if (linkable.length > 0 && linkable.every((pkg) => pkg.mode === 'local')) {
+    if (linkable.length > 0 && status.every((pkg) => pkg.mode === (pkg.name === LINK_TOOL ? 'npm' : 'local'))) {
         return 'local';
     }
 

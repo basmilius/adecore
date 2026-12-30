@@ -103,6 +103,14 @@ function linkPlan(root: string, adecore: string): { consumers: Dependency[]; fol
         }
     }
 
+    const tool = packageStatus(root, adecore).find((pkg) => pkg.name === LINK_TOOL && pkg.mode !== 'npm');
+
+    if (tool) {
+        throw new Error(
+            `${tool.workspace}: ${LINK_TOOL} is not installed from npm at ${tool.version}. No links were changed. Run bun install in this repository first.`
+        );
+    }
+
     return { consumers, folders };
 }
 

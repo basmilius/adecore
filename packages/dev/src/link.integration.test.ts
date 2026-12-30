@@ -88,6 +88,7 @@ beforeEach(async () => {
     await done(bun(adecore, 'install', '--offline'));
 
     const command = 'bun --conditions=source scripts/adecore.ts';
+    const { version } = JSON.parse(readFileSync(join(TOOL, 'package.json'), 'utf8')) as { version: string };
 
     write(join(app, 'package.json'), {
         name: 'app',
@@ -98,14 +99,20 @@ beforeEach(async () => {
             'adecore:npm': `${command} npm`,
             'adecore:status': `${command} status`
         },
-        devDependencies: { '@adecore/dev': await pack(TOOL, 'dev') }
+        // An exact version, as from a catalog, which an install without a registry takes from the tarball.
+        overrides: { '@adecore/dev': await pack(TOOL, 'dev') },
+        devDependencies: { '@adecore/dev': version }
     });
     write(join(app, 'bunfig.toml'), '[install]\nlinker = "isolated"\n');
     write(
         join(app, 'scripts/adecore.ts'),
         "import { resolve } from 'node:path';\nimport { runLinkCommand } from '@adecore/dev/link';\n\nawait runLinkCommand({ root: resolve(import.meta.dirname, '..') });\n"
     );
-    write(join(app, 'apps/client/package.json'), { name: 'client', dependencies: { '@adecore/editor': editorTarball } });
+    write(join(app, 'apps/client/package.json'), {
+        name: 'client',
+        dependencies: { '@adecore/editor': editorTarball },
+        devDependencies: { '@adecore/dev': version }
+    });
     write(join(app, 'apps/server/package.json'), { name: 'server', dependencies: { '@adecore/editor-core': coreTarball } });
     await done(bun(app, 'install', '--offline'));
 });
@@ -144,7 +151,7 @@ test('names a mix with a failing exit code, and both link and npm take it furthe
     mix();
     const mixed = await run('status', '--brief');
     expect(mixed.code).toBe(1);
-    expect(mixed.output).toContain('ADE CORE: mixed (3 consumers');
+    expect(mixed.output).toContain('ADE CORE: mixed (4 consumers');
     expect(await done(run('link'))).toContain('ADE CORE: local\n');
 
     await done(run('npm'));
@@ -162,6 +169,32 @@ test.each(['a package link that points nowhere', 'a package link that is gone'])
 
     expect(await done(run('npm'))).toContain('ADE CORE: npm\n');
     expect(await imported()).toBe('from npm');
+});
+
+test.each(['missing', 'on another version', 'linked by hand'])('adecore:npm repairs a linked app with a tool that is %s in one workspace', async (state) => {
+    const tool = join(app, 'apps/client/node_modules/@adecore/dev');
+    await done(run('link'));
+    unlinkSync(tool);
+
+    if (state === 'on another version') {
+        const stale = join(app, 'node_modules/.bun/stale/node_modules/@adecore/dev');
+        write(join(stale, 'package.json'), { name: '@adecore/dev', version: '0.0.1' });
+        link(tool, stale);
+    } else if (state === 'linked by hand') {
+        write(join(adecore, 'packages/dev/package.json'), { name: '@adecore/dev', version: '1.0.0' });
+        link(tool, join(adecore, 'packages/dev'));
+    }
+
+    const status = await run('status', '--brief');
+    expect(status.code).toBe(1);
+    expect(status.output).toContain('ADE CORE: mixed');
+
+    const refused = await run('link');
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain('apps/client: @adecore/dev is not installed from npm');
+
+    expect(await done(run('npm'))).toContain('ADE CORE: npm\n');
+    expect(await done(run('link'))).toContain('ADE CORE: local\n');
 });
 
 test.each(['a tool link that points nowhere', 'a tool that is gone', 'no node_modules'])(

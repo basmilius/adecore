@@ -56,7 +56,7 @@ Run `bun install` in the checkout before the first link. Restart what is running
 
 ## When a link or an install breaks
 
-`link` never links `@adecore/dev` itself. Unfinished work in the checkout can then not break the command that takes you back. It stays on npm, and `status --npm`, `npm` and `bump` fail when its version is not the one in the catalog.
+`link` never links `@adecore/dev` itself. Unfinished work in the checkout can then not break the command that takes you back. It stays on npm at the version in the catalog. When a workspace misses it, has another version or has it linked by hand, `status` calls that a mix and `link` changes nothing. `adecore:npm` repairs it, after which you can link again.
 
 A link that fails puts the previous links back. One that is killed halfway leaves a mix. `adecore:status` says so, `adecore:link` finishes it and `adecore:npm` undoes it.
 

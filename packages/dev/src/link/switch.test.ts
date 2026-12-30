@@ -80,19 +80,24 @@ describe('linkLocalPackages', () => {
     });
 });
 
-test('counts the tool itself by its version on npm, and leaves it out of a link', () => {
-    const tool = join(realpathSync(fixture.linkOf('.', 'dev')), 'package.json');
-    write(tool, { name: '@adecore/dev', version: '0.9.0' });
-    expect(modeOf()).toBe('mixed');
+describe.each<[string, () => void]>([
+    ['missing', () => unlinkSync(fixture.linkOf('.', 'dev'))],
+    ['on another version', () => write(join(realpathSync(fixture.linkOf('.', 'dev')), 'package.json'), { name: '@adecore/dev', version: '0.9.0' })],
+    ['linked by hand', () => replacePackageLink(fixture.linkOf('.', 'dev'), join(fixture.adecore, 'packages/dev'))]
+])('a tool that is %s', (_state, change) => {
+    test('makes a linked app a mix', () => {
+        linkLocalPackages(fixture.app, fixture.adecore);
+        change();
 
-    linkLocalPackages(fixture.app, fixture.adecore);
-    expect(modeOf()).toBe('local');
-});
+        expect(modeOf()).toBe('mixed');
+    });
 
-test('sees a tool that was linked by hand', () => {
-    replacePackageLink(fixture.linkOf('.', 'dev'), join(fixture.adecore, 'packages/dev'));
+    test('stops a link before it changes anything', () => {
+        change();
 
-    expect(modeOf()).toBe('mixed');
+        expect(() => linkLocalPackages(fixture.app, fixture.adecore)).toThrow('.: @adecore/dev is not installed from npm at 1.0.0');
+        expect(packageStatus(fixture.app, fixture.adecore).filter((pkg) => pkg.mode === 'local' && pkg.name !== '@adecore/dev')).toEqual([]);
+    });
 });
 
 describe('restoreNpmPackages', () => {
