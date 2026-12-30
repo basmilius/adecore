@@ -10,40 +10,18 @@ import { canContinueOn, type AccountEntry } from '../../agents/accounts';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
 import { useHostResumeAtReset } from '../../host/host-hooks';
-import { useChatScope, type ChatScope } from '../../scope';
+import { useChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
-import { useUsageStore } from '../../state/usage';
+import { useUsage } from '../../state/usage';
 import { AccountMenuItem } from '../../usage/AccountMenuItem';
 import { useUsageLimits } from '../../usage/limits';
+import { readUnreadAccounts } from '../../usage/unread-reader';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
 import { limitView } from '../logic/limit';
 
 // A time a limit names reads as a clock today and with its day after that, so the words follow the minute.
 const MINUTE_MS = 60_000;
-
-// Reading an account's plan starts its CLI, so an account nobody used yet is read at most this often per host.
-const UNREAD_REFRESH_MS = 5 * MINUTE_MS;
-const refreshedAt = new Map<string, number>();
-
-/*
- * The host reads the plan of an account other than a CLI's default one only while it is in use, so
- * an account that could take the chat over may have no numbers yet. The dock asks for them.
- */
-function readUnreadAccounts(scope: ChatScope): void {
-    const last = refreshedAt.get(scope.id);
-
-    if (last !== undefined && Date.now() - last < UNREAD_REFRESH_MS) {
-        return;
-    }
-
-    refreshedAt.set(scope.id, Date.now());
-
-    void scope.transport
-        .request('usage.refreshLimits', {})
-        .then((snapshot) => useUsageStore.getState().setLimits(scope.id, snapshot))
-        .catch(() => undefined);
-}
 
 /*
  * The chat's own "Resume at reset". It only counts while the host allows it, so with the host's
@@ -82,17 +60,19 @@ function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatT
     const scope = useChatScope();
     const actions = useChatActions();
     const limits = useUsageLimits();
+    const failed = useUsage((usage) => usage.limitsFailed);
     const [busy, setBusy] = useState(false);
     const targets = continueTargets(choice.accounts, limits, info.provider, info.account, now).filter((target) =>
         choice.offered.some((entry) => entry.id === target.id)
     );
-    const unread = limits !== null && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
+    // Before the first answer nothing is known to be missing, unless the host failed to give one.
+    const unread = (limits !== null || failed) && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
 
-    useEffect(() => {
-        if (unread) {
-            readUnreadAccounts(scope);
-        }
-    }, [scope, unread]);
+    /*
+     * The host reads the plan of an account other than a CLI's default one only while it is in use, so
+     * an account that could take the chat over may have no numbers yet. The dock asks for them.
+     */
+    useEffect(() => (unread ? readUnreadAccounts(scope) : undefined), [scope, unread]);
 
     const target = targets[0];
 
