@@ -1361,6 +1361,11 @@ test('a card that gathers draws what it went on over as the thread does, and a m
             expect(drawn.map((row) => row.dataset.itemId)).toEqual(['said', 'shell']);
             expect(drawn[0]!.querySelector('strong')?.textContent).toBe('next');
             expect(drawn[1]!.textContent).toContain('ls -la');
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            expect(page.host.querySelector('section')).toBeNull();
+            await act(async () => void jumpToTimelineItem(KEY, 'said', { flash: true }));
+            expect(page.host.querySelector('section [data-item-id="said"] .chat-flash')).not.toBeNull();
         },
         { items, host: { toolLooks: [{ server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), runCard: card }] } }
     );

@@ -36,6 +36,7 @@ test('a row a card holds is found by its own id, and the rest of the card as the
         card: { takes: () => true, Card: () => null },
         items: [],
         expanded: true,
+        toggleId: 'card-1',
         between: [{ after: '1', rows: [said] }]
     };
 

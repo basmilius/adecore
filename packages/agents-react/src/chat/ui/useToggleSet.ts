@@ -45,7 +45,7 @@ export function useToggleSet(onToggle?: () => void): ToggleSet {
 
 interface OpenCalls {
     ids: ReadonlySet<string>;
-    toggle(id: string, holds?: string): void;
+    toggle(id: string, ...holds: string[]): void;
 }
 
 /* The calls a person opened to watch what they print, so the thread goes on following its end. */
@@ -54,11 +54,8 @@ export function useOpenCalls(addGroup: (id: string) => void): OpenCalls {
 
     return {
         ids,
-        toggle: (id, holds) => {
-            if (holds !== undefined) {
-                addGroup(holds);
-            }
-
+        toggle: (id, ...holds) => {
+            holds.forEach(addGroup);
             toggle(id);
         }
     };

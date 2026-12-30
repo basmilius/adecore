@@ -2,6 +2,7 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
+import { rowBetween } from './card-rows';
 import { limitRowsOf } from './limit-run';
 import { parentOf } from './parent-call';
 import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
@@ -128,10 +129,7 @@ export function ticksOf(
 function drawsWithin(row: TimelineRow, id: string): boolean {
     switch (row.kind) {
         case 'work-card':
-            return (
-                row.items.some((item) => item.id === id) ||
-                row.between?.some(({ rows }) => rows.some((inner) => inner.id === id || drawsWithin(inner, id))) === true
-            );
+            return row.items.some((item) => item.id === id) || rowBetween(row, id) !== null;
         case 'work-group':
             return row.thought?.id === id || row.tools.some((tool) => tool.id === id);
         case 'work-live':

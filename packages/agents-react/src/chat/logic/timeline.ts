@@ -6,6 +6,7 @@ import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { CommandLook, ToolLook, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { Look, SubagentBranch, TimelineRow, TurnCounts, TurnStart } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
+import { toolsOf } from './card-rows';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
@@ -518,7 +519,14 @@ function passes(item: ChatThreadItem, standing: ReadonlySet<string>, options: Ti
                 runCardOf(item, options.toolLooks) === null
             );
         case 'assistant':
-            return !item.streaming && item.phase !== 'final_answer' && !standing.has(item.id) && !item.text.includes('```') && isShort(item.text);
+            return (
+                !item.streaming &&
+                item.phase !== 'final_answer' &&
+                !standing.has(item.id) &&
+                !item.ui?.length &&
+                !item.text.includes('```') &&
+                isShort(item.text)
+            );
         case 'approval':
             return item.decision !== 'deny';
         default:
@@ -605,10 +613,13 @@ function cardRowOf(
     }
 
     const id = `card-${steps[0]!.id}`;
-    const expanded = options.expandedGroups.has(id);
-    trace?.groupStates.push({ id, expanded });
+    // A call a person opened stays in sight when the card goes on over it, as it does in a group.
+    const opens = between.some(({ rows }) => rows.some((row) => toolsOf(row).some((tool) => options.openCalls?.has(tool.id) === true)));
+    const toggleId = opens ? openByItself(id) : id;
+    const toggled = options.expandedGroups.has(toggleId);
+    trace?.groupStates.push({ id: toggleId, expanded: toggled });
 
-    return { kind: 'work-card', id, card, items: steps, expanded, ...(between.length === 0 ? {} : { between }) };
+    return { kind: 'work-card', id, card, items: steps, expanded: toggled !== opens, toggleId, ...(between.length === 0 ? {} : { between }) };
 }
 
 function isImageRow(row: TimelineRow): boolean {

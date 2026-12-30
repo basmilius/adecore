@@ -36,7 +36,7 @@ function sent(id: string): TimelineRow {
 }
 
 function run(id: string): TimelineRow {
-    return { kind: 'work-card', id, card: { takes: () => true, Card: () => null }, items: [], expanded: false };
+    return { kind: 'work-card', id, card: { takes: () => true, Card: () => null }, items: [], expanded: false, toggleId: id };
 }
 
 describe('the gaps a row wears', () => {

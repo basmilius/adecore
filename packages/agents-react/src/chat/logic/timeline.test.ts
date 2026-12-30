@@ -1444,6 +1444,15 @@ describe('a card that gathers', () => {
         expect(shape([...items, act('3')], running)).toEqual(['card(1 a1 2 3)']);
     });
 
+    test('keeps a command a person opened in sight when it goes on over it, until they close the card', () => {
+        const items = [turn('running'), act('1'), tool('2', 'Bash', { command: 'ls' }), act('3')];
+        const opened = { ...running, openCalls: new Set(['2']) };
+        const cardIn = (how: typeof opened) => deriveTimelineRows(items, how).find((row) => row.kind === 'work-card')!;
+
+        expect(cardIn(opened)).toMatchObject({ expanded: true, toggleId: 'card-1:open', between: [{ rows: [{ id: '2', open: true }] }] });
+        expect(cardIn({ ...opened, expandedGroups: new Set(['card-1:open']) }).expanded).toBe(false);
+    });
+
     test('keeps the reply a turn ended on in sight, also when a call came after it', () => {
         const items = [act('1'), says('a1', 'All set.'), act('2')];
 

@@ -129,6 +129,19 @@ export function uiReplyJump(
     return item.turnId && !expandedTurns.has(item.turnId) ? { kind: 'turn', turnId: item.turnId } : { kind: 'missing' };
 }
 
+/* Scrolls to a row a card holds between its calls, once the open card has drawn it. */
+export function revealRow(scroller: HTMLElement, id: string): boolean {
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-item-id]')).find((element) => element.dataset.itemId === id);
+
+    if (row === undefined) {
+        return false;
+    }
+
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+
+    return true;
+}
+
 export function revealUiReplyBlock(scroller: HTMLElement, target: UiReplyTarget): boolean {
     // Compare attributes instead of interpolating provider ids into CSS selectors.
     const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-item-id]')).find((element) => element.dataset.itemId === target.itemId);
