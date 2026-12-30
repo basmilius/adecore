@@ -8,6 +8,7 @@ A refusal carries a code. Branch on the code and show the message.
 | `chat-not-found`                                         | Create or load the chat first.                                                    |
 | `chat-unreadable`                                        | Its record is from a version this one cannot read. It is left on disk.           |
 | `chat-busy`                                              | A turn runs; wait, or ask for `force`.                                            |
+| `host-closing`                                           | The host is shutting down and loads no chat any more; try again after the restart. |
 | `request-not-found`                                      | The approval, question or queued message is no longer there: read the state again. |
 | `history-expired`                                        | The cursor is gone; attach again.                                                 |
 | `chat-unsupported`                                       | This host or this CLI does not do that.                                           |

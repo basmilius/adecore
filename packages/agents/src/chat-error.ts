@@ -8,6 +8,8 @@ export type ChatErrorCode =
     // A record on disk this version cannot read, which is never written over.
     | 'chat-unreadable'
     | 'chat-busy'
+    // The host is shutting down and loads no chat any more.
+    | 'host-closing'
     | 'request-not-found'
     | 'chat-unsupported'
     // The host asked for a chat that ignores the configuration of its folder, and this CLI cannot.

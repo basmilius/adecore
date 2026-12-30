@@ -297,6 +297,8 @@ describe('with the tasks of the host', () => {
     describe('when the chat a client follows a task from leaves', () => {
         let told: string[];
         let onTold: (clientId: string) => void;
+        let store: ChatStore;
+        let onOpened: (chatId: string) => Promise<void>;
 
         const follow = (clientId = 'reader', watch = true) => core.subagent(clientId, { chatId: 'fork', toolUseId: 'task-one', watch });
 
@@ -331,12 +333,15 @@ describe('with the tasks of the host', () => {
 
         beforeEach(async () => {
             await core.shutdown();
+            store = new ChatStore(home);
+            onOpened = async () => undefined;
             core = new ChatCore({
                 providers,
-                store: new ChatStore(home),
+                store,
                 attachments: new AttachmentStore(home),
                 unloadAfterMs: 1000,
                 hooks: {
+                    opened: (session) => onOpened(session.id),
                     taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId),
                     taskOf: (taskId) => tasks.find((entry) => entry.id === taskId)
                 }
@@ -441,6 +446,84 @@ describe('with the tasks of the host', () => {
                 expect(told).toEqual([]);
             });
         }
+
+        describe('at a shutdown with the new agent only on disk', () => {
+            let steps: string[];
+
+            const shutDown = () => core.shutdown().then(() => steps.push('down'));
+
+            beforeEach(async () => {
+                steps = [];
+                expect(await core.unloadIdle('next')).toBe(true);
+                onOpened = async (chatId) => void steps.push(`opened ${chatId}`);
+            });
+
+            test('an opening that goes on to that agent loads nothing', async () => {
+                const load = openHeld();
+                handOver();
+                core.detachAll('reader');
+                const down = shutDown();
+                await expect(load()).rejects.toMatchObject({ code: 'host-closing' });
+                await down;
+
+                expect(core.get('next')).toBeUndefined();
+                expect(steps).toEqual(['down']);
+            });
+
+            test('a load that still reads the record is waited for and opens nothing', async () => {
+                const reading = Promise.withResolvers<void>();
+                const held = Promise.withResolvers<void>();
+                const readRecord = store.read.bind(store);
+
+                spyOn(store, 'read').mockImplementation(async (chatId) => {
+                    reading.resolve();
+                    await held.promise;
+                    steps.push('read');
+
+                    return readRecord(chatId);
+                });
+
+                handOver();
+                const opening = follow().catch((e: unknown) => e);
+                await reading.promise;
+                const down = shutDown();
+                // Long enough for the other chats to be written and ended.
+                await Promise.all(['fork', 'child'].map((chatId) => core.persisted(chatId)));
+                held.resolve();
+                await down;
+
+                expect(await opening).toMatchObject({ code: 'host-closing' });
+                expect(core.get('next')).toBeUndefined();
+                expect(steps).toEqual(['read', 'down']);
+            });
+
+            test('a chat the host is still opening is waited for, and is not unloaded later', async () => {
+                const opening = Promise.withResolvers<void>();
+                const held = Promise.withResolvers<void>();
+
+                onOpened = async (chatId) => {
+                    opening.resolve();
+                    await held.promise;
+                    steps.push(`opened ${chatId}`);
+                };
+
+                const created = core.create({ chatId: 'next' });
+                await opening.promise;
+                const down = shutDown();
+                await Promise.all(['fork', 'child'].map((chatId) => core.persisted(chatId)));
+                jest.useFakeTimers();
+
+                try {
+                    held.resolve();
+                    await Promise.all([created, down]);
+                    expect(jest.getTimerCount()).toBe(0);
+                } finally {
+                    jest.useRealTimers();
+                }
+
+                expect(steps).toEqual(['opened next', 'down']);
+            });
+        });
 
         test('a client that lets go when it hears of the new agent leaves the one that opened it following', async () => {
             await follow();
