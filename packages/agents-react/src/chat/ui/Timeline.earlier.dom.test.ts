@@ -124,6 +124,37 @@ test('an open find reads every earlier page, also when a page is drawn before it
     });
 });
 
+test('a page a scroll asked for after one that was turned away is not asked for again once it fails', async () => {
+    const asked: string[] = [];
+    const drawn = Promise.withResolvers<void>();
+
+    const loadEarlier = (_chatId: string, cursor: string): Promise<void> => {
+        asked.push(cursor);
+
+        if (cursor === 'first') {
+            return Promise.reject(new Error('No answer'));
+        }
+
+        useChats.getState().prepend(KEY, cursor, { items: [user(cursor)], history: { start: 0, cursor: 'first' } });
+
+        return drawn.promise;
+    };
+
+    await withOpenFind('second', loadEarlier, async () => {
+        await act(async () => {
+            drawn.resolve();
+            // The request ended, and React draws that only once this is over.
+            await new Promise((resolve) => setImmediate(resolve));
+            const thread = document.querySelector('.chat-scroll')!;
+            Object.defineProperty(thread, 'clientHeight', { configurable: true, value: 600 });
+            thread.dispatchEvent(new Event('scroll', { bubbles: true }));
+            expect(asked).toEqual(['second', 'first']);
+        });
+
+        expect(asked).toEqual(['second', 'first']);
+    });
+});
+
 test('an open find does not keep asking for a page that failed', async () => {
     const asked: string[] = [];
 

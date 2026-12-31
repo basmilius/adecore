@@ -364,6 +364,7 @@ export function Timeline({
         }
 
         askedCursorRef.current = cursor;
+        turnedAwayRef.current = false;
         loadingEarlierRef.current = true;
         setLoadingEarlier(true);
 
