@@ -173,13 +173,13 @@ interface LinePlace {
     readonly offset: number;
 }
 
-/* Where an editor was opened, with the scroll position and the height of the content it was last put there in. */
+/* Where an editor was opened, with the scroll position it was last put at and how far the content could scroll then. */
 interface OpeningPlace {
     readonly place: LinePlace;
     asked: number;
     /* What the browser made of `asked`, which is less while the content is not tall enough yet. */
     scrollTop: number;
-    height: number;
+    range: number;
 }
 
 /* A mark the host asked for, such as every use of the name under the caret. */
@@ -1659,20 +1659,34 @@ export class EditorView {
 
     /*
      * Where the view goes to have a line at its top. The offset stays within what stands on the line now, since the
-     * widget or the wrapped rows it was measured in may not be there yet.
+     * widget or the wrapped rows it was measured in may not be there yet, or not any more. A line inside a fold has the
+     * row of the fold.
      */
     private topOf({ line, offset }: LinePlace): number {
         const { rows } = this.layout;
         const row = this.layout.rowForLine(line);
-        let next = row.index + 1;
 
-        while (next < rows.length && rows[next]!.kind === 'block' && rows[next]!.line === row.line) {
-            next++;
+        if (row.line !== line) {
+            return row.top;
         }
 
-        const end = rows[next]?.top ?? row.top + row.height;
+        let first = row;
+        let last = row;
 
-        return Math.max(0, row.top + Math.min(offset, end - row.top - 1));
+        while (rows[first.index - 1]?.kind === 'block' && rows[first.index - 1]!.line === line) {
+            first = rows[first.index - 1]!;
+        }
+
+        while (rows[last.index + 1]?.kind === 'block' && rows[last.index + 1]!.line === line) {
+            last = rows[last.index + 1]!;
+        }
+
+        // A row of a line's height above it, such as its code vision, is worth its room until it arrives.
+        if (offset < Math.min(first.top - row.top, -this.layout.metrics.lineHeight)) {
+            return first.top;
+        }
+
+        return Math.max(0, row.top + Math.min(offset, last.top + last.height - row.top - 1));
     }
 
     private placeAt(top: number): LinePlace {
@@ -1706,7 +1720,10 @@ export class EditorView {
             top = this.topOf(opening.place);
         }
 
-        if (top !== opening.scrollTop && (top !== opening.asked || this.layout.height !== opening.height)) {
+        // Taller content lets it scroll further, and so does a bar of the host that takes some of the viewport.
+        const range = this.layout.height - this.viewportHeight;
+
+        if (top !== opening.scrollTop && (top !== opening.asked || range !== opening.range)) {
             this.growContent();
             this.moveTop(top);
             opening.scrollTop = this.viewport.scrollTop;
@@ -1714,7 +1731,7 @@ export class EditorView {
         }
 
         opening.asked = top;
-        opening.height = this.layout.height;
+        opening.range = range;
     }
 
     /* The browser scrolls no further than the content is tall. */
@@ -2375,7 +2392,7 @@ export class EditorView {
     openAtLine(line: number, offset: number): void {
         this.syncGutter();
         this.syncWrap();
-        this.opening = { place: { line, offset }, asked: 0, scrollTop: 0, height: 0 };
+        this.opening = { place: { line, offset }, asked: 0, scrollTop: 0, range: 0 };
         this.settleOpening(this.opening);
     }
 

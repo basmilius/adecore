@@ -2,7 +2,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { createSmartEditorEngine } from './engine.ts';
 import { RowPainter } from './paint.ts';
 import { createPage } from './testing.ts';
-import type { Editor, EditorCodeVision, EditorOptions, EditorViewState } from './types.ts';
+import type { Editor, EditorCodeVision, EditorOptions, EditorViewState, EditorWidget } from './types.ts';
 
 const TEXT = Array.from({ length: 80 }, (_, index) => `function call${index}() {\n    one();\n    two(${'argument, '.repeat(index % 7)});\n}`).join('\n');
 /* The height of a view the page has no size for. */
@@ -216,7 +216,7 @@ function limitScroll(page: ReturnType<typeof createPage>): void {
         },
         set: function (this: HTMLElement, next: number) {
             const height = Number.parseFloat(this.querySelector<HTMLElement>('.se-content')?.style.height || '0');
-            tops.set(this, Math.min(Math.max(0, next), Math.max(0, height - VIEW_HEIGHT)));
+            tops.set(this, Math.min(Math.max(0, next), Math.max(0, height - (this.clientHeight || VIEW_HEIGHT))));
         }
     });
 }
@@ -305,6 +305,67 @@ test('the end of a file comes back where it was, though it is shorter until the 
     await settle(after);
 
     expect(distanceOf(after, 319)).toBe(distance(319));
+
+    after.editor.dispose();
+});
+
+test('the end of a file comes back where it was once a bar under the editor takes some of its height', async () => {
+    const { state, distance } = await leaveAt(400 * 20 + 8 - 300);
+    const after = open(state, limitScroll);
+    after.editor.setCodeVision(LENSES);
+    await settle(after);
+
+    expect(after.viewport.scrollTop).toBe(400 * 20 + 8 - VIEW_HEIGHT);
+
+    Object.defineProperty(after.viewport, 'clientHeight', { configurable: true, value: 300 });
+    after.editor.setRightMargin(100);
+    await settle(after);
+
+    expect(distanceOf(after, 319)).toBe(distance(319));
+
+    after.editor.dispose();
+});
+
+function block(line: number, placement: 'above' | 'below'): EditorWidget {
+    return { id: 'block', line, placement, height: 200, fixed: true, render: () => undefined };
+}
+
+test.each(['above', 'below'] as const)(
+    'a view left halfway a tall block %s its line comes back there with the block, also on the last line',
+    async (placement) => {
+        const line = placement === 'below' ? 319 : 200;
+        const before = open();
+        before.editor.setWidgets([block(line, placement)]);
+        await settle(before);
+        before.editor.setScrollTop(placement === 'below' ? line * 20 + 100 : line * 20 + 50);
+        await settle(before);
+        const state = before.editor.getViewState!();
+        const top = before.viewport.scrollTop;
+        before.editor.dispose();
+
+        const after = open(state);
+        after.editor.setWidgets([block(line, placement)]);
+        await settle(after);
+
+        expect(after.viewport.scrollTop).toBe(top);
+
+        after.editor.dispose();
+    }
+);
+
+test('a view left halfway a tall block that is gone opens on the line the block was at', async () => {
+    const before = open();
+    before.editor.setWidgets([block(200, 'above')]);
+    await settle(before);
+    before.editor.setScrollTop(200 * 20 + 50);
+    await settle(before);
+    const state = before.editor.getViewState!();
+    before.editor.dispose();
+
+    const after = open(state);
+    await settle(after);
+
+    expect(distanceOf(after, 200)).toBe(0);
 
     after.editor.dispose();
 });
