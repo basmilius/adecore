@@ -337,9 +337,9 @@ export class UsageScanner {
         return this.loaded;
     }
 
-    /* Lets go of the history until the next scan reads it again. Never during a scan. */
+    /* Lets go of the history until the next scan reads it again, also of what a load that failed left. Never during a scan. */
     release(): void {
-        if (this.loaded && this.store.release()) {
+        if (this.store.release()) {
             this.loaded = false;
         }
     }

@@ -176,6 +176,11 @@ export class UsageService {
         if (!this.scanner.holds || Date.now() - this.report.at > SCAN_TTL_MS) {
             await this.rescan();
         }
+
+        // A history that did not read back would count as no usage at all, while the caller still has its last answer.
+        if (!this.scanner.holds) {
+            throw new Error('The usage history could not be read');
+        }
     }
 
     private releaseLater(): void {

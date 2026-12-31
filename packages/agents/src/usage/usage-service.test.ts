@@ -208,11 +208,21 @@ test('the history is let go ten minutes after the last question, not while a pag
         expect(await spent()).toBe(500);
         expect(load).toHaveBeenCalledTimes(2);
 
+        // Nothing spent is no answer while the history does not read, and the next question tries it again.
+        jest.advanceTimersByTime(11 * 60_000);
+        const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        load.mockRejectedValueOnce(new Error('EMFILE'));
+
+        await expect(spent()).rejects.toThrow('could not be read');
+        logged.mockRestore();
+        expect(await spent()).toBe(500);
+        expect(load).toHaveBeenCalledTimes(4);
+
         service.follow('client');
         jest.advanceTimersByTime(30 * 60_000);
 
         expect(await spent()).toBe(500);
-        expect(load).toHaveBeenCalledTimes(2);
+        expect(load).toHaveBeenCalledTimes(4);
     } finally {
         load.mockRestore();
         service.stop();
