@@ -5,7 +5,7 @@ use serde_json::{Number, json};
 
 use crate::error::DatabaseError;
 
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "engine", rename_all = "lowercase")]
@@ -580,6 +580,11 @@ pub struct TablesResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StructuresResult {
+    pub structures: Vec<TableStructure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CountResult {
     pub count: i64,
 }
@@ -682,6 +687,7 @@ pub enum Call {
     Schemas(SessionParams),
     Tables(TablesParams),
     Structure(TableParams),
+    Structures(TablesParams),
     Rows(RowsParams),
     Count(CountParams),
     Cell(CellParams),
@@ -701,7 +707,7 @@ impl Call {
     pub fn session(&self) -> Option<&str> {
         match self {
             Call::Close(params) | Call::Schemas(params) => Some(&params.session),
-            Call::Tables(params) => Some(&params.session),
+            Call::Tables(params) | Call::Structures(params) => Some(&params.session),
             Call::Structure(params) => Some(&params.session),
             Call::Rows(params) => Some(&params.session),
             Call::Count(params) => Some(&params.session),
@@ -765,6 +771,7 @@ impl Request {
             "schemas" => Call::Schemas(params_of(params, method).map_err(fail)?),
             "tables" => Call::Tables(params_of(params, method).map_err(fail)?),
             "structure" => Call::Structure(params_of(params, method).map_err(fail)?),
+            "structures" => Call::Structures(params_of(params, method).map_err(fail)?),
             "rows" => Call::Rows(params_of(params, method).map_err(fail)?),
             "count" => Call::Count(params_of(params, method).map_err(fail)?),
             "cell" => Call::Cell(params_of(params, method).map_err(fail)?),

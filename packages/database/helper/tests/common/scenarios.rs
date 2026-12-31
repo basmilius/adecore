@@ -52,6 +52,27 @@ impl Db<'_> {
         result
     }
 
+    /// Reads the whole schema at once and holds every table and view against its own `structure`.
+    pub async fn structures_match(&mut self) {
+        let tables = self.ok("tables", json!({})).await;
+        let all = self.ok("structures", json!({})).await;
+        let mut expected = Vec::new();
+
+        for table in tables["tables"].as_array().unwrap() {
+            let mut structure = self.ok("structure", json!({ "table": table["name"] })).await;
+            let generates = structure["columns"].as_array().unwrap().iter().any(|column| column["generated"] == true);
+
+            if self.mysql && structure["kind"] == "table" && !generates {
+                structure["ddl"] = Value::Null;
+            }
+
+            expected.push(structure);
+        }
+
+        assert!(!expected.is_empty());
+        assert_eq!(all, json!({ "structures": expected }));
+    }
+
     pub async fn count(&mut self, table: &str) -> i64 {
         let result = self.script(&format!("SELECT COUNT(*) FROM {table}")).await;
 

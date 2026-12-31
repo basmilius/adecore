@@ -896,6 +896,22 @@ async fn scenario_db<'a>(client: &'a mut Client, directory: &tempfile::TempDir) 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sqlite_describes_a_schema_as_each_of_its_tables() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+
+    db.script(
+        "CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a, twice INTEGER AS (a_id * 2)); CREATE TABLE a (id INTEGER PRIMARY KEY); \
+         CREATE INDEX b_a ON b (a_id); CREATE VIEW both_ids AS SELECT b.id, a_id FROM b JOIN a ON a.id = a_id; \
+         CREATE TRIGGER b_gone AFTER DELETE ON b BEGIN DELETE FROM a WHERE id = OLD.a_id; END",
+    )
+    .await;
+
+    db.structures_match().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sqlite_pages_statements() {
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();

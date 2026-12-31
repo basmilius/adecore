@@ -110,7 +110,21 @@ impl Sandbox {
     }
 
     async fn opened_tables(&mut self) -> u64 {
-        let status = self.script("SHOW SESSION STATUS LIKE 'Opened_tables'").await;
+        self.session_status("Opened_tables").await
+    }
+
+    /// What reading the structure of the whole schema asks of the server, as the server counts it.
+    async fn queries_of_structures(&mut self, tables: usize) -> u64 {
+        let before = self.session_status("Questions").await;
+        let all = self.ok("structures", json!({})).await;
+
+        assert_eq!(all["structures"].as_array().unwrap().len(), tables);
+
+        self.session_status("Questions").await - before
+    }
+
+    async fn session_status(&mut self, name: &str) -> u64 {
+        let status = self.script(&format!("SHOW SESSION STATUS LIKE '{name}'")).await;
         let count = &status["results"][0]["rows"][0][1];
 
         count
@@ -304,6 +318,18 @@ async fn describes_checks_and_triggers() {
 
     assert!(view.get("checks").is_none() && view.get("triggers").is_none(), "{view}");
 
+    sandbox
+        .script(
+            "CREATE TABLE `Mixed Case` (id INT PRIMARY KEY, b INT NOT NULL, a INT NOT NULL, name TEXT, \
+                 total INT GENERATED ALWAYS AS (a + b) STORED, UNIQUE KEY z_pair (b, a), KEY a_prefix (name(10)), \
+                 CONSTRAINT mixed_low CHECK (a > 0), CONSTRAINT mixed_high CHECK (b < 100)); \
+             CREATE TRIGGER mixed_before BEFORE UPDATE ON `Mixed Case` FOR EACH ROW SET NEW.a = OLD.a; \
+             CREATE TRIGGER mixed_after AFTER DELETE ON `Mixed Case` FOR EACH ROW INSERT INTO ledger_log VALUES (OLD.id)",
+        )
+        .await;
+
+    sandbox.db().structures_match().await;
+
     sandbox.finish().await;
 }
 
@@ -346,6 +372,12 @@ async fn describes_foreign_keys() {
         .ok("structure", json!({ "session": session, "schema": other, "table": "child" }))
         .await;
 
+    sandbox.db().structures_match().await;
+
+    let mut elsewhere = sandbox.db();
+    elsewhere.schema = other.clone();
+    elsewhere.structures_match().await;
+
     sandbox.script(&format!("DROP TABLE child; DROP DATABASE `{other}`")).await;
 
     assert_eq!(
@@ -360,6 +392,29 @@ async fn describes_foreign_keys() {
         namesake["foreignKeys"],
         json!([{ "name": "child_pair", "columns": ["b", "a"], "referencedSchema": other, "referencedTable": "pair", "referencedColumns": ["a", "b"], "onUpdate": null, "onDelete": "CASCADE" }])
     );
+
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describing_a_schema_takes_the_same_queries_for_more_tables() {
+    let Some(mut sandbox) = Sandbox::new("structures").await else {
+        return;
+    };
+
+    let creates = |from: usize, to: usize| -> String {
+        (from..to)
+            .map(|i| format!("CREATE TABLE many_{i} (id INT PRIMARY KEY, note VARCHAR(20), KEY many_note (note))"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+
+    sandbox.script(&creates(0, 2)).await;
+    let few = sandbox.queries_of_structures(2).await;
+    sandbox.script(&creates(2, 40)).await;
+    let many = sandbox.queries_of_structures(40).await;
+
+    assert_eq!(few, many);
 
     sandbox.finish().await;
 }

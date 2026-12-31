@@ -284,6 +284,12 @@ function sessionParams(input: unknown): void {
     return filledText(shape(input, 'params', ['session']).session, 'params.session');
 }
 
+function schemaParams(input: unknown): void {
+    const params = shape(input, 'params', ['session', 'schema']);
+    filledText(params.session, 'params.session');
+    filledText(params.schema, 'params.schema');
+}
+
 function table(params: Dict): void {
     filledText(params.session, 'params.session');
     filledText(params.schema, 'params.schema');
@@ -297,12 +303,9 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
     test: connectionParams,
     close: sessionParams,
     schemas: sessionParams,
-    tables: (input) => {
-        const params = shape(input, 'params', ['session', 'schema']);
-        filledText(params.session, 'params.session');
-        filledText(params.schema, 'params.schema');
-    },
+    tables: schemaParams,
     structure: (input) => table(shape(input, 'params', TARGET)),
+    structures: schemaParams,
     rows: (input) => {
         const params = shape(input, 'params', [...TARGET, 'offset', 'limit'], ['where', 'orderBy', 'cellLimit', 'maxBytes']);
         table(params);

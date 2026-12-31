@@ -87,6 +87,30 @@ describe('opening', () => {
 });
 
 describe('reading', () => {
+    test('answers the structures of a schema as the structure of each of its tables', async () => {
+        const transport = fakeDatabaseTransport({
+            databases: {
+                db: { schemas: { main: { b: { columns: [column('id', 'integer')], rows: [] }, a: { columns: [column('name', 'text')], rows: [] } } } }
+            }
+        });
+        const answers = createDatabaseClient(transport).session({ id: 'a', name: 'a', config: { engine: 'mysql', host: 'db', user: 'root' } });
+
+        const opened = await transport({ id: 'r1', method: 'open', params: { connection: { engine: 'mysql', host: 'db', user: 'root' } } });
+
+        if (!opened.ok || !('session' in opened.result!)) {
+            throw new Error('The fake did not open.');
+        }
+
+        const { session } = opened.result;
+
+        expect(await transport({ id: 'r2', method: 'structures', params: { session, schema: 'main' } })).toEqual({
+            id: 'r2',
+            ok: true,
+            result: { structures: [await answers.structure('main', 'b'), await answers.structure('main', 'a')] }
+        });
+        expect(await transport({ id: 'r3', method: 'structures', params: { session, schema: 'nope' } })).toMatchObject({ error: { code: 'query-failed' } });
+    });
+
     test('lists schemas, tables and the structure', async () => {
         const { session } = setup();
 

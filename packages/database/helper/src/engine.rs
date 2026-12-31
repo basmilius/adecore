@@ -90,6 +90,13 @@ impl Engine {
         }
     }
 
+    pub async fn structures(&mut self, params: TablesParams, cancelled: Arc<AtomicBool>) -> Result<StructuresResult> {
+        match self {
+            Engine::Sqlite(engine) => engine.structures(params.schema, cancelled).await,
+            Engine::Mysql(engine) => engine.structures(params.schema, &cancelled).await,
+        }
+    }
+
     pub async fn rows(&mut self, params: RowsParams) -> Result<RowsResult> {
         match self {
             Engine::Sqlite(engine) => engine.rows(params).await,
