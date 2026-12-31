@@ -34,6 +34,17 @@ With `collapsible="scrolled"` the composer of a chat shows only its input while 
 
 `ComposerBox` takes the same `collapsible` for a `footer` of your own, with `expanded` to keep that footer in view and `away` to fold by a state of your own and not by the focus.
 
+## Its ground
+
+The composer lets a little of the thread through, blurred. The browser draws that blur again whenever something moves behind it, once for every composer on screen. Where several stand on a surface that pans, set `--composer-backdrop` and `--composer-ground` on an element around them for a solid card:
+
+```css
+.board-card {
+    --composer-backdrop: none;
+    --composer-ground: var(--surface-raised);
+}
+```
+
 ## A prompt in a form
 
 `PromptEditor` is the composer's editor as a form field, for a prompt sent later, such as a template. It has the same `@`, `$`, `/` and `#` pickers and chips, without a chat. Pass the CLI's `skills` (and your own as `hostSkills`), the `cwd` that `@` searches and the `referables` that `#` offers, and keep the `PromptDraft` it returns. `promptPicks(draft, referables)` turns the picks into `ChatSendExtras` for the send. Of the references it takes the ones the editor draws as a chip, so give it the draft as it stands in the box: a `#Name` in a code span or a fenced block is text.

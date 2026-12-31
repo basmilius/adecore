@@ -598,8 +598,16 @@
     .popup-positioner { z-index: var(--z-popup); }
     /* A press on a window's drag region goes to the system and never reaches the page, so a popup
        that closes on a press outside it would stay open over a custom title bar. While one is open
-       nothing drags, the way a native title bar takes that first press to close a menu. */
-    :root[data-popup-open] * { -webkit-app-region: no-drag; }
+       nothing drags, the way a native title bar takes that first press to close a menu. One plane over
+       the window says so: it comes last in the page, so it takes every drag region before it away, and a
+       rule on each element would compute the styles of the whole page when a menu opens. */
+    :root[data-popup-open] body::after {
+        content: '';
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        -webkit-app-region: no-drag;
+    }
     .dialog-backdrop { position: fixed; inset: 0; z-index: var(--z-dialog-backdrop); background: color-mix(in srgb, var(--bg) 55%, transparent); }
     .dialog-backdrop[data-starting-style], .dialog-backdrop[data-ending-style] { opacity: 0; }
     .dialog-popup {
@@ -722,7 +730,7 @@
        The turn moves in steps of 1/15s: a smooth one changes every frame and keeps the compositor drawing
        the window at the display's rate for as long as anything works. Every step count below keeps that
        interval, so the turn and the plane step in the same frames, and every spinner shares them with the
-       others on the document's clock (`synced-animations.ts`). Reduced motion holds the turn at zero, which
+       others (`synced-animations.ts` moves them all from one timer). Reduced motion holds the turn at zero, which
        leaves the bodies spread over the ellipse. */
     .spinner {
         --spinner-rx: 6.5;
