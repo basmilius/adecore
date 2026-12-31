@@ -51,9 +51,12 @@ export function actionsOf(result: readonly (CodeAction | Command)[] | null, orde
     return inGroupOrder(entries, order);
 }
 
-/* Entries from several requests as one list: the same order as a single answer, and an id of its own for each row. Two actions with a title and kind alike are one. */
+/*
+ * Entries from several requests as one list: the same order as a single answer, and an id of its own for each row. Two
+ * actions with a title, a kind and an edit alike are one; the same fix of two problems on a line has an edit for each.
+ */
 export function mergeEntries(lists: readonly (readonly ActionEntry[])[]): ActionEntry[] {
-    const unique = uniqueBy(lists.flat(), (entry) => `${entry.action.kind ?? ''}\0${entry.action.title}`);
+    const unique = uniqueBy(lists.flat(), ({ action }) => JSON.stringify([action.kind, action.title, action.edit]));
 
     return inGroupOrder(unique, ACTION_GROUPS).map((entry, index) => ({ ...entry, id: String(index) }));
 }

@@ -165,6 +165,45 @@ describe('a problem elsewhere on the line', () => {
         expect(rows).toEqual(["Change spelling to 'salaryMin'", 'Extract to constant', 'Organize imports']);
     });
 
+    test('shows the fixes of every problem on the line, from a service where a newer request takes over from an older one', async () => {
+        const { service, editor, notices, language } = await setup();
+
+        const problems = [range(0, 0, 3), range(0, 4, 10), range(0, 11, 12)].map((where, index): Diagnostic => ({
+            range: where,
+            message: `${index}`,
+            severity: 1
+        }));
+
+        let supersede = (): void => undefined;
+
+        service.respond('textDocument/codeAction', async (call) => {
+            const [problem] = (call.params as { context: { diagnostics: Diagnostic[] } }).context.diagnostics;
+
+            if (call.options.parallel !== true) {
+                supersede();
+
+                await new Promise<void>((resolve, reject) => {
+                    supersede = () => reject(new LspError('Request cancelled', ErrorCodes.RequestCancelled));
+                    queueMicrotask(resolve);
+                });
+            }
+
+            return problem === undefined ? [] : [{ ...FIX, title: `Fix ${problem.message}` }];
+        });
+
+        service.report({ uri, source: 'typescript', diagnostics: problems });
+        editor.moveCaret(at(0, 14));
+        await language.codeActions.open();
+
+        const rows = language.popups
+            .slot('pick')
+            .get()!
+            .groups.flatMap((group) => group.rows.map((row) => row.label));
+
+        expect(rows).toEqual(['Fix 0', 'Fix 1', 'Fix 2']);
+        expect(notices).toEqual([]);
+    });
+
     test('lights the bulb for it', async () => {
         const { service, editor, timers } = await setup({ actions: [FIX] });
         service.report({ uri, source: 'typescript', diagnostics: [{ range: range(0, 4, 10), message: 'nope', severity: 1 }] });
@@ -315,6 +354,30 @@ describe('the list', () => {
         await off.language.codeActions.open();
 
         expect(off.notices.map((notice) => notice.title)).toEqual(['Code actions unavailable here']);
+    });
+
+    test.each(['answers', 'fails'] as const)('stays the one asked for last when an older one %s late', async (late) => {
+        const { service, notices, language } = await setup();
+        const older = Promise.withResolvers<unknown[]>();
+        service.respond('textDocument/codeAction', (call) => (contextOf(call as LanguageCall)!.context.only === undefined ? older.promise : [EXTRACT]));
+        const opening = language.codeActions.open();
+        await language.codeActions.refactorThis();
+
+        if (late === 'answers') {
+            older.resolve([FIX]);
+        } else {
+            older.reject(new LspError('Gone', ErrorCodes.InternalError));
+        }
+
+        await opening;
+
+        const rows = language.popups
+            .slot('pick')
+            .get()!
+            .groups.flatMap((group) => group.rows.map((row) => row.label));
+
+        expect(rows).toEqual(['Extract to constant']);
+        expect(notices).toEqual([]);
     });
 
     test('asks only for the quick fixes of a problem, at its range', async () => {
