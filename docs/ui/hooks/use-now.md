@@ -23,3 +23,7 @@ return <span ref={ref} />;
 ```
 
 It also writes after every render, so the first render shows the text.
+
+## A hidden page
+
+Both stand still while the page is hidden and hold no timer there. They read the time once as the page shows again, so nobody sees an old one. Don't hang work on the tick that has to go on in the background.
