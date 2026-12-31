@@ -56,7 +56,7 @@ function oneSpaced(text: string): string {
 }
 
 /* A message as a person reads it: no Markdown marks and no link targets, every run of white space one space. */
-function readText(source: string): string {
+export function readText(source: string): string {
     parser ??= markdown();
 
     return oneSpaced(textOf(parser.parse(source) as MarkdownNode)).trim();
@@ -76,26 +76,61 @@ function matchIn(source: string, pattern: RegExp, typed: boolean): RegExpExecArr
     return pattern.exec(readText(source)) ?? (typed ? pattern.exec(oneSpaced(source).trim()) : null);
 }
 
-// What can stand between two letters of one drawn word: emphasis and code marks, a tag, a link's brackets, target and title.
-const BETWEEN_LETTERS = /\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)|\]\[[^\]]*\]|<\/?br\s*\/?>|[[*_~`\\]/gi;
+// Where a link goes, from the bracket that closes its text: a target of its own, or the label of one defined elsewhere.
+const LINK_TARGET =
+    /\]\(\s*(?:<(?:\\.|[^<>\\\n])*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*\))*)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?\s*\)|\]\[(?:\\.|[^\]\\])*\](?!\()/g;
 
-// An entity is drawn as a character its source does not hold.
-const ENTITY = /&#?\w+;/;
+const NO_WORD = /[^\p{L}\p{N}\s]+/gu;
+
+const ENTITY = /&#?\w+;/g;
+
+/* What each entity is drawn as, or itself when Markdown knows none by that name. */
+const entities = new Map<string, string>();
+const MAX_ENTITIES = 1000;
+
+function drawnEntity(entity: string): string {
+    let drawn = entities.get(entity);
+
+    if (drawn === undefined) {
+        drawn = readText(entity);
+
+        // Code such as `&name;` looks like one, so the names are without end.
+        if (entities.size >= MAX_ENTITIES) {
+            entities.clear();
+        }
+
+        entities.set(entity, drawn);
+    }
+
+    return drawn;
+}
+
+/* The words of a query, folded as `mayMatch` folds a message. */
+export function searchWords(query: string): string[] {
+    return (query.match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => word.toUpperCase());
+}
 
 /*
  * Parsing costs about a millisecond per kilobyte, so only a message whose source holds every word of
  * the query is parsed. It may let through a message that does not match. It refuses one that does only when
- * Markdown this pattern does not know, such as a link's target in angle brackets, splits a word.
+ * Markdown `LINK_TARGET` does not know, such as an address with parentheses three deep, splits a word.
+ *
+ * Upper case, since that is how a regular expression without regard to case compares: a final sigma
+ * matches any other sigma there and does not in lower case.
  */
-function mayMatch(source: string, words: readonly string[]): boolean {
-    if (ENTITY.test(source)) {
+export function mayMatch(source: string, words: readonly string[]): boolean {
+    const raw = source.toUpperCase();
+    const missing = words.filter((word) => !raw.includes(word));
+
+    if (missing.length === 0) {
         return true;
     }
 
-    const raw = source.toLowerCase();
-    const joined = raw.replace(BETWEEN_LETTERS, '');
+    const drawn = source.replace(ENTITY, drawnEntity);
+    const joined = drawn.replace(NO_WORD, '').toUpperCase();
+    const linked = drawn.includes('](') || drawn.includes('][') ? drawn.replace(LINK_TARGET, '').replace(NO_WORD, '').toUpperCase() : joined;
 
-    return words.every((word) => raw.includes(word) || joined.includes(word));
+    return missing.every((word) => joined.includes(word) || linked.includes(word));
 }
 
 // Moves a cut forward to the start of the next word, never past `limit`, so a snippet does not open on half a word.
@@ -140,7 +175,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
     }
 
     const pattern = new RegExp(escapeRegExp(oneSpaced(query)), 'i');
-    const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const words = searchWords(query);
     const typed = words.length > 0 && (ADDRESS.test(query.trim()) || MARKS.test(query));
     const hits: ThreadHit[] = [];
 
