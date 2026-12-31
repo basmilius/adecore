@@ -63,3 +63,58 @@ test('leaves Enter and Escape in the search to an input method while it composes
     await press('Enter', false);
     expect(visited).toEqual(['general']);
 });
+
+test('fills the bar over a hero in from where its section says, and tells the backdrop how far the pane scrolled', async () => {
+    document.body.append(container);
+    root = createRoot(container);
+
+    const hero = {
+        id: 'about',
+        icon: Settings,
+        label: 'About',
+        description: 'This version',
+        pane: () => <p>Rows</p>,
+        hero: () => <p>Hero</p>,
+        heroBar: { from: 200, over: 100, theme: 'dark' as const },
+        backdrop: () => <p>Sky</p>
+    };
+
+    const plain = { id: 'general', icon: Settings, label: 'General', description: 'All of it', pane: () => null };
+
+    const show = (section: string): Promise<void> =>
+        act(async () => {
+            root.render(
+                <UIProvider i18n={i18n}>
+                    <SettingsDialog open onOpenChange={() => {}} section={section} onNavigate={() => {}} groups={[{ label: null, sections: [hero, plain] }]} />
+                </UIProvider>
+            );
+        });
+
+    await show('about');
+
+    const title = (): Element => [...document.querySelectorAll('h2')].find((heading) => heading.textContent === 'About')!;
+    const sky = [...document.querySelectorAll('p')].find((line) => line.textContent === 'Sky')!;
+    const scrolled = (): string => sky.closest<HTMLElement>('.isolate')!.style.getPropertyValue('--settings-scroll');
+
+    const scrollTo = async (top: number): Promise<void> => {
+        const panel = document.querySelector<HTMLElement>('[role="tabpanel"]')!;
+
+        await act(async () => {
+            panel.scrollTop = top;
+            panel.dispatchEvent(new Event('scroll'));
+        });
+    };
+
+    await scrollTo(220);
+    expect(scrolled()).toBe('220');
+    expect(title().closest('[data-theme="dark"]')).not.toBeNull();
+
+    await scrollTo(260);
+    expect(title().closest('[data-theme="dark"]')).toBeNull();
+
+    await show('general');
+    expect(document.body.textContent).not.toContain('Sky');
+
+    await show('about');
+    expect(title().closest('[data-theme="dark"]')).not.toBeNull();
+});

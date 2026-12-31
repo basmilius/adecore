@@ -419,6 +419,7 @@ exports[`the public API ./settings exports these names 1`] = `
   "type MasterItemProps",
   "type SettingsDialogProps",
   "type SettingsGroupEntry",
+  "type SettingsHeroBar",
   "type SettingsRowProps",
   "type SettingsSearch",
   "type SettingsSearchResult",

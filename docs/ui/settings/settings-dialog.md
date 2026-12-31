@@ -16,6 +16,16 @@ A pane is a padded, scrolling column. A `split` section gets the full height ins
 
 A section with a `hero` opens on that block, edge to edge, with the title bar floating over it. The bar fills in as the pane scrolls. It covers the top 86 pixels of the hero (more when the description wraps), so leave that room. A `split` section draws no hero.
 
+`heroBar` changes when the bar fills in: `from` is how many pixels the pane scrolls first, `over` how many it takes from there (70 by default). A hero that is dark in both themes sets `theme: 'dark'`, and the words of the bar take that side until it is half filled in.
+
+`backdrop` is a component that stands still behind the hero, the pane and the title bar, such as a sky the rows scroll over. The backdrop and the hero read how far the pane has scrolled from `--settings-scroll`, a number of pixels without a unit:
+
+```css
+.sky {
+    opacity: calc(1 - var(--settings-scroll, 0) / 330);
+}
+```
+
 You hold the open section. `onNavigate` fires when a person picks another.
 
 ## Tabs in a pane
@@ -87,6 +97,6 @@ The dialog is 1200 by 840 pixels and shrinks with the viewport. Under 960 pixels
 | `className` | `string` | | On the popup. |
 | `ref` | `Ref<HTMLDivElement>` | | |
 
-A `SettingsSectionEntry` is `{ id, icon, label, description, pane, split?, hero? }`, where the description is the line under the pane's title. A `SettingsSearchResult` is `{ section, id, label }`, with `id: null` for a result that is the pane itself.
+A `SettingsSectionEntry` is `{ id, icon, label, description, pane, split?, hero?, heroBar?, backdrop? }`, where the description is the line under the pane's title. A `SettingsSearchResult` is `{ section, id, label }`, with `id: null` for a result that is the pane itself.
 
-`SettingsDialogProps`, `SettingsGroupEntry`, `SettingsSectionEntry`, `SettingsSearch` and `SettingsSearchResult` are exported types.
+`SettingsDialogProps`, `SettingsGroupEntry`, `SettingsHeroBar`, `SettingsSectionEntry`, `SettingsSearch` and `SettingsSearchResult` are exported types.
