@@ -33,7 +33,7 @@ import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
-import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
+import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, flushDrafts, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
 import { uploadKey } from '../image-refs';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
@@ -1810,6 +1810,21 @@ describe('a draft on its way to storage', () => {
         await composer.remount();
 
         expect(stored()[CHAT]?.text).toBe('Half a thought');
+    });
+
+    test('is not written by a box that opens on it', async () => {
+        const stored = withStoredDrafts();
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text: 'Kept' });
+        const write = spyOn(localStorage, 'setItem');
+        const composer = await mount();
+        flushDrafts();
+
+        expect(write).not.toHaveBeenCalled();
+
+        await composer.type(', and more');
+        flushDrafts();
+
+        expect(stored()[CHAT]?.text).toBe('Kept, and more');
     });
 
     test('is written when the box is drawn for another chat', async () => {

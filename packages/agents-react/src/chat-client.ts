@@ -398,6 +398,12 @@ export class ChatClient {
             const { chats, sendsOnce } = await this.transport.request('chat.list', { omitCommands: true });
             this.sendsOnce = sendsOnce === true;
 
+            if (this.sink.statusList !== undefined) {
+                this.sink.statusList(chats);
+
+                return;
+            }
+
             for (const info of chats) {
                 this.sink.status(info.chatId, info);
             }

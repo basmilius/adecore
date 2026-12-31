@@ -303,6 +303,28 @@ describe('the statuses beside the threads', () => {
         useChats.getState().forget(other);
     });
 
+    test('a list of statuses is one change, and one that says nothing new is none', () => {
+        const sink = chatSink((chatId) => `list/${chatId}`);
+        useChats.getState().reset('list/open', info({ chatId: 'open', slashCommands: ['help'] }), []);
+
+        let changes = 0;
+        const stop = useChats.subscribe(() => {
+            changes += 1;
+        });
+
+        const list = [info({ chatId: 'open', status: 'running', slashCommands: [] }), info({ chatId: 'new', status: 'needs-you' })];
+        sink.statusList?.(list);
+        sink.statusList?.(list.map((entry) => ({ ...entry })));
+        stop();
+
+        const { byKey, statusByKey } = useChats.getState();
+        expect(changes).toBe(1);
+        expect(statusByKey['list/open']?.info).toMatchObject({ status: 'running', slashCommands: ['help'] });
+        expect(byKey['list/open']?.historyPending).toBeUndefined();
+        expect(byKey['list/new']).toMatchObject({ historyPending: true, info: { status: 'needs-you' } });
+        useChats.getState().forgetWhere((key) => key.startsWith('list/'));
+    });
+
     test('a sink writes under the keys of its scope', () => {
         chatSink((chatId) => `sink/${chatId}`).status('chat-1', info({ status: 'idle' }));
         expect(useChats.getState().statusByKey['sink/chat-1']?.info.status).toBe('idle');

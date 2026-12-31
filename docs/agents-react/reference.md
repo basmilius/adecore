@@ -42,6 +42,8 @@ The stores the views read: chats, providers, accounts and usage. See [Chat clien
 
 `ChatSink.replay` is optional. A sink that implements it receives missed events as one ordered batch when a chat reconnects; other sinks receive the same events one by one through `apply`. The built-in `chatSink` publishes the batch once, and keeps earlier snapshots and the timeline's structural state. Live events still use `apply`.
 
+`ChatSink.statusList` is optional too. A sink that implements it receives the statuses `chat.list` answered as one change; other sinks receive each through `status`.
+
 <ExportTable entry="@adecore/agents-react/state" />
 
 ## `@adecore/agents-react/usage`

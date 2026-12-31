@@ -33,7 +33,8 @@ export class ChatPromptFeed {
     private readonly children = new Map<string, () => void>();
     private unsubscribe: (() => void) | undefined;
     private current: ChatPromptSubject[] | null = null;
-    private lastStatusByKey: ChatStatuses | null = null;
+    /* The status each look was decided on, by key: its own chat's, its children's, and nobody else's. */
+    private readStatuses = new Map<string, ChatStatuses[string] | undefined>();
     private visited: VisitedChat[] | null = null;
     private disposed = false;
 
@@ -57,13 +58,19 @@ export class ChatPromptFeed {
         }
 
         this.children.clear();
-        this.lastStatusByKey = null;
+        this.readStatuses.clear();
         this.visited = null;
     }
 
     private unchanged(store: { byKey: ChatsById; statusByKey: ChatStatuses }): boolean {
-        if (this.visited === null || store.statusByKey !== this.lastStatusByKey) {
+        if (this.visited === null) {
             return false;
+        }
+
+        for (const [key, status] of this.readStatuses) {
+            if (store.statusByKey[key] !== status) {
+                return false;
+            }
         }
 
         for (const entry of this.visited) {
@@ -91,6 +98,14 @@ export class ChatPromptFeed {
         const subjects = new Map<string, ChatPromptSubject>();
         const seen = new Set<string>();
         const visited: VisitedChat[] = [];
+        const readStatuses = new Map<string, ChatStatuses[string] | undefined>();
+
+        const statusOf = (key: string): ChatThreadInfo | undefined => {
+            const status = store.statusByKey[key];
+            readStatuses.set(key, status);
+
+            return status?.info;
+        };
 
         const visit = (chatId: string, source?: ChatPromptSubject['source']): void => {
             if (seen.has(chatId)) {
@@ -101,7 +116,7 @@ export class ChatPromptFeed {
             const key = this.scope.keyOf(chatId);
             const row = store.byKey[key];
             visited.push({ key, structure: row?.structure, order: row?.order, waitingBefore: row?.waitingBefore, info: row?.info });
-            const info = store.statusByKey[key]?.info ?? row?.info;
+            const info = statusOf(key) ?? row?.info;
 
             for (const item of waitingRequestsOf(row)) {
                 if (info !== undefined && (chatId === this.chatId || stillWaiting(item, info))) {
@@ -114,7 +129,7 @@ export class ChatPromptFeed {
                     continue;
                 }
 
-                const childInfo = store.statusByKey[this.scope.keyOf(item.childId)]?.info;
+                const childInfo = statusOf(this.scope.keyOf(item.childId));
 
                 if (item.status !== 'running' && childInfo?.status !== 'needs-you') {
                     continue;
@@ -129,7 +144,7 @@ export class ChatPromptFeed {
         };
 
         visit(this.chatId);
-        this.lastStatusByKey = store.statusByKey;
+        this.readStatuses = readStatuses;
         this.visited = visited;
 
         for (const [chatId, release] of this.children) {

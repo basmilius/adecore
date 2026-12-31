@@ -77,6 +77,10 @@ interface ChatsStore {
     apply(key: string, event: ChatThreadEvent): void;
     replay(key: string, events: readonly ChatThreadEvent[]): void;
     status(key: string, info: ChatThreadInfo): void;
+
+    /* Several statuses as one change, for the list a client asks for as it connects. */
+    statusList(rows: readonly (readonly [key: string, info: ChatThreadInfo])[]): void;
+
     bookmarks(key: string, bookmarks: ChatBookmark[]): void;
     visuals(key: string, visuals: ChatVisual[]): void;
     suggestion(key: string, suggestion: string | null): void;
@@ -283,6 +287,27 @@ function withStatus(store: StatusMaps, key: string, info: ChatThreadInfo): Statu
     return { statusByKey: { ...store.statusByKey, [key]: { info } }, activityByKey };
 }
 
+type StatusRows = StatusMaps & { byKey: ChatsById };
+
+/* The rows with the status of one chat written, or the same object when the chat already stood that way. */
+function statusWritten(rows: StatusRows, key: string, info: ChatThreadInfo): StatusRows {
+    const current = rows.byKey[key];
+
+    if (!current) {
+        return { byKey: { ...rows.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, ...withStatus(rows, key, info) };
+    }
+
+    // The commands come from the attach and its events; a status may come from a list that left them out.
+    const next = { ...info, slashCommands: current.info.slashCommands, skills: current.info.skills };
+
+    // An attached client already had this on `chat.event`; writing it again would redraw the thread.
+    if (sameInfo(current.info, next)) {
+        return rows;
+    }
+
+    return { byKey: { ...rows.byKey, [key]: { ...current, info: next } }, ...withStatus(rows, key, next) };
+}
+
 function without<T>(rows: Record<string, T>, matches: (key: string) => boolean): Record<string, T> {
     return Object.fromEntries(Object.entries(rows).filter(([key]) => !matches(key)));
 }
@@ -455,23 +480,10 @@ export const useChats = create<ChatsStore>((set) => ({
      * since a header, a list and the counters read the info and never the items.
      */
     status(key, info) {
-        set((s) => {
-            const current = s.byKey[key];
-
-            if (!current) {
-                return { byKey: { ...s.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, ...withStatus(s, key, info) };
-            }
-
-            // The commands come from the attach and its events; a status may come from a list that left them out.
-            const next = { ...info, slashCommands: current.info.slashCommands, skills: current.info.skills };
-
-            // An attached client already had this on `chat.event`; writing it again would redraw the thread.
-            if (sameInfo(current.info, next)) {
-                return s;
-            }
-
-            return { byKey: { ...s.byKey, [key]: { ...current, info: next } }, ...withStatus(s, key, next) };
-        });
+        set((s) => statusWritten(s, key, info));
+    },
+    statusList(rows) {
+        set((s) => rows.reduce<StatusRows>((written, [key, info]) => statusWritten(written, key, info), s));
     },
     bookmarks(key, bookmarks) {
         set((s) => withFields(s, key, { bookmarks }));
@@ -516,6 +528,7 @@ export function chatSink(keyOf: (chatId: string) => string): ChatSink {
         apply: (chatId, event) => useChats.getState().apply(keyOf(chatId), event),
         replay: (chatId, events) => useChats.getState().replay(keyOf(chatId), events),
         status: (chatId, info) => useChats.getState().status(keyOf(chatId), info),
+        statusList: (infos) => useChats.getState().statusList(infos.map((info) => [keyOf(info.chatId), info] as const)),
         bookmarks: (chatId, bookmarks) => useChats.getState().bookmarks(keyOf(chatId), bookmarks),
         visuals: (chatId, visuals) => useChats.getState().visuals(keyOf(chatId), visuals),
         suggestion: (chatId, suggestion) => useChats.getState().suggestion(keyOf(chatId), suggestion),

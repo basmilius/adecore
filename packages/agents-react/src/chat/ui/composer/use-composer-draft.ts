@@ -203,6 +203,10 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     const { draft, editing } = state;
     const latest = useRef(draft);
+    // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
+    const own = editing === null ? draft : editing.before;
+    // What storage has or is about to get. A box that opens holds the draft it just read, and a canvas opens many at once.
+    const stored = useRef(own);
     const generationNow = useRef(0);
     const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: editing !== null, reads: { generation: 0, count: 0, bytes: 0 } });
     const registerQuoteTaker = useContext(QuoteTakerContext);
@@ -228,13 +232,16 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     useEffect(() => {
         latest.current = draft;
-        // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
-        writeDraftSoon(chatId, editing === null ? draft : editing.before);
+
+        if (stored.current !== own) {
+            stored.current = own;
+            writeDraftSoon(chatId, own);
+        }
 
         if (editing !== null) {
             noteQueuedEdit(key, editing.messageId, draft);
         }
-    }, [chatId, key, draft, editing]);
+    }, [chatId, key, draft, own, editing]);
 
     // A draft that waits for storage is written when the chat changes, the composer unmounts or the page hides.
     useEffect(() => {

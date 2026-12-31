@@ -46,6 +46,8 @@ export interface ChatSink {
      * and its `skills` absent when it came from a list that left them out, so a sink keeps the ones it holds.
      */
     status(chatId: string, info: ChatThreadInfo): void;
+    /* Every status of a list as one change; absent sinks receive each through status. */
+    statusList?(infos: readonly ChatThreadInfo[]): void;
     bookmarks(chatId: string, bookmarks: ChatBookmark[]): void;
     visuals(chatId: string, visuals: ChatVisual[]): void;
     /* The next prompt the CLI predicted; a sink without it shows none. */

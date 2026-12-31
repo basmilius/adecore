@@ -99,6 +99,20 @@ test('discovers a child created in a streamed event and releases a settled branc
     expect(following.released).toEqual(['later']);
 });
 
+test('finds the request of a settled child whose own status alone says it waits again', () => {
+    useChats.getState().reset(keyOf('main'), info('main', false), [{ ...child('settled'), status: 'done' }]);
+    const following = follow();
+    expect(following.held).toEqual([]);
+
+    useChats.getState().status(keyOf('stranger'), info('stranger'));
+    expect(following.held).toEqual([]);
+
+    useChats.getState().status(keyOf('settled'), info('settled'));
+    expect(following.held).toEqual(['settled']);
+    useChats.getState().reset(keyOf('settled'), info('settled'), [APPROVAL]);
+    expect(following.subjects().map((subject) => subject.nodeId)).toEqual(['settled']);
+});
+
 test('never offers a request of a newer host to answer, also once a known one turns into one', () => {
     const unread = {
         kind: 'unknown',
