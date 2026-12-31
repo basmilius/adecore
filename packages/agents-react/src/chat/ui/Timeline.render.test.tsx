@@ -397,7 +397,7 @@ test('growing a reply cannot hide earlier rows while the thread still fits witho
 
 test('loading an older page keeps the reader on the same message', async () => {
     const items: ChatThreadItem[] = Array.from({ length: 40 }, (_, index) => ({
-        id: `reply-${index}`,
+        id: `paged-${index}`,
         kind: 'assistant',
         turnId: null,
         createdAt: index + 1,
@@ -419,12 +419,12 @@ test('loading an older page keeps the reader on the same message', async () => {
                 scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
             });
 
-            expect(page.host.querySelector('[data-item-id="reply-25"]')).not.toBeNull();
+            expect(page.host.querySelector('[data-item-id="paged-25"]')).not.toBeNull();
             layout.rowHeights.unshift(...Array(20).fill(56));
             await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: items.slice(0, 20), history: { start: 0, cursor: null } }));
             expect(scroller.scrollTop).toBe(1400);
             await act(async () => scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true })));
-            expect(page.host.querySelector('[data-item-id="reply-25"]')).not.toBeNull();
+            expect(page.host.querySelector('[data-item-id="paged-25"]')).not.toBeNull();
         },
         { items: items.slice(20) }
     );

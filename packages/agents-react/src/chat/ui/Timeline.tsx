@@ -92,7 +92,7 @@ import { Row, type RowProps } from './rows/Rows';
 import { SteeredMessageState } from './rows/SteeredMessageState';
 import { Scrubber, type CardChat } from './Scrubber';
 import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
-import { useTimelineVirtualizer } from './timeline-virtualizer';
+import { standAtEnd, useTimelineVirtualizer } from './timeline-virtualizer';
 import { TimelineMenuPopup } from './TimelineMenu';
 import { useOpenCalls, useToggleSet } from './useToggleSet';
 import { VisualDialogs } from './VisualDialogs';
@@ -558,13 +558,15 @@ export function Timeline({
      * A word that does not add a line moves nothing, so the thread does not listen to the words.
      */
     const { virtualizer, totalSize, virtualRows, measurements, scrollTop, viewport, measureElement } = useTimelineVirtualizer({
+        threadKey: keyOf(chatId),
         rows,
         count: loadingHistory ? 0 : rows.length,
         scrollRef,
         initialLayout,
+        followRef,
+        frameWidth: frame.width,
         frameHeight: frame.height,
-        coveredHeight,
-        estimatedRowPx: ESTIMATED_ROW_PX
+        coveredHeight
     });
 
     useLayoutEffect(() => {
@@ -572,13 +574,15 @@ export function Timeline({
             return;
         }
 
+        if (followRef.current) {
+            standAtEnd(virtualizer, totalSize);
+        }
+
         // Ref measurements can change offsets after render. Commit those offsets before the first paint.
         const measured = virtualizer.getVirtualItems();
+        const drawn = new Map(virtualRows.map((row) => [row.key, row]));
 
-        if (
-            virtualRows.length !== measured.length ||
-            virtualRows.some((row, index) => row.key !== measured[index]?.key || row.start !== measured[index]?.start || row.size !== measured[index]?.size)
-        ) {
+        if (measured.some((row) => drawn.get(row.key)?.start !== row.start || drawn.get(row.key)?.size !== row.size)) {
             settleLayout();
 
             return;
@@ -589,7 +593,7 @@ export function Timeline({
             // oxlint-disable-next-line react/set-state-in-effect
             setMeasuredThread(keyOf(chatId));
         }
-    }, [initialLayout, empty, loadingHistory, frame.height, virtualRows, virtualizer, rows.length, keyOf, chatId]);
+    }, [initialLayout, empty, loadingHistory, frame.height, virtualRows, totalSize, virtualizer, rows.length, keyOf, chatId]);
 
     useLayoutEffect(() => {
         const thread = threadRef.current;
