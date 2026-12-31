@@ -347,16 +347,24 @@ export function Timeline({
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const loadingEarlierRef = useRef(false);
     const askedCursorRef = useRef<string | null>(null);
+    const turnedAwayRef = useRef(false);
     const pageFailedRef = useRef<(failedChat: string, error: unknown) => void>(() => undefined);
     const anchorRef = useRef<ReadingAnchor | null>(null);
     const headRef = useRef<string | undefined>(undefined);
 
     const loadEarlier = useCallback(() => {
-        if (cursor === null || loadingEarlierRef.current) {
+        if (cursor === null) {
+            return;
+        }
+
+        if (loadingEarlierRef.current) {
+            turnedAwayRef.current = cursor !== askedCursorRef.current;
+
             return;
         }
 
         askedCursorRef.current = cursor;
+        turnedAwayRef.current = false;
         loadingEarlierRef.current = true;
         setLoadingEarlier(true);
 
@@ -369,6 +377,15 @@ export function Timeline({
                 setLoadingEarlier(false);
             });
     }, [scope, chatId, cursor]);
+
+    // A page's rows can commit while its request still counts as running, and whoever wants the page before it, a find or
+    // a jump, is turned away then. Only a cursor that was not asked for yet counts, so a page that failed never loops.
+    useEffect(() => {
+        if (!loadingEarlier && turnedAwayRef.current) {
+            turnedAwayRef.current = false;
+            loadEarlier();
+        }
+    }, [loadingEarlier, loadEarlier]);
 
     const hideTools = useHostHidesToolCalls(scopeId, chatId);
     const [deriveRows] = useState(createTimelineDeriver);
