@@ -55,6 +55,7 @@ A session is what `open` returns. Every method except `open`, `test`, `sample`, 
 | `schemas`     | `session`                                                                           | `{ schemas }`                    |
 | `tables`      | `session`, `schema`                                                                 | `{ tables }`                     |
 | `structure`   | `session`, `schema`, `table`                                                        | `TableStructure`                 |
+| `structures`  | `session`, `schema`                                                                 | `{ structures }`                 |
 | `rows`        | `session`, `schema`, `table`, `offset`, `limit`, `where?`, `orderBy?`, `cellLimit?` | `RowsResult`                     |
 | `count`       | `session`, `schema`, `table`, `where?`                                              | `{ count }`                      |
 | `cell`        | `session`, `schema`, `table`, `key`, `column`                                       | `{ value }`                      |
@@ -72,6 +73,7 @@ A session is what `open` returns. Every method except `open`, `test`, `sample`, 
 - `schemas` lists `SchemaInfo`: a `name`, and `system` for a schema the server keeps for itself. A schema is a MySQL database; SQLite has `main` and one per attached file.
 - `tables` lists `TableInfo`: the `name`, the `kind` (a `TableKind`, `table` or `view`), a `rowEstimate` from server statistics (rough, or `null`) and the `comment`.
 - `structure` returns a `TableStructure`: `ColumnInfo`, `IndexInfo` and `ForeignKeyInfo` lists, the `primaryKey`, the `rowKey` and the `ddl`. The `rowKey` is the primary key, else the first unique index over non-null columns. Without one it is `null` and the table is read only. A table also has `triggers`, `TriggerInfo` with `name`, `timing` (`BEFORE`, `AFTER` or `INSTEAD OF`) and `event` (`INSERT`, `UPDATE` or `DELETE`). On MySQL and MariaDB it has `checks`, `CheckInfo` with `name` and the `expression` without `CHECK` and parentheses. A view has neither field. On SQLite an index and a trigger also have `sql`, the statement they were made with; the index of a constraint has none. SQLite tables and MySQL servers before 8.0.16 have no `checks`.
+- `structures` returns the `TableStructure` of every table and view of a schema at once, in the order of `tables`. MySQL and MariaDB answer it in a few queries for the whole schema and leave `ddl` `null`, except for a view and for a table with a generated column. SQLite always fills `ddl`.
 - `rows` returns one page: the `ResultColumn` list, rows of `Cell` values, `hasMore` and `elapsedMs`. `limit` is at most 10000. `cellLimit` is the characters of text, or bytes of binary, a cell holds before it becomes a preview, 1024 by default.
 - `maxBytes` bounds the JSON size of a response's rows: 8388608 (8 MiB) by default, at most 67108864. Rows stop before the one that would pass it and `hasMore` is true, so a page can hold fewer rows than `limit`. Start the next page at `offset` plus the rows received. The first row of a result always comes, so paging always advances.
 - `where` and `orderBy` are SQL as typed after those keywords. See [Security](/database/guide/security#where-and-orderby-are-sql).
@@ -174,7 +176,7 @@ A `DatabaseError` has a `code` (a `DatabaseErrorCode`), a `message`, the five-ch
 
 The host talks to the helper over its standard streams, one JSON message per line. A test can speak the same wire to the binary directly.
 
-- Before it reads a request, the helper writes a ready line: `{"event":"ready","protocol":6,"version":"0.1.0"}`. `protocol` is its `PROTOCOL_VERSION` and `version` its release.
+- Before it reads a request, the helper writes a ready line: `{"event":"ready","protocol":7,"version":"0.1.0"}`. `protocol` is its `PROTOCOL_VERSION` and `version` its release.
 - The host stops a helper whose `protocol` differs from its own, or that sends no ready line within `readyTimeoutMs` (10000 by default). The request that started it fails with `helper-unavailable`.
 - Then one request per line on stdin and one response per line on stdout. The helper ignores empty lines. An invalid line gets `invalid-request`, with its id when readable.
 - Requests run concurrently, so responses can arrive out of order; the `id` matches them. Requests on one session queue in arrival order on its single connection.
@@ -186,4 +188,4 @@ The host talks to the helper over its standard streams, one JSON message per lin
 
 ## Versions
 
-`PROTOCOL_VERSION` is `6`. It rises whenever a message changes shape, so a host refuses a helper of another release instead of misreading it. Each release ships a matching host and helper. An app that ships its own helper rebuilds it when it updates the package.
+`PROTOCOL_VERSION` is `7`. It rises whenever a message changes shape, so a host refuses a helper of another release instead of misreading it. Each release ships a matching host and helper. An app that ships its own helper rebuilds it when it updates the package.

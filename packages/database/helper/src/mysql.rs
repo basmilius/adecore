@@ -35,6 +35,9 @@ const QUERY_INTERRUPTED_STATE: &str = "70100";
 const UNKNOWN_TABLE_STATE: &str = "42S02";
 const APPLY_SAVEPOINT: &str = "adecore_apply";
 const IMPORT_SAVEPOINT: &str = "adecore_import";
+/// Every row, whatever `sql_select_limit` the server has: a list of tables or columns cut short looks like a schema
+/// without the rest.
+const ALL_ROWS: &str = "LIMIT 18446744073709551615";
 const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "mysql", "sys"];
 
 /// Read only is a session setting on MySQL, which a statement of the person could switch back.
@@ -545,6 +548,7 @@ const TRIGGERS_TABLE: usize = 3;
 /// Finds the table a row of `information_schema` belongs to. A server that ignores the case of a table name can write it
 /// differently in one view than in another, so a name that no table has exactly goes to the one that only differs in case.
 struct TablePlaces {
+    count: usize,
     exact: HashMap<String, usize>,
 
     /// `None` where several tables differ only in case.
@@ -554,6 +558,7 @@ struct TablePlaces {
 impl TablePlaces {
     fn new(tables: &[TableInfo]) -> TablePlaces {
         let mut places = TablePlaces {
+            count: tables.len(),
             exact: HashMap::new(),
             folded: HashMap::new(),
         };
@@ -581,7 +586,7 @@ impl TablePlaces {
     /// The rows of each table in the order they came, with the table's name at `name_at` in a row.
     fn divide(&self, rows: Vec<Row>, name_at: usize) -> Vec<Vec<Row>> {
         let mut divided: Vec<Vec<Row>> = Vec::new();
-        divided.resize_with(self.exact.len(), Vec::new);
+        divided.resize_with(self.count, Vec::new);
 
         for row in rows {
             if let Some(place) = text_at(&row, name_at).and_then(|name| self.of(&name)) {
@@ -943,7 +948,7 @@ impl MysqlEngine {
         let rows: Vec<Row> = self
             .connection
             .exec(
-                "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
+                format!("SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? {ALL_ROWS}"),
                 (schema,),
             )
             .await?;
@@ -1010,19 +1015,31 @@ impl MysqlEngine {
     /// Reads every table and view of a schema with as many queries as one of them takes, plus one per statement that
     /// `ddl` is filled with.
     pub async fn structures(&mut self, schema: String, cancelled: &AtomicBool) -> Result<StructuresResult> {
+        // A cancel that lands between two queries has none to interrupt.
+        let go_on = || {
+            if cancelled.load(Ordering::SeqCst) {
+                Err(DatabaseError::cancelled())
+            } else {
+                Ok(())
+            }
+        };
+
         let tables = self.tables(schema.clone()).await?.tables;
         let places = TablePlaces::new(&tables);
+        go_on()?;
         let mut columns = places.divide(self.read_columns(&schema, None).await?, COLUMNS_TABLE);
+        go_on()?;
         let mut indexes = places.divide(self.read_indexes(&schema, None).await?, INDEXES_TABLE);
+        go_on()?;
         let mut foreign_keys = self.read_all_foreign_keys(&schema, &places).await?;
+        go_on()?;
         let mut checks = self.read_checks(&schema, None).await?.map(|rows| places.divide(rows, CHECKS_TABLE));
+        go_on()?;
         let mut triggers = places.divide(self.read_triggers(&schema, None).await?, TRIGGERS_TABLE);
         let mut structures = Vec::with_capacity(tables.len());
 
         for (index, table) in tables.into_iter().enumerate() {
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(DatabaseError::cancelled());
-            }
+            go_on()?;
 
             let rows = TableRows {
                 columns: take(&mut columns[index]),
@@ -1055,10 +1072,10 @@ impl MysqlEngine {
         match table {
             Some(table) => {
                 self.connection
-                    .exec(format!("{select} AND {table_column} = ? ORDER BY {order}"), (schema, table))
+                    .exec(format!("{select} AND {table_column} = ? ORDER BY {order} {ALL_ROWS}"), (schema, table))
                     .await
             }
-            None => self.connection.exec(format!("{select} ORDER BY {order}"), (schema,)).await,
+            None => self.connection.exec(format!("{select} ORDER BY {order} {ALL_ROWS}"), (schema,)).await,
         }
     }
 
@@ -1139,9 +1156,11 @@ impl MysqlEngine {
         let columns: Vec<Row> = self
             .connection
             .exec(
-                "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, TABLE_NAME \
-                 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
-                 ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION",
+                format!(
+                    "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, TABLE_NAME \
+                     FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
+                     ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION {ALL_ROWS}"
+                ),
                 (schema,),
             )
             .await?;
@@ -1149,7 +1168,10 @@ impl MysqlEngine {
         let actions: Vec<Row> = self
             .connection
             .exec(
-                "SELECT CONSTRAINT_NAME, UPDATE_RULE, DELETE_RULE, TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ?",
+                format!(
+                    "SELECT CONSTRAINT_NAME, UPDATE_RULE, DELETE_RULE, TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS \
+                     WHERE CONSTRAINT_SCHEMA = ? {ALL_ROWS}"
+                ),
                 (schema,),
             )
             .await?;
@@ -1573,6 +1595,20 @@ impl MysqlEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_table_has_a_place_also_beside_one_of_the_same_name() {
+        let table = |name: &str| TableInfo {
+            name: name.to_string(),
+            kind: TableKind::Table,
+            row_estimate: None,
+            comment: None,
+        };
+
+        let places = TablePlaces::new(&[table("orders"), table("orders"), table("Orders")]);
+
+        assert_eq!(places.divide(Vec::new(), 0).len(), 3);
+    }
 
     #[test]
     fn normalizes_mysql_defaults() {
