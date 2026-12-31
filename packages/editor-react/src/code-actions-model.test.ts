@@ -1,5 +1,6 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
+import type { CodeAction } from '@adecore/lsp';
 import { REFACTOR_GROUPS, actionsOf, diagnosticsAt, fixableOnLine, groupOf, mergeEntries, previewOf } from './code-actions-model.ts';
 import { range } from './test-support.ts';
 
@@ -61,6 +62,16 @@ describe('code action groups', () => {
             ['0', 'Fix'],
             ['1', 'Extract']
         ]);
+    });
+
+    test('keeps the same fix of two problems apart, and drops the one both lists have', () => {
+        const fix = (character: number): CodeAction => ({
+            title: 'Replace with IS NULL',
+            kind: 'quickfix',
+            edit: { changes: { 'file:///work/a.sql': [{ range: range(0, character, character + 6), newText: 'IS NULL' }] } }
+        });
+
+        expect(mergeEntries([actionsOf([fix(4)]), actionsOf([fix(4), fix(20)])]).map(({ action }) => action)).toEqual([fix(4), fix(20)]);
     });
 
     test('picks the errors and warnings that are on a line, errors first', () => {

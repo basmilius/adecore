@@ -356,6 +356,30 @@ describe('the list', () => {
         expect(off.notices.map((notice) => notice.title)).toEqual(['Code actions unavailable here']);
     });
 
+    test.each(['answers', 'fails'] as const)('stays the one asked for last when an older one %s late', async (late) => {
+        const { service, notices, language } = await setup();
+        const older = Promise.withResolvers<unknown[]>();
+        service.respond('textDocument/codeAction', (call) => (contextOf(call as LanguageCall)!.context.only === undefined ? older.promise : [EXTRACT]));
+        const opening = language.codeActions.open();
+        await language.codeActions.refactorThis();
+
+        if (late === 'answers') {
+            older.resolve([FIX]);
+        } else {
+            older.reject(new LspError('Gone', ErrorCodes.InternalError));
+        }
+
+        await opening;
+
+        const rows = language.popups
+            .slot('pick')
+            .get()!
+            .groups.flatMap((group) => group.rows.map((row) => row.label));
+
+        expect(rows).toEqual(['Extract to constant']);
+        expect(notices).toEqual([]);
+    });
+
     test('asks only for the quick fixes of a problem, at its range', async () => {
         const { language, requests } = await setup();
         const diagnostic: Diagnostic = { range: range(0, 4, 10), message: 'nope', severity: 1 };

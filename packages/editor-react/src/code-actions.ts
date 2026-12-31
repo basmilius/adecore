@@ -87,7 +87,7 @@ export class CodeActionsFeature {
     private readonly refresher: Refresher;
 
     /* While a list is being asked for, the lightbulb waits: both are the same request and the newer one would cancel the older. */
-    private asking = false;
+    private asking: AbortController | null = null;
 
     private readonly resolved = new WeakMap<ActionEntry, CodeAction>();
 
@@ -271,18 +271,24 @@ export class CodeActionsFeature {
 
         // The press on a card or the gutter may have taken the focus, and the list answers to the editor's keys.
         this.language.editor.focus();
-        this.asking = true;
+        // An older list that answers late would take the place of the one asked for now.
+        this.asking?.abort();
+        const asking = new AbortController();
+        const { signal } = asking;
+        this.asking = asking;
         let entries: ActionEntry[] | null;
 
         try {
             entries = options.withLine
-                ? await this.requestWithLine(options.range, INVOKED)
-                : await this.request(options.range, INVOKED, { only: options.only, about: options.diagnostics, order: options.groups });
+                ? await this.requestWithLine(options.range, INVOKED, signal)
+                : await this.request(options.range, INVOKED, { only: options.only, about: options.diagnostics, order: options.groups, signal });
         } finally {
-            this.asking = false;
+            if (this.asking === asking) {
+                this.asking = null;
+            }
         }
 
-        if (entries === null) {
+        if (entries === null || signal.aborted) {
             return;
         }
 
@@ -342,7 +348,7 @@ export class CodeActionsFeature {
             // A server may answer with more than the kinds asked for.
             return only ? entries.filter((entry) => only.some((kind) => isKindOf(entry.action.kind, kind))) : entries;
         } catch (error) {
-            if (triggerKind === INVOKED) {
+            if (triggerKind === INVOKED && signal?.aborted !== true) {
                 this.fail(error);
             }
 
@@ -379,7 +385,7 @@ export class CodeActionsFeature {
     private async hint(signal: AbortSignal): Promise<void> {
         const { editor } = this.language;
 
-        if (this.asking || !this.supported) {
+        if (this.asking !== null || !this.supported) {
             editor.setGutterAction(null);
 
             return;
@@ -388,7 +394,7 @@ export class CodeActionsFeature {
         const range = editor.getSelection();
         const entries = await this.requestWithLine(range, AUTOMATIC, signal);
 
-        if (signal.aborted || this.asking) {
+        if (signal.aborted || this.asking !== null) {
             return;
         }
 
