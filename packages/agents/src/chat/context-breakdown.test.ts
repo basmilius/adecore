@@ -42,6 +42,12 @@ function text(tokens: number): string {
 }
 
 describe('estimateContextBreakdown', () => {
+    test('counts an output the thread keeps only the beginning of by its whole size', () => {
+        const item = { ...tool('b1', 'Bash', text(500)), outputRef: { id: '0'.repeat(64), bytes: 20_000 } } as ChatItem;
+
+        expect(estimateContextBreakdown([item], 20_000).toolOutput).toBe(5001);
+    });
+
     test('counts read tools as files read, other tools as tool output and messages as conversation', () => {
         const items = [
             user('u1', text(100)),

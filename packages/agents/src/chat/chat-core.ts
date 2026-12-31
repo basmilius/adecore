@@ -77,6 +77,7 @@ import { findClaudeSession } from './claude-transcript.ts';
 import { ComposerPreferences } from './composer-preferences.ts';
 import { DeltaCoalescer } from './delta-coalescer.ts';
 import { toldLost, type LostWork } from './lost-work.ts';
+import { compactItems } from './payload-store.ts';
 import { SubagentReader, type SubagentReaderOptions } from './subagent-reader.ts';
 import { clearedTaskIdsOf, clearedTasksExtras, DEFAULT_TASK_REMOVED_REASON, taskRowItems } from './task-rows.ts';
 import type { ToolInputListener } from './tool-input-streams.ts';
@@ -2460,6 +2461,7 @@ export class ChatCore {
             const at = { seq: log.seq, resetSeq: log.resetSeq };
             this.sizes.set(chatId, await this.store.write(chatId, info, items, at, session.preambles, extras, uiAccess, historyOwed));
             this.unlogged.set(chatId, unlogged);
+            session.thread.keepStored(items, compactItems(items).items);
 
             // A chat killed while the write was out has no log left to fold.
             if (this.logs.get(chatId) === log && folds) {

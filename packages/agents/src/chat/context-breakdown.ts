@@ -55,7 +55,11 @@ export function estimateContextBreakdown(items: readonly ChatItem[], contextToke
                     break;
                 }
 
-                const tokens = inputTokens(item.input) + textTokens(item.output ?? item.progress?.output ?? '');
+                // The thread may hold only the beginning of a large output, while the model got all of it.
+                const outputTokens = item.outputRef
+                    ? Math.ceil(item.outputRef.bytes / CHARS_PER_TOKEN)
+                    : textTokens(item.output ?? item.progress?.output ?? '');
+                const tokens = inputTokens(item.input) + outputTokens;
 
                 if (isReadTool(item.name)) {
                     filesRead += tokens;
