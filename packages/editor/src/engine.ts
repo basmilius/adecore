@@ -192,7 +192,7 @@ class SmartEditor implements Editor {
             this.placeCursor(options);
         });
 
-        if (options.scrollTop !== undefined) {
+        if (options.scrollTop !== undefined || options.top !== undefined) {
             // Right after the write that laid the page out, so the draw reads its geometry for free.
             this.view.render();
         }
@@ -205,13 +205,15 @@ class SmartEditor implements Editor {
             const offset = Math.min(bounds.end, bounds.start + Math.max(0, (options.column ?? 1) - 1));
             this.model.setSelections([{ anchor: offset, head: offset }]);
 
-            if (options.scrollTop === undefined) {
+            if (options.scrollTop === undefined && options.top === undefined) {
                 // A file opens where it is told to, without traveling there.
                 this.view.revealOffset(offset, 'center', false);
             }
         }
 
-        if (options.scrollTop !== undefined) {
+        if (options.top !== undefined) {
+            this.view.openAtLine(this.clampLine(options.top.line), options.top.offset);
+        } else if (options.scrollTop !== undefined) {
             this.view.openAt(options.scrollTop);
         }
     }
@@ -312,8 +314,15 @@ class SmartEditor implements Editor {
 
     getViewState(): EditorViewState {
         const caret = this.getCaret();
+        const top = this.view.keptTopLine;
 
-        return { scrollTop: this.view.keptScrollTop, line: caret.line + 1, column: caret.character + 1, folds: this.getFolds() };
+        return {
+            scrollTop: this.view.keptScrollTop,
+            ...(top === null ? {} : { top: { line: top.line + 1, offset: top.offset } }),
+            line: caret.line + 1,
+            column: caret.character + 1,
+            folds: this.getFolds()
+        };
     }
 
     setScrollTop(top: number): void {

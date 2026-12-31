@@ -60,9 +60,21 @@ export interface EditorFolds {
     readonly custom: readonly EditorFoldRange[];
 }
 
+/* The line at the top of a view. */
+export interface EditorTopLine {
+    /* One-based, as the caret's line is. */
+    readonly line: number;
+    /* In pixels, how far the view is scrolled past the start of the line; negative while a row of the host above the line is still in view. */
+    readonly offset: number;
+}
+
 /* Where a person left an editor, in the shape the options of the same names open it there again. */
 export interface EditorViewState {
     readonly scrollTop: number;
+
+    /* Absent at the top of the file, and from an editor that knows only pixels. */
+    readonly top?: EditorTopLine;
+
     /* One-based, the line of the primary caret. */
     readonly line: number;
     /* One-based, where on that line. */
@@ -120,8 +132,10 @@ export interface EditorOptions {
     readonly line?: number;
     /* One-based, where on that line. */
     readonly column?: number;
-    /* In pixels, where the view opens; without it the cursor's line is brought into view. */
+    /* In pixels, where the view opens; without it or `top` the cursor's line is brought into view. */
     readonly scrollTop?: number;
+    /* The line the view opens on, over `scrollTop`. Until a scroll or an edit it stays there while rows, folds and wrapping arrive around it. */
+    readonly top?: EditorTopLine;
     /* The words that mark a TODO comment, matched as whole words in any case; `DEFAULT_TODO_WORDS` without them, and none drawn with an empty list. */
     readonly todoWords?: readonly string[];
     /* In pixels, a size a person zoomed to that the host kept; without it the code has the page's `--code-font-size`. */

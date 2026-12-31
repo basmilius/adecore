@@ -62,6 +62,7 @@ import type {
     EditorTextChange,
     EditorTrackedRange,
     EditorTheme,
+    EditorTopLine,
     EditorWhitespaceCleanup,
     EditorWidget,
     EditorViewState
@@ -74,6 +75,8 @@ export class FakeEditor implements Editor {
     readonly path: string | undefined;
     readonly column: number | null;
     scrollTop: number | null;
+    /* The line the host opened it on, until the host scrolls it. */
+    top: EditorTopLine | null;
     wrap: boolean;
     theme: EditorTheme;
     readOnly: boolean;
@@ -114,6 +117,7 @@ export class FakeEditor implements Editor {
         this.revealedLine = options.line ?? null;
         this.column = options.column ?? null;
         this.scrollTop = options.scrollTop ?? null;
+        this.top = options.top ?? null;
         this.messages = options.messages ?? {};
         this.whitespace = options.whitespace === true;
         this.rightMargin = options.rightMargin ?? null;
@@ -850,7 +854,13 @@ export class FakeEditor implements Editor {
     getViewState(): EditorViewState {
         const caret = this.getCaret();
 
-        return { scrollTop: this.getScrollTop(), line: caret.line + 1, column: caret.character + 1, folds: this.folds };
+        return {
+            scrollTop: this.getScrollTop(),
+            ...(this.top === null ? {} : { top: this.top }),
+            line: caret.line + 1,
+            column: caret.character + 1,
+            folds: this.folds
+        };
     }
 
     /* The primary selection, or null when it is only a caret; setting it tells no listener. */
@@ -871,6 +881,7 @@ export class FakeEditor implements Editor {
     setScrollTop(top: number): void {
         if (Number.isFinite(top) && this.getScrollTop() !== Math.max(0, top)) {
             this.scrollTop = Math.max(0, top);
+            this.top = null;
             emit(this.views);
         }
     }

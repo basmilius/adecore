@@ -475,7 +475,7 @@ describe.each(implementations)('%s', (_name, mount) => {
             editor.setScrollTop(7);
             const state = editor.getViewState?.();
 
-            expect(state).toEqual({ scrollTop: 7, line: 2, column: 3, folds: { collapsed: [], custom: [] } });
+            expect(state).toMatchObject({ scrollTop: 7, line: 2, column: 3, folds: { collapsed: [], custom: [] } });
             expect(mount({ text, ...state }).getViewState?.()).toEqual(state!);
         });
 

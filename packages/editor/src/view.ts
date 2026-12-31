@@ -167,6 +167,21 @@ type HostMount = (container: HTMLElement) => (() => void) | void;
 /* A range of lines that folds: the document's own, or one a person made of a selection. */
 type ViewFold = Omit<FoldingRange, 'kind'> & { kind: FoldingRange['kind'] | 'custom' };
 
+/* A zero-based line, and how far the top of the view is past where it starts, in pixels. */
+interface LinePlace {
+    readonly line: number;
+    readonly offset: number;
+}
+
+/* Where an editor was opened, with the scroll position and the height of the content it was last put there in. */
+interface OpeningPlace {
+    readonly place: LinePlace;
+    asked: number;
+    /* What the browser made of `asked`, which is less while the content is not tall enough yet. */
+    scrollTop: number;
+    height: number;
+}
+
 /* A mark the host asked for, such as every use of the name under the caret. */
 interface Occurrence {
     from: number;
@@ -342,6 +357,8 @@ export class EditorView {
     private rowEndCaret: number | null = null;
     /* The first line on screen as an offset and how far into its row the scroll is, so an edit above it does not move what is read. */
     private topAnchor: { offset: number; delta: number } | undefined;
+    /* The line the editor was opened on, held until a scroll or an edit. */
+    private opening: OpeningPlace | null = null;
 
     readonly model: DocumentModel;
     readonly settings: ViewSettings;
@@ -858,6 +875,7 @@ export class EditorView {
             this.cancelScroll();
             this.revision = snapshot.revision;
             this.defaultRoles = null;
+            this.opening = null;
             this.rowEndCaret = null;
             this.hoverOffset = null;
             const batches = snapshot.changes ?? [];
@@ -1639,8 +1657,80 @@ export class EditorView {
         this.anchorScroll(() => this.layout.configure({ folds: this.foldStates() }));
     }
 
+    /*
+     * Where the view goes to have a line at its top. The offset stays within what stands on the line now, since the
+     * widget or the wrapped rows it was measured in may not be there yet.
+     */
+    private topOf({ line, offset }: LinePlace): number {
+        const { rows } = this.layout;
+        const row = this.layout.rowForLine(line);
+        let next = row.index + 1;
+
+        while (next < rows.length && rows[next]!.kind === 'block' && rows[next]!.line === row.line) {
+            next++;
+        }
+
+        const end = rows[next]?.top ?? row.top + row.height;
+
+        return Math.max(0, row.top + Math.min(offset, end - row.top - 1));
+    }
+
+    private placeAt(top: number): LinePlace {
+        const { line } = this.layout.rowAt(top);
+
+        return { line, offset: top - this.layout.rowForLine(line).top };
+    }
+
+    /* Puts the line the editor was opened on back at the top after anything around it changed height. */
+    private holdOpening(): void {
+        if (this.opening === null) {
+            return;
+        }
+
+        if (this.viewport.scrollTop === this.opening.scrollTop) {
+            this.settleOpening(this.opening);
+        } else {
+            this.opening = null;
+        }
+    }
+
+    private settleOpening(opening: OpeningPlace): void {
+        let top = this.topOf(opening.place);
+
+        // A wrapped height is an estimate until measured, and measuring the rows above moves the line.
+        for (let attempt = 0; this.wrapWidth !== null && attempt < 3; attempt++) {
+            if (!this.layout.syncRows(this.layout.visibleRows(top, this.viewportHeight, this.overscan))) {
+                break;
+            }
+
+            top = this.topOf(opening.place);
+        }
+
+        if (top !== opening.scrollTop && (top !== opening.asked || this.layout.height !== opening.height)) {
+            this.growContent();
+            this.moveTop(top);
+            opening.scrollTop = this.viewport.scrollTop;
+            this.keptTop = opening.scrollTop;
+        }
+
+        opening.asked = top;
+        opening.height = this.layout.height;
+    }
+
+    /* The browser scrolls no further than the content is tall. */
+    private growContent(): void {
+        this.content.style.height = `${this.layout.height}px`;
+    }
+
     /* Keeps the first row on screen where it is while the rows above it change height. */
     private anchorScroll(action: () => void): void {
+        if (this.opening !== null && this.viewport.scrollTop === this.opening.scrollTop) {
+            action();
+            this.holdOpening();
+
+            return;
+        }
+
         const top = this.everScrolled || this.renderedScroll.top > 0 ? this.viewport.scrollTop : 0;
 
         if (top <= 0) {
@@ -1651,13 +1741,12 @@ export class EditorView {
 
         const anchor = this.layout.rowAt(top);
         const offset = top - anchor.top;
+        const place = this.placeAt(top);
         action();
         const next = this.layout.rowByKey(anchor.key);
-
-        if (next) {
-            // Unwrapping can shrink the anchor below its old offset.
-            this.moveTop(Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1))));
-        }
+        this.growContent();
+        // Unwrapping can shrink the anchor below its old offset, and a fold can take it away.
+        this.moveTop(next === undefined ? this.topOf(place) : Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1))));
     }
 
     private syncWrap(): void {
@@ -2239,6 +2328,17 @@ export class EditorView {
         return this.scrollRun?.to.y ?? this.keptTop;
     }
 
+    /* The line at the top of the view, read off the layout like `keptScrollTop`; null at the top of the file. */
+    get keptTopLine(): LinePlace | null {
+        if (this.opening !== null && this.scrollRun === null && this.keptTop === this.opening.scrollTop) {
+            return this.opening.place;
+        }
+
+        const top = this.keptScrollTop;
+
+        return top <= 0 ? null : this.placeAt(top);
+    }
+
     private moveTop(top: number): void {
         this.keptTop = top;
         this.viewport.scrollTop = top;
@@ -2267,9 +2367,16 @@ export class EditorView {
             this.layout.syncRows(this.layout.visibleRows(0, this.viewportHeight, this.overscan));
         }
 
-        // The browser scrolls no further than the content is tall.
-        this.content.style.height = `${this.layout.height}px`;
+        this.growContent();
         this.moveTop(top);
+    }
+
+    /* Opens on a line, and stays on it until a scroll or an edit while what stands above it arrives. */
+    openAtLine(line: number, offset: number): void {
+        this.syncGutter();
+        this.syncWrap();
+        this.opening = { place: { line, offset }, asked: 0, scrollTop: 0, height: 0 };
+        this.settleOpening(this.opening);
     }
 
     cancelScroll(): void {
@@ -2541,6 +2648,10 @@ export class EditorView {
         this.everScrolled = true;
         this.keptTop = this.viewport.scrollTop;
 
+        if (this.opening !== null && this.keptTop !== this.opening.scrollTop) {
+            this.opening = null;
+        }
+
         if (this.frame === undefined && (this.keptTop !== this.renderedScroll.top || this.viewport.scrollLeft !== this.renderedScroll.left)) {
             this.render();
         }
@@ -2564,6 +2675,7 @@ export class EditorView {
         try {
             this.syncGutter();
             this.syncWrap();
+            this.holdOpening();
 
             this.frameGeometry = {
                 top: this.viewport.scrollTop,
@@ -2580,7 +2692,7 @@ export class EditorView {
 
             const lastLine = rows.at(-1)?.line ?? 0;
             const firstRow = this.layout.rowAt(this.scrollTop);
-            this.topAnchor = { offset: this.model.getLine(firstRow.line).start, delta: this.scrollTop - firstRow.top };
+            this.topAnchor = { offset: this.model.getLine(firstRow.line).start, delta: this.scrollTop - this.layout.rowForLine(firstRow.line).top };
 
             if (this.lineTokenProvider === null && lastLine - this.tokens.colored <= COLOR_MARGIN * 4) {
                 this.tokens.advance(lastLine, FIRST_PAINT_MS);
