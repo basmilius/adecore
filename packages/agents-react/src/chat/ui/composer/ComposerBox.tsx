@@ -64,7 +64,7 @@ export function ComposerBox({
                 'flex flex-col overflow-hidden rounded-2xl border focus-ring-within',
                 dragging
                     ? 'border-accent bg-[color-mix(in_srgb,var(--accent-soft)_60%,var(--surface-raised))]'
-                    : 'border-border bg-[color-mix(in_srgb,var(--surface-raised)_92%,transparent)]',
+                    : 'border-border bg-[var(--composer-ground,color-mix(in_srgb,var(--surface-raised)_92%,transparent))]',
                 className
             )}
             onFocus={enter}

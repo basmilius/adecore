@@ -77,5 +77,7 @@ export function mountFileIconSprite(): void {
     }
 
     sprite.id = SPRITE_ELEMENT_ID;
+    // `<use>` draws from it all the same, and its thousands of elements stay out of every style pass over the page.
+    sprite.setAttribute('style', 'display: none');
     (document.body ?? document.documentElement).append(sprite);
 }

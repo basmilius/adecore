@@ -439,7 +439,7 @@ function ChatComposer({
                 collapsible={collapsible !== false}
                 away={byScroll ? readBack : undefined}
                 expanded={inUse}
-                className="@container/composer pointer-events-auto relative z-1 shadow-float backdrop-blur-[14px]"
+                className="@container/composer pointer-events-auto relative z-1 shadow-float [backdrop-filter:var(--composer-backdrop,blur(14px))]"
                 {...files.dropTarget}
             >
                 {host.ComposerHeaderSlot && <host.ComposerHeaderSlot scopeId={scope.id} chatId={chatId} disabled={!writable} focused={focused} />}
