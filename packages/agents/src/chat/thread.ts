@@ -15,6 +15,7 @@ import {
 } from '@adecore/agent-contracts';
 import { appendToolOutput } from '@adecore/agent-contracts/text';
 import { ChatError } from '../chat-error.ts';
+import { isBackgroundWork } from './background-work.ts';
 import { requestSummaries } from './request-summary.ts';
 
 /*
@@ -79,6 +80,22 @@ export class ChatThread {
         }
 
         return { type: 'item', item, historyIndex: this.indices.get(item.id)! };
+    }
+
+    /*
+     * Puts what the record keeps of each item in its place, now that the record is on disk. An item that changed
+     * while it was written stays, and so does one whose output is still added to or read as the result of a task.
+     * No event tells of it, since the thread says the same.
+     */
+    keepStored(written: readonly ChatItem[], stored: readonly ChatItem[]): void {
+        for (const [i, item] of written.entries()) {
+            const kept = stored[i]!;
+            const settled = item.kind === 'turn' || (item.kind === 'tool' && item.state !== 'running' && !isBackgroundWork(item));
+
+            if (kept !== item && settled && this.items.get(item.id) === item) {
+                this.items.set(item.id, kept);
+            }
+        }
     }
 
     /* Streams text into an assistant or thinking item, or partial output into a tool call that is still running. */

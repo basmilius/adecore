@@ -41,7 +41,7 @@ A tool's `output` or a turn's `checkpointDiff` past `CHAT_PAYLOAD_INLINE_BYTES` 
 - A missing payload fails with `payload-missing`.
 - Records from earlier versions move their large values out on the next read.
 - A fork copies the payloads it names, so removing the original leaves the fork whole. A clear lets its payloads go.
-- A loaded chat and its attached clients keep its own outputs whole until the chat is opened again. Thread search and agents reading a chat as text see only the beginning.
+- A loaded chat keeps a new output whole until its record is written, and only the beginning after that. An attached client keeps what it received until it attaches again. A running call and a `Workflow` call stay whole in memory. Read the whole with `chat.toolOutput`, since code that walks the thread sees only the beginning.
 
 ## Writing
 
