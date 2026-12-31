@@ -87,6 +87,7 @@ exports[`the public API . exports these names 1`] = `
   "type EditorTrackedRange",
   "type EditorUnwrapTarget",
   "type EditorViewCommand",
+  "type EditorViewState",
   "type EditorWhitespaceCleanup",
   "type EditorWidget",
   "type EditorZoom",

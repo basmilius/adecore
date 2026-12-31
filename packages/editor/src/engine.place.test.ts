@@ -1,0 +1,188 @@
+import { afterEach, expect, jest, spyOn, test } from 'bun:test';
+import { createSmartEditorEngine } from './engine.ts';
+import { RowPainter } from './paint.ts';
+import { createPage } from './testing.ts';
+import type { Editor, EditorOptions } from './types.ts';
+
+const TEXT = Array.from({ length: 80 }, (_, index) => `function call${index}() {\n    one();\n    two(${'argument, '.repeat(index % 7)});\n}`).join('\n');
+const FOLDS = { collapsed: [{ startLine: 4, endLine: 7 }], custom: [] };
+
+afterEach(() => {
+    jest.restoreAllMocks();
+});
+
+interface Opened {
+    editor: Editor;
+    viewport: HTMLElement;
+    /* The lines on the page with where they stand. */
+    drawn(): string[];
+    runFrames(): void;
+}
+
+/* An editor on a page whose frames wait until the test runs them. */
+function open(options: Partial<EditorOptions> = {}): Opened {
+    const page = createPage();
+    const frames = new Map<number, FrameRequestCallback>();
+    let next = 0;
+
+    const scoped = new Proxy(page.window, {
+        get: (target, key) => {
+            if (key === 'requestAnimationFrame') {
+                return (callback: FrameRequestCallback) => {
+                    frames.set(++next, callback);
+
+                    return next;
+                };
+            }
+
+            return key === 'cancelAnimationFrame' ? (frame: number) => frames.delete(frame) : Reflect.get(target, key);
+        }
+    });
+
+    Object.defineProperty(page.document, 'defaultView', { value: scoped });
+    const editor = createSmartEditorEngine({ tokenizer: () => new Promise(() => {}) }).mount(page.host, {
+        text: TEXT,
+        language: 'typescript',
+        theme: 'dark',
+        ...options
+    });
+
+    return {
+        editor,
+        viewport: page.host.querySelector('.se-viewport') as HTMLElement,
+        drawn: () =>
+            [...page.host.querySelectorAll<HTMLElement>('.se-line')].map((line) => `${line.dataset.line} ${line.style.top} ${line.textContent}`).sort(),
+        runFrames: () => {
+            const due = [...frames.values()];
+            frames.clear();
+            due.forEach((callback) => callback(0));
+        }
+    };
+}
+
+/* Lets the draw that waits for the end of the task, and the frames asked for, happen. */
+async function settle(opened: Opened): Promise<void> {
+    await Promise.resolve();
+    opened.runFrames();
+}
+
+test.each([
+    ['folds, cursor and scroll position', { folds: FOLDS, line: 30, column: 2, scrollTop: 900 }],
+    ['the same with wrapped lines', { folds: FOLDS, line: 30, column: 2, scrollTop: 900, wrap: true }],
+    ['folds and a line to show', { folds: FOLDS, line: 200 }],
+    ['default folds', { foldDefaults: ['function-body'] as const, scrollTop: 0 }],
+    ['nothing', {}]
+])('opening with %s draws once', async (_name, options) => {
+    const paint = spyOn(RowPainter.prototype, 'paint');
+    const opened = open(options);
+    await settle(opened);
+
+    expect(paint).toHaveBeenCalledTimes(1);
+
+    opened.editor.dispose();
+});
+
+test('a scroll position is drawn before the host gets the editor', () => {
+    const opened = open({ scrollTop: 2000 });
+
+    expect(opened.drawn().some((line) => line.startsWith('100 '))).toBe(true);
+
+    opened.editor.dispose();
+});
+
+test('settings an editor has already draw nothing', async () => {
+    const opened = open({ wrap: true, guides: true, rightMargin: 100, label: 'File', readOnly: false, scrollTop: 0 });
+    await settle(opened);
+    const paint = spyOn(RowPainter.prototype, 'paint');
+    const { editor } = opened;
+    editor.setWrap(true);
+    editor.setGuides(true);
+    editor.setStickyScroll?.(true);
+    editor.setWhitespace(false);
+    editor.setRightMargin(100);
+    editor.setFoldOutline('hover');
+    editor.setLabel('File');
+    editor.setReadOnly(false);
+    await settle(opened);
+
+    expect(paint).not.toHaveBeenCalled();
+
+    editor.setRightMargin(120);
+    await settle(opened);
+
+    expect(paint).toHaveBeenCalledTimes(1);
+
+    editor.dispose();
+});
+
+test('where an editor is follows a scroll, a reveal, a scroll on its way and an edit above', async () => {
+    const opened = open();
+    const { editor, viewport } = opened;
+    const kept = (): number => editor.getViewState!().scrollTop;
+    await settle(opened);
+    viewport.scrollTop = 640;
+    viewport.dispatchEvent(new (viewport.ownerDocument.defaultView as Window & typeof globalThis).Event('scroll'));
+
+    expect(kept()).toBe(640);
+
+    editor.setScrollTop(1200);
+
+    expect(kept()).toBe(1200);
+
+    editor.applyEdits([{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: 'new\nlines\n' }]);
+
+    expect(kept()).toBe(1240);
+    expect(kept()).toBe(viewport.scrollTop);
+
+    editor.revealLine(20);
+
+    expect(viewport.scrollTop).toBe(1240);
+    expect(kept()).toBe(editor.getScrollTop());
+    expect(kept()).toBeLessThan(1240);
+
+    editor.dispose();
+});
+
+test('closing reads no size and no scroll position off the page', async () => {
+    const opened = open({ folds: FOLDS, line: 30, column: 2, scrollTop: 900 });
+    await settle(opened);
+    const reads: string[] = [];
+
+    for (const name of ['scrollTop', 'scrollLeft', 'clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight', 'scrollHeight', 'getBoundingClientRect']) {
+        Object.defineProperty(opened.viewport, name, {
+            configurable: true,
+            get: () => {
+                reads.push(name);
+
+                return 0;
+            }
+        });
+    }
+
+    expect(opened.editor.getViewState!()).toEqual({ scrollTop: 900, line: 30, column: 2, folds: FOLDS });
+
+    opened.editor.dispose();
+
+    expect(reads).toEqual([]);
+});
+
+test.each([false, true])('coming back shows the same lines in the same place, wrapped: %p', async (wrap) => {
+    const before = open({ wrap });
+    await settle(before);
+    before.editor.setFolds(FOLDS);
+    before.editor.setCaret({ line: 40, character: 3 });
+    before.editor.setScrollTop(1111);
+    await settle(before);
+    const state = before.editor.getViewState!();
+    const lines = before.drawn();
+    before.editor.dispose();
+    const after = open({ wrap, ...state });
+    await settle(after);
+
+    expect(state).toEqual({ scrollTop: 1111, line: 41, column: 4, folds: FOLDS });
+    expect(after.editor.getViewState!()).toEqual(state);
+    expect(after.viewport.scrollTop).toBe(1111);
+    expect(after.drawn()).toEqual(lines);
+
+    after.editor.dispose();
+});

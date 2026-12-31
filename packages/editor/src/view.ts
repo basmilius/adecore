@@ -284,7 +284,11 @@ export class EditorView {
     private renderedScroll = { top: -1, left: -1 };
     /* Until the first scroll event and while nothing was drawn scrolled, the viewport is at the top without asking it: asking forces a layout of the whole page. */
     private everScrolled = false;
+    /* Where the view was last drawn, scrolled or sent to, which is read without asking for layout. */
+    private keptTop = 0;
     private renderOwed = false;
+    /* While the editor is put in place on mounting, every render waits for the one after it. */
+    private placing = false;
     /* A size the code is zoomed to, over the page's; null draws it at the page's. */
     private fontSize: number | null = null;
     private font: EditorFont;
@@ -898,7 +902,7 @@ export class EditorView {
                     offset = mapOffset(offset, changes);
                 }
 
-                this.viewport.scrollTop = Math.max(0, this.layout.rowForLine(this.model.positionAt(offset).line).top + anchor.delta);
+                this.moveTop(Math.max(0, this.layout.rowForLine(this.model.positionAt(offset).line).top + anchor.delta));
                 // The next edit can come before a render reads the anchor again.
                 this.topAnchor = { offset, delta: anchor.delta };
             }
@@ -1130,6 +1134,8 @@ export class EditorView {
 
     /* Reads the folds off the document now, which otherwise waits for a pause in editing. */
     refreshFolds(): void {
+        clearTimeout(this.foldTimer);
+
         if (this.disposed || this.settings.folding === false) {
             return;
         }
@@ -1650,7 +1656,7 @@ export class EditorView {
 
         if (next) {
             // Unwrapping can shrink the anchor below its old offset.
-            this.viewport.scrollTop = Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1)));
+            this.moveTop(Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1))));
         }
     }
 
@@ -2200,7 +2206,7 @@ export class EditorView {
             return;
         }
 
-        this.viewport.scrollTop = next;
+        this.moveTop(next);
         this.render();
     }
 
@@ -2228,6 +2234,44 @@ export class EditorView {
         return this.scrollRun?.to ?? { x: this.viewport.scrollLeft, y: this.viewport.scrollTop };
     }
 
+    /* Where the view is without asking the page, which on closing would lay out everything that just changed around it. */
+    get keptScrollTop(): number {
+        return this.scrollRun?.to.y ?? this.keptTop;
+    }
+
+    private moveTop(top: number): void {
+        this.keptTop = top;
+        this.viewport.scrollTop = top;
+    }
+
+    /* Folds, carets and scroll position on mounting, drawn once after all of them. */
+    place(action: () => void): void {
+        this.placing = true;
+
+        try {
+            action();
+        } finally {
+            this.placing = false;
+        }
+
+        this.invalidate();
+    }
+
+    /* Opens at a scroll position, before anything was drawn there. */
+    openAt(top: number): void {
+        this.syncGutter();
+        this.syncWrap();
+
+        if (this.wrapWidth !== null) {
+            // The rows at the top get the heights they had when the position was kept, and a wrapped height is an estimate until measured.
+            this.layout.syncRows(this.layout.visibleRows(0, this.viewportHeight, this.overscan));
+        }
+
+        // The browser scrolls no further than the content is tall.
+        this.content.style.height = `${this.layout.height}px`;
+        this.moveTop(top);
+    }
+
     cancelScroll(): void {
         if (this.scrollRun !== null) {
             this.document.defaultView?.cancelAnimationFrame?.(this.scrollRun.frame);
@@ -2250,7 +2294,7 @@ export class EditorView {
         const duration = scrollDuration(distance, this.layout.metrics.lineHeight);
 
         if (!animate || duration === 0 || view?.requestAnimationFrame === undefined || this.reducedMotion()) {
-            this.viewport.scrollTop = y;
+            this.moveTop(y);
             this.viewport.scrollLeft = x;
 
             return;
@@ -2266,7 +2310,7 @@ export class EditorView {
             run.start ??= time;
             const fraction = Math.min(1, (time - run.start) / run.duration);
             const eased = easeOut(fraction);
-            this.viewport.scrollTop = Math.round(run.from.y + (run.to.y - run.from.y) * eased);
+            this.moveTop(Math.round(run.from.y + (run.to.y - run.from.y) * eased));
             this.viewport.scrollLeft = Math.round(run.from.x + (run.to.x - run.from.x) * eased);
 
             if (fraction >= 1) {
@@ -2495,14 +2539,15 @@ export class EditorView {
      */
     scrolled(): void {
         this.everScrolled = true;
+        this.keptTop = this.viewport.scrollTop;
 
-        if (this.frame === undefined && (this.viewport.scrollTop !== this.renderedScroll.top || this.viewport.scrollLeft !== this.renderedScroll.left)) {
+        if (this.frame === undefined && (this.keptTop !== this.renderedScroll.top || this.viewport.scrollLeft !== this.renderedScroll.left)) {
             this.render();
         }
     }
 
     render(): void {
-        if (this.disposed || this.rendering) {
+        if (this.disposed || this.rendering || this.placing) {
             return;
         }
 
@@ -2561,6 +2606,7 @@ export class EditorView {
             this.content.style.height = `${this.layout.height}px`;
             this.content.style.width = `${Math.max(this.layout.width, this.viewportWidth)}px`;
             this.renderedScroll = { top: this.scrollTop, left: this.scrollLeft };
+            this.keptTop = this.scrollTop;
             this.paintDecorations(rows);
             this.paintPreview();
             this.paintSticky();
@@ -3486,7 +3532,7 @@ export class EditorView {
         const bounds = this.model.getLine(line);
         const indent = bounds.text.length - bounds.text.trimStart().length;
         this.model.setSelections([{ anchor: bounds.start + indent, head: bounds.start + indent }]);
-        this.viewport.scrollTop = Math.max(0, this.layout.rowForLine(line).top - depth * this.layout.metrics.lineHeight);
+        this.moveTop(Math.max(0, this.layout.rowForLine(line).top - depth * this.layout.metrics.lineHeight));
         this.render();
     }
 

@@ -60,6 +60,16 @@ export interface EditorFolds {
     readonly custom: readonly EditorFoldRange[];
 }
 
+/* Where a person left an editor, in the shape the options of the same names open it there again. */
+export interface EditorViewState {
+    readonly scrollTop: number;
+    /* One-based, the line of the primary caret. */
+    readonly line: number;
+    /* One-based, where on that line. */
+    readonly column: number;
+    readonly folds: EditorFolds;
+}
+
 /* A Shiki theme id, the one the viewer draws the same file in. */
 export type EditorTheme = string;
 
@@ -810,6 +820,8 @@ export interface Editor {
     getCaret(): EditorPosition;
     /* In pixels, what `scrollTop` on mounting takes back. */
     getScrollTop(): number;
+    /* Where the editor is, for a host that closes it and opens it there again. Asks for no layout, unlike `getScrollTop`: the scroll position is the one last drawn or set. */
+    getViewState?(): EditorViewState;
     /* Immediate pixels, canceling an animated scroll and repainting before returning. */
     setScrollTop(top: number): void;
     /* Intrinsic text height of a zero-based line, estimated until drawn; zero for hidden or absent lines. */

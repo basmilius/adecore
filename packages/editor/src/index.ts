@@ -78,6 +78,7 @@ export type {
     EditorTheme,
     EditorViewCommand,
     EditorWhitespaceCleanup,
+    EditorViewState,
     EditorWidget,
     EditorZoom,
     FoldRole,

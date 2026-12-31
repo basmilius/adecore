@@ -64,6 +64,7 @@ import type {
     EditorTrackedRange,
     EditorTheme,
     EditorWhitespaceCleanup,
+    EditorViewState,
     EditorWidget,
     SmartEditorEngineOptions
 } from './types.ts';
@@ -183,11 +184,18 @@ class SmartEditor implements Editor {
 
         this.loadTokenizer();
 
-        if (options.folds !== undefined || options.foldDefaults !== undefined) {
-            this.view.restoreFolds(options.folds ?? null, options.foldDefaults);
-        }
+        this.view.place(() => {
+            if (options.folds !== undefined || options.foldDefaults !== undefined) {
+                this.view.restoreFolds(options.folds ?? null, options.foldDefaults);
+            }
 
-        this.placeCursor(options);
+            this.placeCursor(options);
+        });
+
+        if (options.scrollTop !== undefined) {
+            // Right after the write that laid the page out, so the draw reads its geometry for free.
+            this.view.render();
+        }
     }
 
     private placeCursor(options: EditorOptions): void {
@@ -204,9 +212,15 @@ class SmartEditor implements Editor {
         }
 
         if (options.scrollTop !== undefined) {
-            this.view.render();
-            this.view.viewport.scrollTop = options.scrollTop;
-            this.view.render();
+            this.view.openAt(options.scrollTop);
+        }
+    }
+
+    /* Applies a setting, unless it has that value already: hosts hand over on mounting what the editor mounted with. */
+    private applySetting<Key extends keyof ViewSettings>(key: Key, value: ViewSettings[Key]): void {
+        if (this.settings[key] !== value) {
+            this.settings[key] = value;
+            this.view.applySettings();
         }
     }
 
@@ -294,6 +308,12 @@ class SmartEditor implements Editor {
 
     getScrollTop(): number {
         return this.view.scrollPlace.y;
+    }
+
+    getViewState(): EditorViewState {
+        const caret = this.getCaret();
+
+        return { scrollTop: this.view.keptScrollTop, line: caret.line + 1, column: caret.character + 1, folds: this.getFolds() };
     }
 
     setScrollTop(top: number): void {
@@ -734,13 +754,11 @@ class SmartEditor implements Editor {
     }
 
     setWrap(wrap: boolean): void {
-        this.settings.wrap = wrap;
-
-        if (wrap) {
+        if (wrap && !this.settings.wrap) {
             this.view.viewport.scrollLeft = 0;
         }
 
-        this.view.applySettings();
+        this.applySetting('wrap', wrap);
     }
 
     setChangeMarks(marks: readonly EditorChangeMark[], layer?: string): void {
@@ -919,33 +937,27 @@ class SmartEditor implements Editor {
     }
 
     setGuides(guides: boolean): void {
-        this.settings.guides = guides;
-        this.view.applySettings();
+        this.applySetting('guides', guides);
     }
 
     setStickyScroll(sticky: boolean): void {
-        this.settings.stickyScroll = sticky;
-        this.view.applySettings();
+        this.applySetting('stickyScroll', sticky);
     }
 
     setWhitespace(whitespace: boolean): void {
-        this.settings.whitespace = whitespace;
-        this.view.applySettings();
+        this.applySetting('whitespace', whitespace);
     }
 
     setRightMargin(column: number | null): void {
-        this.settings.rightMargin = column;
-        this.view.applySettings();
+        this.applySetting('rightMargin', column);
     }
 
     setFoldOutline(outline: EditorFoldOutline): void {
-        this.settings.foldOutline = outline;
-        this.view.applySettings();
+        this.applySetting('foldOutline', outline);
     }
 
     setLabel(label: string): void {
-        this.settings.label = label;
-        this.view.applySettings();
+        this.applySetting('label', label);
     }
 
     setTodoWords(words: readonly string[]): void {
@@ -1067,9 +1079,8 @@ class SmartEditor implements Editor {
     }
 
     setReadOnly(readOnly: boolean, reason?: string): void {
-        this.settings.readOnly = readOnly;
         this.settings.readOnlyReason = reason;
-        this.view.applySettings();
+        this.applySetting('readOnly', readOnly);
     }
 
     isReadOnly(): boolean {

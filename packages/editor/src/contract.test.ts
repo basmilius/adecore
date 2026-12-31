@@ -468,6 +468,17 @@ describe.each(implementations)('%s', (_name, mount) => {
             expect(editor.isReadOnly?.()).toBe(false);
         });
 
+        test('tell where they are in the words of the options that open them there', () => {
+            const text = 'one\ntwo\nthree';
+            const editor = mount({ text });
+            editor.setCaret(at(1, 2));
+            editor.setScrollTop(7);
+            const state = editor.getViewState?.();
+
+            expect(state).toEqual({ scrollTop: 7, line: 2, column: 3, folds: { collapsed: [], custom: [] } });
+            expect(mount({ text, ...state }).getViewState?.()).toEqual(state!);
+        });
+
         test('fold nothing in a text that was given no folds', () => {
             expect(mount({ text: 'one\ntwo' }).getFolds()).toEqual({ collapsed: [], custom: [] });
         });

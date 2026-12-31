@@ -2,13 +2,17 @@
 
 A reopened file should keep its scroll position, folds and caret line. These helpers keep that in memory per window for the page's lifetime. Storing it on disk is up to the app.
 
-`viewStates` is a `Map` from a key to a `ViewState`: `scrollTop` in pixels, a one-based `line` and `column`, and the `folds` of [`getFolds()`](/editor/folding#folding). Build the key from a namespace, such as the machine or project, and the path: `` `${namespace}:${path}` ``.
+`viewStates` is a `Map` from a key to a `ViewState`: `scrollTop` in pixels, a one-based `line` and `column`, and `folds`, as [`getViewState()`](/editor/folding#folding) returns them. Build the key from a namespace, such as the machine or project, and the path: `` `${namespace}:${path}` ``.
 
 ```ts
 const key = `${machine}:${path}`;
 
 // When the editor closes:
-viewStates.set(viewStateKey(key), { scrollTop: editor.getScrollTop(), line: caret.line + 1, column: caret.character + 1, folds: editor.getFolds() });
+const state = editor.getViewState?.();
+
+if (state !== undefined) {
+    viewStates.set(viewStateKey(key), state);
+}
 
 // When it opens:
 forgetMovesFrom(key);

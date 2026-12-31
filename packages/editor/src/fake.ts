@@ -63,7 +63,8 @@ import type {
     EditorTrackedRange,
     EditorTheme,
     EditorWhitespaceCleanup,
-    EditorWidget
+    EditorWidget,
+    EditorViewState
 } from './types.ts';
 
 /* An editor without a DOM, for tests: `type`, `save` and `blur` do what a person would, the rest says what the host asked of it. */
@@ -844,6 +845,12 @@ export class FakeEditor implements Editor {
 
     getScrollTop(): number {
         return this.scrollTop ?? 0;
+    }
+
+    getViewState(): EditorViewState {
+        const caret = this.getCaret();
+
+        return { scrollTop: this.getScrollTop(), line: caret.line + 1, column: caret.character + 1, folds: this.folds };
     }
 
     /* The primary selection, or null when it is only a caret; setting it tells no listener. */

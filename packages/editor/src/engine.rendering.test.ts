@@ -785,7 +785,7 @@ describe('long wrapped lines', () => {
         const text = 'word '.repeat(20000) + 'end';
         const { editor, host, clip, viewport } = setup({ text, wrap: true, whitespace: true });
         Object.defineProperties(viewport, { clientWidth: { value: 220 }, clientHeight: { value: 100 } });
-        editor.setWrap(true);
+        editor.refreshFont();
 
         const runs = (): Element[] => [...host.querySelectorAll('.se-code .se-run')];
 
