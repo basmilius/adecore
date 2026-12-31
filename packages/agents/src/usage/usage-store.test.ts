@@ -190,6 +190,21 @@ describe('the usage store', () => {
         expect(await readFile(join(usage, 'index.json.unreadable'), 'utf8')).toBe('not an index');
     });
 
+    test('lets go of what a load that failed halfway left in memory', async () => {
+        const { home, usage, claude, roots } = await workspace();
+        await writeFile(join(claude, 'a.jsonl'), assistant('msg_1', 0, 40));
+        await new UsageScanner(home, roots).scan();
+        await rm(join(usage, 'scan-state.json'));
+        await mkdir(join(usage, 'scan-state.json'));
+
+        const scanner = new UsageScanner(home, roots);
+        await expect(scanner.scan()).rejects.toThrow();
+        expect(scanner.records()).toHaveLength(1);
+
+        scanner.release();
+        expect(scanner.records()).toEqual([]);
+    });
+
     test('appends what a grown transcript added and leaves the history before it as it was', async () => {
         const { home, usage, claude, roots } = await workspace();
         const path = join(claude, 'a.jsonl');

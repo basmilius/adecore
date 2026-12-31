@@ -14,6 +14,9 @@ import { indexBySession, sumSessions, type SessionIndex, type SessionUsage, type
 /* A scan this fresh answers the question the page is asking, so nothing is opened for it. */
 const SCAN_TTL_MS = 60_000;
 
+/* How long the history stays in memory after the last question: reading it again takes a moment, and it can be hundreds of megabytes. */
+const RELEASE_AFTER_MS = 10 * 60_000;
+
 interface UsageServiceOptions {
     home: string;
     /* Off, the bundled table prices everything and no rate is asked for. */
@@ -72,6 +75,7 @@ export class UsageService {
     private bySession: { from: readonly UsageRecord[]; index: SessionIndex } | null = null;
     private inFlight: Promise<void> | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
+    private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(options: UsageServiceOptions) {
         this.scanner = new UsageScanner(options.home, options.roots, options.sessionAccounts ? { sessionAccounts: options.sessionAccounts } : {});
@@ -100,6 +104,7 @@ export class UsageService {
         if (this.followers.size === 0 && this.timer !== null) {
             clearInterval(this.timer);
             this.timer = null;
+            this.releaseLater();
         }
     }
 
@@ -160,11 +165,52 @@ export class UsageService {
             clearInterval(this.timer);
             this.timer = null;
         }
+
+        this.cancelRelease();
     }
 
+    /* Every question starts here, so the time until the history is let go starts over with it. */
     private async fresh(): Promise<void> {
-        if (Date.now() - this.report.at > SCAN_TTL_MS) {
+        this.releaseLater();
+
+        if (!this.scanner.holds || Date.now() - this.report.at > SCAN_TTL_MS) {
             await this.rescan();
+        }
+
+        // A history that did not read back would count as no usage at all, while the caller still has its last answer.
+        if (!this.scanner.holds) {
+            throw new Error('The usage history could not be read');
+        }
+    }
+
+    private releaseLater(): void {
+        this.cancelRelease();
+
+        this.releaseTimer = setTimeout(() => {
+            this.releaseTimer = null;
+
+            // A page that is open keeps the history until it closes, which starts the wait again.
+            if (this.followers.size > 0) {
+                return;
+            }
+
+            if (this.inFlight !== null) {
+                this.releaseLater();
+
+                return;
+            }
+
+            this.scanner.release();
+            this.bySession = null;
+        }, RELEASE_AFTER_MS);
+
+        this.releaseTimer.unref?.();
+    }
+
+    private cancelRelease(): void {
+        if (this.releaseTimer !== null) {
+            clearTimeout(this.releaseTimer);
+            this.releaseTimer = null;
         }
     }
 

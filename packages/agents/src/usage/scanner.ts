@@ -332,6 +332,18 @@ export class UsageScanner {
         this.loaded = true;
     }
 
+    /* Whether the history is in memory, which `records` and `parents` read. */
+    get holds(): boolean {
+        return this.loaded;
+    }
+
+    /* Lets go of the history until the next scan reads it again, also of what a load that failed left. Never during a scan. */
+    release(): void {
+        if (this.store.release()) {
+            this.loaded = false;
+        }
+    }
+
     async scan(): Promise<ScanReport> {
         const started = Date.now();
         await this.load();
