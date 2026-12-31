@@ -1,4 +1,4 @@
-import type { EditorFolds, FoldRole } from '@adecore/editor';
+import type { EditorFolds, EditorTopLine, FoldRole } from '@adecore/editor';
 
 export interface RevealLineRequest {
     readonly line: number;
@@ -10,6 +10,8 @@ function endpointKey(namespace: string, path: string): string {
 
 export interface ViewState {
     readonly scrollTop: number;
+    /* The line at the top, which finds its place back when rows above it are not there yet; without it the editor opens on `scrollTop`. */
+    readonly top?: EditorTopLine;
     /* One-based, as the editor opens on it. */
     readonly line: number;
     readonly column: number;
@@ -30,7 +32,7 @@ export function openingPlace(
     last: ViewState | undefined,
     placeholderScroll: number,
     foldDefaults: readonly FoldRole[]
-): { line?: number; column?: number; scrollTop?: number; folds?: EditorFolds; foldDefaults?: readonly FoldRole[] } {
+): { line?: number; column?: number; scrollTop?: number; top?: EditorTopLine; folds?: EditorFolds; foldDefaults?: readonly FoldRole[] } {
     const folds = last === undefined ? { foldDefaults } : { folds: last.folds };
 
     if (reveal !== null) {
@@ -38,7 +40,7 @@ export function openingPlace(
     }
 
     if (last !== undefined) {
-        return { line: last.line, column: last.column, scrollTop: last.scrollTop, ...folds };
+        return { line: last.line, column: last.column, scrollTop: last.scrollTop, ...(last.top === undefined ? {} : { top: last.top }), ...folds };
     }
 
     return { scrollTop: placeholderScroll, ...folds };

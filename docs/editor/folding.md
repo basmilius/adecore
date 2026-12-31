@@ -6,7 +6,7 @@ The editor finds a document's folds and blocks from the text, and takes better o
 
 The editor reads the model's [folding ranges](/editor-core/folding#folding-ranges) for its language shortly after the text changes. Python and YAML also fold by indentation. Line commands treat a collapsed fold as one row: delete, duplicate, comment, move and copy without a selection take its hidden lines along.
 
-`getFolds()` returns `EditorFolds`: the `collapsed` ranges and the `custom` ones made from a selection, as zero-based lines (`EditorFoldRange`). `getViewState()` returns them with the scroll position and the caret, as an `EditorViewState`: `folds`, `scrollTop`, and a one-based `line` and `column`. These are the names of the mount options, so pass it back when the file reopens. The editor puts all of them in place and then draws once.
+`getFolds()` returns `EditorFolds`: the `collapsed` ranges and the `custom` ones made from a selection, as zero-based lines (`EditorFoldRange`). `getViewState()` returns them with the scroll position and the caret, as an `EditorViewState`: `folds`, `scrollTop`, `top`, and a one-based `line` and `column`. These are the names of the mount options, so pass it back when the file reopens. The editor puts all of them in place and then draws once.
 
 ```ts
 // When the file closes:
@@ -15,6 +15,8 @@ const kept = editor.getViewState?.();
 // When it opens again:
 const editor = engine.mount(element, { text, theme, ...kept });
 ```
+
+`top` is the line at the top of the view with the pixels the view is scrolled past its start, an `EditorTopLine`. Keep it beside `scrollTop`, which stands for another line as soon as code vision rows, widgets, folds or wrapping differ. The editor stays on that line while those arrive, until a scroll or an edit.
 
 Call it on closing rather than `getScrollTop()`. That one asks the browser, which lays out the whole page when anything on it just changed. `getViewState()` answers with the position the editor last drew or was sent to.
 

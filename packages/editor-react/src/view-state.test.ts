@@ -9,6 +9,13 @@ describe('where a file editor opens', () => {
         expect(openingPlace(null, last, 0, ['imports'])).toEqual({ line: 52, column: 7, scrollTop: 840, folds: last.folds });
     });
 
+    test('on the line that was at the top, over its pixels', () => {
+        const top = { line: 126, offset: 7 };
+
+        expect(openingPlace(null, { ...last, top }, 0, [])).toEqual({ line: 52, column: 7, scrollTop: 840, top, folds: last.folds });
+        expect(openingPlace({ line: 10 }, { ...last, top }, 0, [])).toEqual({ line: 10, folds: last.folds });
+    });
+
     test('on a line asked for, over where it was', () => {
         expect(openingPlace({ line: 10, nonce: 1 } as RevealLineRequest, last, 0, ['imports'])).toEqual({ line: 10, folds: last.folds });
     });
