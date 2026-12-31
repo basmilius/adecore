@@ -76,10 +76,13 @@ export function useTickingText(render: () => string, intervalMs = 1000): RefObje
 
     useEffect(() => startTicking(tick, intervalMs), [intervalMs, tick]);
 
-    /* After every render as well, so a language or region change lands without waiting for the next tick. */
+    /* After every render as well, so a language or region change lands without waiting for the next tick. A hidden page reads the last render as it comes back. */
     useEffect(() => {
         latest.current = render;
-        tick();
+
+        if (document.visibilityState !== 'hidden') {
+            tick();
+        }
     });
 
     return ref;

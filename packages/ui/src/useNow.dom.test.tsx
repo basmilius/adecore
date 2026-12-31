@@ -86,6 +86,25 @@ test('stands still while the page is hidden, and reads the time at once when it 
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test('a render in a hidden page writes nothing, and the page shows what it asked for', async () => {
+    const { createRoot } = await import('react-dom/client');
+    const container = document.createElement('div');
+    const root = createRoot(container);
+
+    function Label({ text }: { text: string }) {
+        return <span ref={useTickingText(() => text)} />;
+    }
+
+    await act(async () => root.render(<Label text="1 minute" />));
+    await act(async () => setHidden(true));
+    await act(async () => root.render(<Label text="1 minuut" />));
+    expect(container.textContent).toBe('1 minute');
+
+    await act(async () => setHidden(false));
+    expect(container.textContent).toBe('1 minuut');
+    await act(async () => root.unmount());
+});
+
 test('mounted in a hidden page it waits for the page to show', async () => {
     const { createRoot } = await import('react-dom/client');
     const container = document.createElement('div');
