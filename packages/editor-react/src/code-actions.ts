@@ -49,6 +49,8 @@ function isRefusal(error: unknown): error is LspError {
 interface RequestOptions {
     readonly only?: readonly string[];
     readonly signal?: AbortSignal;
+    /* Asked beside others of the same line, which would otherwise cancel each other. */
+    readonly parallel?: boolean;
     /* The problems the actions are about; the ones touching the range when absent. */
     readonly about?: readonly Diagnostic[];
     readonly order?: readonly ActionGroup[];
@@ -319,7 +321,7 @@ export class CodeActionsFeature {
     private async request(range: EditorRange, triggerKind: 1 | 2, options: RequestOptions = {}): Promise<ActionEntry[] | null> {
         const { uri } = this.language;
         const { diagnostics } = this.peers;
-        const { only, signal, order } = options;
+        const { only, signal, parallel, order } = options;
 
         try {
             const about =
@@ -335,7 +337,7 @@ export class CodeActionsFeature {
                 triggerKind
             };
 
-            const entries = actionsOf(await this.language.service.codeActions(uri, range, context, { signal }), order);
+            const entries = actionsOf(await this.language.service.codeActions(uri, range, context, { signal, parallel }), order);
 
             // A server may answer with more than the kinds asked for.
             return only ? entries.filter((entry) => only.some((kind) => isKindOf(entry.action.kind, kind))) : entries;
@@ -368,7 +370,7 @@ export class CodeActionsFeature {
         const onLine = fixableOnLine(all, range.start.line).slice(0, LINE_PROBLEMS);
 
         const fixes = await Promise.all(
-            onLine.map((diagnostic) => this.request(diagnostic.range, triggerKind, { only: ['quickfix'], signal, about: [diagnostic] }))
+            onLine.map((diagnostic) => this.request(diagnostic.range, triggerKind, { only: ['quickfix'], signal, parallel: true, about: [diagnostic] }))
         );
 
         return mergeEntries([entries, ...fixes.map((list) => list ?? [])]);
