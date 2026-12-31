@@ -103,6 +103,35 @@ describe('the glow', () => {
         expect(off).toBe(light);
         expect(off.dataset.off).toBe('true');
     });
+
+    test('fades from one color to the next through a light of each, and drops the old one', async () => {
+        const lights = (workspace: HTMLElement) => [...workspace.querySelector('.ade-workspace-glow')!.querySelectorAll<HTMLElement>('.ade-workspace-light')];
+        const colors = (workspace: HTMLElement) => lights(workspace).map((light) => [light.style.getPropertyValue('--workspace-glow'), light.dataset.leaving]);
+
+        expect(colors(await drawGlow('red', FRAME))).toEqual([['red', undefined]]);
+
+        const workspace = await drawGlow('blue', FRAME);
+
+        expect(colors(workspace)).toEqual([
+            ['red', 'true'],
+            ['blue', undefined]
+        ]);
+
+        const ended = Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'opacity' });
+
+        await act(async () => lights(workspace)[0]!.dispatchEvent(ended));
+
+        expect(colors(workspace)).toEqual([['blue', undefined]]);
+        expect(colors(await drawGlow(null, FRAME))).toEqual([['blue', undefined]]);
+    });
+
+    test('never holds more than three lights, also where no fade runs', async () => {
+        for (const color of ['red', 'blue', 'green', 'yellow', 'purple']) {
+            await drawGlow(color, FRAME);
+        }
+
+        expect(document.querySelector('.ade-workspace-glow')!.querySelectorAll('.ade-workspace-light')).toHaveLength(3);
+    });
 });
 
 describe('the grain of the glow', () => {

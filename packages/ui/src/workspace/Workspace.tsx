@@ -69,7 +69,23 @@ interface WorkspaceGlowProps {
     grain: 'glow' | 'workspace';
 }
 
+interface WorkspaceLight {
+    id: number;
+    color: string;
+}
+
+/* The light that is there and the ones still fading out. A light whose fade never ran leaves no event, so the count is capped. */
+const MAX_LIGHTS = 3;
+
 function WorkspaceGlow({ color, strength, grain }: WorkspaceGlowProps) {
+    const [lights, setLights] = useState<readonly WorkspaceLight[]>(() => (color === null ? [] : [{ id: 0, color }]));
+    const current = lights.at(-1);
+
+    // Without a color the last light stays, since the whole glow fades out around it.
+    if (color !== null && color !== current?.color) {
+        setLights([...lights, { id: (current?.id ?? 0) + 1, color }].slice(-MAX_LIGHTS));
+    }
+
     return (
         <span
             aria-hidden
@@ -77,7 +93,22 @@ function WorkspaceGlow({ color, strength, grain }: WorkspaceGlowProps) {
             data-off={color === null || undefined}
             data-grain={grain}
             style={{ '--workspace-glow': color ?? undefined, '--workspace-glow-strength': strength } as CSSProperties}
-        />
+        >
+            {lights.map((light) => (
+                <span
+                    key={light.id}
+                    className="ade-workspace-light"
+                    data-later={light.id > 0 || undefined}
+                    data-leaving={light !== current || undefined}
+                    style={{ '--workspace-glow': light.color } as CSSProperties}
+                    onTransitionEnd={(event) => {
+                        if (light !== current && event.propertyName === 'opacity') {
+                            setLights((held) => held.filter((other) => other.id !== light.id));
+                        }
+                    }}
+                />
+            ))}
+        </span>
     );
 }
 

@@ -136,7 +136,7 @@ The title bar, the rails and the status bar share the well, with no line between
 ```
 
 - `glowStrength` goes from 0 to 1 and is 0.5 by default. It scales the light and its grain together.
-- Another color or strength fades in, and `null` fades the light out. Under reduced motion they change at once.
+- Another color or strength fades in, and `null` fades the light out. Under reduced motion they change at once. A fade to another color runs on while the page is busy.
 - With a color or `null`, the lines, the hover and the pressed step of the buttons on the rails are layers the light shines through, and so is the sheet's hairline, which looks the same on the bare well.
 - A sidebar with `sidebarPlacement="outside"` stands on the light as well: it gets the same layers and its `--surface` is transparent. A `SlidingColumn` in it takes `edge={false}` and no `gap`, since the sheet's edge is the line beside it.
 - Leave `glow` out and the workspace draws none of this.
