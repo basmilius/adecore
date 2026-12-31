@@ -69,7 +69,7 @@ function UpdateNotice() {
 
 ## Who decides to download
 
-The page owns the preference. Nothing downloads and no timer runs until the page calls `configure`. From then on the updater checks once an hour. `configure` itself checks nothing, so the page calls `check()` when it wants an answer at once. Only `true` turns downloading on; anything else leaves the download to `download()`. Pass `setInterval` to drive the timer from a test. The updater skips a check while a check or download runs and once a build is ready.
+The page owns the preference. Nothing downloads and no timer runs until the page calls `configure`. From then on the updater checks once an hour. `configure` itself checks nothing, so the page calls `check()` when it wants an answer at once. Only `true` turns downloading on; anything else leaves the download to `download()`. Pass `setInterval` and `setTimeout` to drive the timers from a test. The updater skips a check while a check or download runs and once a build is ready.
 
 `beforeCheck` runs right before each check, for example to refresh release notes.
 
@@ -91,5 +91,7 @@ With `silentInstall`, an install on Windows shows none of the installer's window
 ## Errors
 
 electron-updater puts the whole HTTP exchange, cookies included, in the message of a failed check. The state carries only `errorCode` and `error`, the first line of the message cut at 200 characters (or `null`). The shell sends no sentence of its own, so the page words the code in the person's language. `errorCode` is an `UpdateErrorCode`. `no-feed` is a 404 on the feed: no release is published yet, or the repository is private. Anything else is `failed`. Failures also go to `log`, `console.error` by default.
+
+GitHub lists a tag in its feed while the release is still a draft, so a check during a build finds a version without its `latest*.yml`. That is not an error at first. The state goes back to `current`, or to `available` when an earlier check found a version, and the updater checks again after 10 minutes. When the file is still missing after three of those retries, the state becomes `error`.
 
 `createUpdater` takes `UpdaterOptions` and returns an `Updater`. `UpdateState` and `UpdateErrorCode` come from `@adecore/shell/bridge`.

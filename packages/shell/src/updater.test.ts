@@ -48,6 +48,7 @@ function setup(packaged = true) {
     const fake = fakeUpdater();
     const published: UpdateState[] = [];
     const intervals: { run: () => void; ms: number }[] = [];
+    const timeouts: { run: () => void; ms: number }[] = [];
     const logged: string[] = [];
     let beforeChecks = 0;
 
@@ -58,10 +59,11 @@ function setup(packaged = true) {
         publish: (state) => void published.push(state),
         beforeCheck: () => void beforeChecks++,
         log: (message) => void logged.push(message),
-        setInterval: (run, ms) => intervals.push({ run, ms })
+        setInterval: (run, ms) => intervals.push({ run, ms }),
+        setTimeout: (run, ms) => timeouts.push({ run, ms })
     });
 
-    return { ...fake, updater, published, intervals, logged, beforeChecks: () => beforeChecks };
+    return { ...fake, updater, published, intervals, timeouts, logged, beforeChecks: () => beforeChecks };
 }
 
 describe('createUpdater', () => {
@@ -123,6 +125,66 @@ describe('createUpdater', () => {
         expect(updater.state()).toMatchObject({ status: 'error', error: '404 Not Found', errorCode: 'no-feed' });
         emit('checking-for-update');
         expect(updater.state()).toMatchObject({ status: 'checking', error: null, errorCode: null });
+    });
+
+    describe('a release that is still being built', () => {
+        const started = () => {
+            const rig = setup();
+            rig.updater.start();
+
+            return {
+                ...rig,
+                unfinished: () => {
+                    rig.emit('checking-for-update');
+                    rig.emit('error', Object.assign(new Error('Cannot find latest-mac.yml'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' }));
+                }
+            };
+        };
+
+        test('is no error, and is checked again after ten minutes', () => {
+            const { updater, unfinished, timeouts, calls } = started();
+            unfinished();
+            expect(updater.state()).toMatchObject({ status: 'current', error: null, errorCode: null });
+            expect(timeouts.map((timeout) => timeout.ms)).toEqual([600_000]);
+            timeouts[0]!.run();
+            expect(calls).toEqual(['check']);
+        });
+
+        test('keeps offering the version found before', () => {
+            const { updater, emit, unfinished } = started();
+            emit('update-available', { version: '1.1.0' });
+            unfinished();
+            expect(updater.state()).toMatchObject({ status: 'available', version: '1.1.0' });
+        });
+
+        test('a check by hand uses up no retry', () => {
+            const { updater, unfinished, timeouts } = started();
+
+            for (let i = 0; i < 5; i++) {
+                unfinished();
+            }
+
+            expect(timeouts).toHaveLength(1);
+            expect(updater.state().status).toBe('current');
+        });
+
+        test('becomes an error after three retries, until a check succeeds', () => {
+            const { updater, emit, unfinished, timeouts } = started();
+            unfinished();
+
+            for (let i = 0; i < 3; i++) {
+                expect(updater.state().status).toBe('current');
+                timeouts[i]!.run();
+                unfinished();
+            }
+
+            expect(updater.state()).toMatchObject({ status: 'error', error: 'Cannot find latest-mac.yml', errorCode: 'failed' });
+            expect(timeouts).toHaveLength(3);
+            emit('update-not-available');
+            unfinished();
+            expect(updater.state().status).toBe('current');
+            expect(timeouts).toHaveLength(4);
+        });
     });
 
     test('the first preference starts the hourly check, and a second one starts no second timer', async () => {
