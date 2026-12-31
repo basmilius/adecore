@@ -299,4 +299,78 @@ describe('a scroll area in a window', () => {
         expect(firstWrite).toBeGreaterThan(0);
         expect(lastRead).toBeLessThan(firstWrite);
     });
+
+    /* Counts how often a size is read after the page changed, which is when a browser lays it out again. */
+    const countLayouts = (box: Box): { readonly count: number; restore(): void } => {
+        const { prototype } = HTMLElement;
+        const { toggleAttribute, setAttribute } = prototype;
+        const kept = Object.keys(box).map((key) => [key, Object.getOwnPropertyDescriptor(prototype, key)] as const);
+        let changed = true;
+        let count = 0;
+
+        for (const [key, value] of Object.entries(box)) {
+            Object.defineProperty(prototype, key, {
+                configurable: true,
+                get: () => {
+                    count += changed ? 1 : 0;
+                    changed = false;
+
+                    return value;
+                }
+            });
+        }
+
+        prototype.toggleAttribute = function (...args) {
+            changed = true;
+
+            return toggleAttribute.apply(this, args);
+        };
+
+        prototype.setAttribute = function (...args) {
+            changed = true;
+            setAttribute.apply(this, args);
+        };
+
+        return {
+            get count() {
+                return count;
+            },
+            restore: () => {
+                Object.assign(prototype, { toggleAttribute, setAttribute });
+
+                for (const [key, descriptor] of kept) {
+                    if (descriptor === undefined) {
+                        delete (prototype as unknown as Record<string, unknown>)[key];
+                    } else {
+                        Object.defineProperty(prototype, key, descriptor);
+                    }
+                }
+            }
+        };
+    };
+
+    test.each([
+        ['y', 1],
+        ['both', 2]
+    ] as const)('60 areas along %s that open together cost %i layout, with every thumb in place', async (axis, expected) => {
+        const layouts = countLayouts({ clientWidth: 200, clientHeight: 400, scrollWidth: 800, scrollHeight: 1600 });
+
+        try {
+            await render(
+                <>
+                    {Array.from({ length: 60 }, (_, index) => (
+                        <ScrollArea key={index} axis={axis}>
+                            content
+                        </ScrollArea>
+                    ))}
+                </>
+            );
+
+            const thumbs = [...container.querySelectorAll<HTMLElement>('[data-orientation=vertical][data-overflow] > .ade-scrollbar-thumb')];
+            expect(thumbs.map((thumb) => thumb.style.height)).toEqual(Array.from({ length: 60 }, () => '100px'));
+            expect(layouts.count).toBe(expected);
+        } finally {
+            layouts.restore();
+        }
+    });
 });

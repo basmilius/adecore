@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type ReactElement } from 'react';
+import { forgetMeasure, measureNow, measureSoon, type Write } from './measure-together.ts';
 import { overflows, pageToward, scrollAfterDrag, thumbOf, type ScrollMetrics } from './scrollbar-geometry.ts';
 
 export type ScrollAreaAxis = 'y' | 'x' | 'both';
@@ -88,48 +89,43 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
             }
         };
 
-        const layout = (): void => {
-            const measurements = bars.map((bar) => {
-                const view = bar.vertical ? viewport.clientHeight : viewport.clientWidth;
-                const content = bar.vertical ? viewport.scrollHeight : viewport.scrollWidth;
-                const position = bar.vertical ? viewport.scrollTop : viewport.scrollLeft;
+        const measure = (): Write => {
+            // A bar without anything to scroll is hidden and still laid out, so its track is read here and not after a write.
+            const measurements = bars.map((bar) => ({ bar, metrics: metricsOf(bar), position: positionOf(bar) }));
 
-                return { bar, view, content, position, overflowing: overflows(view, content) };
-            });
+            return () => write(measurements);
+        };
 
-            const corner = measurements.length === 2 && measurements.every((entry) => entry.overflowing);
+        const write = (measurements: readonly { bar: Bar; metrics: ScrollMetrics; position: number }[]): (() => Write) | null => {
+            const overflowing = measurements.map(({ metrics }) => overflows(metrics.view, metrics.content));
+            const corner = measurements.length === 2 && overflowing.every(Boolean);
+            let cornerChanged = false;
 
-            for (const { bar, overflowing } of measurements) {
-                if (bar.overflowing !== overflowing) {
-                    bar.overflowing = overflowing;
-                    bar.element.toggleAttribute('data-overflow', overflowing);
-                    viewport.toggleAttribute(overflowAttributeOf(bar), overflowing);
+            for (const [index, { bar }] of measurements.entries()) {
+                if (bar.overflowing !== overflowing[index]) {
+                    bar.overflowing = overflowing[index]!;
+                    bar.element.toggleAttribute('data-overflow', bar.overflowing);
+                    viewport.toggleAttribute(overflowAttributeOf(bar), bar.overflowing);
                 }
 
                 if (bar.corner !== corner) {
                     bar.corner = corner;
                     bar.element.toggleAttribute('data-corner', corner);
+                    cornerChanged = true;
                 }
             }
 
-            // Read every overflowing track before writing any thumb, so two bars never interleave reads and writes.
-            const thumbs = measurements.map(({ bar, view, content, position, overflowing }) => {
-                if (!overflowing) {
-                    return null;
-                }
+            if (cornerChanged && overflowing.includes(true)) {
+                // The corner makes both tracks shorter or longer.
+                return measure;
+            }
 
-                const track = bar.vertical ? bar.element.clientHeight : bar.element.clientWidth;
-
-                return thumbOf({ track, view, content }, position);
-            });
-
-            for (let i = 0; i < measurements.length; i++) {
-                const { bar } = measurements[i]!;
-                const thumb = thumbs[i];
-
-                if (!thumb) {
+            for (const { bar, metrics, position } of measurements) {
+                if (!bar.overflowing) {
                     continue;
                 }
+
+                const thumb = thumbOf(metrics, position);
 
                 if (bar.size !== thumb.size) {
                     bar.size = thumb.size;
@@ -146,7 +142,11 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
                     bar.thumb.style.translate = bar.vertical ? `0 ${thumb.offset}px` : `${thumb.offset}px 0`;
                 }
             }
+
+            return null;
         };
+
+        const layout = (): void => measureNow([measure]);
 
         const linger = (): void => {
             lingering = true;
@@ -278,7 +278,7 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
                 ? null
                 : new MutationObserver(() => {
                       observeContent();
-                      layout();
+                      measureSoon(measure);
                   });
 
         // Text right in the scroller, as in a `<pre>`, grows without resizing anything an observer sees.
@@ -297,9 +297,12 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
         observeContent();
         viewport.setAttribute(OVERLAY_ATTRIBUTE, '');
         viewport.addEventListener('scroll', onScroll, { passive: true });
-        layout();
+        // Areas that open together measure together; that is still before the frame they show in.
+        measureSoon(measure);
 
         return () => {
+            forgetMeasure(measure);
+
             for (const release of pressHandlers) {
                 release();
             }
