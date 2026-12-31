@@ -26,6 +26,7 @@ import {
     splitGeometry,
     splitSideAt,
     tabGapAt,
+    type SplitCorners,
     type SplitDivider,
     type SplitEdges,
     type SplitMinimum,
@@ -422,17 +423,19 @@ export function SplitView({
 
     const visible = new Map(geometry.panes.map((pane) => [pane.pane.id, pane]));
 
-    const radius = (rect: SplitRect): string => paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0, sheetCorners);
+    // Without the sheet's corners, which the workspace draws over the panes: Chromium gives every layer under a rounded clip a mask as large as the pane.
+    const radius = (rect: SplitRect, corners?: SplitCorners): string =>
+        paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0, corners);
 
     // A header squares off the top corners of the body under it.
-    const bodyRadius = (rect: SplitRect, header: number): string => {
-        const corners = radius(rect).split(' ');
+    const bodyRadius = (rect: SplitRect, header: number, corners?: SplitCorners): string => {
+        const radii = radius(rect, corners).split(' ');
 
         if (header > 0) {
-            corners[0] = corners[1] = '0px';
+            radii[0] = radii[1] = '0px';
         }
 
-        return corners.join(' ');
+        return radii.join(' ');
     };
 
     const bounds: SplitViewBounds[] = panes.flatMap((pane) => {
@@ -448,7 +451,8 @@ export function SplitView({
               }
             : { x: 0, y: 0, width: 0, height: 0 };
 
-        const borderRadius = rect ? bodyRadius(rect, header) : '0px 0px 0px 0px';
+        // A native view lies over the corners the workspace draws, so it rounds its own.
+        const borderRadius = rect ? bodyRadius(rect, header, sheetCorners) : '0px 0px 0px 0px';
 
         return pane.views.map((viewId) => ({ viewId, paneId: pane.id, active: !!rect && pane.active === viewId, rect: body, borderRadius }));
     });

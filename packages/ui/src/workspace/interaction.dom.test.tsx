@@ -6,7 +6,7 @@ import { ContextMenu } from '../index.ts';
 import { UIProvider } from '../UIProvider.tsx';
 import type { WorkspaceLayout } from './context.ts';
 import { createSplitLayout, splitPanes, updateSplitLayout, type SplitBranch, type SplitCommand, type SplitLayout } from './model.ts';
-import { SplitView } from './SplitView.tsx';
+import { SplitView, type SplitViewBounds } from './SplitView.tsx';
 import { DocumentTab, TabStrip } from './TabStrip.tsx';
 import { Workspace } from './Workspace.tsx';
 
@@ -283,6 +283,30 @@ describe('workspace interaction', () => {
         expect(container.querySelector('input[aria-label="draft-two"]')).toBe(editor);
         expect(mounts).toBe(6);
         expect(unmounts).toBe(0);
+    });
+
+    test('leaves the sheet corners to the workspace, and reports them for a native view', async () => {
+        let bounds: readonly SplitViewBounds[] = [];
+
+        await mount(
+            <Workspace rails={{ top: 'Title', right: 'Tools' }} sidebar="Sidebar" sidebarPlacement="outside">
+                <SplitView
+                    value={createSplitLayout(['a'])}
+                    onValueChange={() => {}}
+                    renderView={(id) => id}
+                    showTabs={false}
+                    onViewBoundsChange={(next) => {
+                        bounds = next;
+                    }}
+                />
+            </Workspace>
+        );
+
+        const pane = container.querySelector<HTMLElement>('[data-split-pane]')!;
+        const content = container.querySelector<HTMLElement>('.ade-split-content')!;
+
+        expect([pane.style.borderRadius, content.style.borderRadius]).toEqual(['0px', '0px']);
+        expect(bounds.map((view) => view.borderRadius)).toEqual(['12px 12px 0px 0px']);
     });
 
     test('renders once for a drop zone however often the pointer moves inside it', async () => {
