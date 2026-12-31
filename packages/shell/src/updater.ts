@@ -5,6 +5,15 @@ import type { UpdateErrorCode, UpdateState } from './bridge/update.ts';
 const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
 
 /*
+ * GitHub lists a tag in its feed while the release is still a draft, so a check during the build finds
+ * a version without its `latest*.yml`. Three retries outlast a build of half an hour; a file missing
+ * after that is a broken release.
+ */
+const MISSING_FEED_FILE = 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND';
+const UNFINISHED_RETRY_MS = 10 * 60 * 1000;
+const UNFINISHED_RETRIES = 3;
+
+/*
  * electron-updater puts the whole HTTP exchange in the message of a failed check: every response
  * header, the session cookie among them. Only the first line travels. The words are the page's, in
  * the person's language, so the shell sends a code beside that line and no sentence of its own.
@@ -41,6 +50,7 @@ export interface UpdaterOptions {
     silentInstall?: boolean;
     log?: (message: string, error: unknown) => void;
     setInterval?: (run: () => void, ms: number) => unknown;
+    setTimeout?: (run: () => void, ms: number) => unknown;
 }
 
 /*
@@ -50,6 +60,7 @@ export interface UpdaterOptions {
 export function createUpdater(options: UpdaterOptions) {
     const log = options.log ?? ((message, error) => console.error(message, error));
     const every = options.setInterval ?? ((run, ms) => setInterval(run, ms));
+    const after = options.setTimeout ?? ((run, ms) => setTimeout(run, ms));
     let state: UpdateState = { status: 'unsupported', currentVersion: options.currentVersion };
     let updater: AppUpdater | null = null;
     let timer: unknown = null;
@@ -58,6 +69,8 @@ export function createUpdater(options: UpdaterOptions) {
     // What stops the download a check offered, also one it started by itself.
     let download: UpdateCheckResult['cancellationToken'] | null = null;
     let checkAgain = false;
+    let retries = 0;
+    let retryPending = false;
 
     const setState = (patch: Partial<UpdateState>): void => {
         state = { ...state, ...patch };
@@ -115,6 +128,27 @@ export function createUpdater(options: UpdaterOptions) {
         }
     };
 
+    /* False once the retries are used up, so a release that stays incomplete ends as an error. */
+    const retryUnfinished = (): boolean => {
+        if (retryPending) {
+            return true;
+        }
+
+        if (retries >= UNFINISHED_RETRIES) {
+            return false;
+        }
+
+        retries++;
+        retryPending = true;
+
+        after(() => {
+            retryPending = false;
+            void check();
+        }, UNFINISHED_RETRY_MS);
+
+        return true;
+    };
+
     return {
         state: (): UpdateState => state,
 
@@ -135,6 +169,8 @@ export function createUpdater(options: UpdaterOptions) {
                 loaded.on('checking-for-update', () => setState({ status: 'checking', error: null, errorCode: null }));
 
                 loaded.on('update-available', (info) => {
+                    retries = 0;
+
                     if (refused(info.version)) {
                         discard();
 
@@ -144,7 +180,10 @@ export function createUpdater(options: UpdaterOptions) {
                     setState({ status: 'available', version: info.version, error: null, errorCode: null });
                 });
 
-                loaded.on('update-not-available', () => setState({ status: 'current', version: undefined, error: null, errorCode: null }));
+                loaded.on('update-not-available', () => {
+                    retries = 0;
+                    setState({ status: 'current', version: undefined, error: null, errorCode: null });
+                });
 
                 loaded.on('download-progress', (progress) => {
                     // What is left of a download `discard` stopped, which has no version to tell it by.
@@ -165,8 +204,16 @@ export function createUpdater(options: UpdaterOptions) {
                     setState({ status: 'ready', version: info.version, percent: 100 });
                 });
 
-                loaded.on('error', (e) => {
+                loaded.on('error', (e: NodeJS.ErrnoException) => {
                     installFailed();
+
+                    if (e.code === MISSING_FEED_FILE && retryUnfinished()) {
+                        // A version an earlier check found can still be downloaded.
+                        setState({ status: state.version === undefined ? 'current' : 'available', error: null, errorCode: null });
+
+                        return;
+                    }
+
                     const { code, detail } = describeUpdateError(e.message);
                     setState({ status: 'error', error: detail, errorCode: code });
                 });
