@@ -86,7 +86,7 @@ export interface TableStructure {
     readonly checks?: readonly CheckInfo[];
     /* Left out on a view. */
     readonly triggers?: readonly TriggerInfo[];
-    /* The `CREATE` statement as the server writes it. */
+    /* The `CREATE` statement as the server writes it; `null` when it would not show it, or when `structures` left it out. */
     readonly ddl: string | null;
 }
 

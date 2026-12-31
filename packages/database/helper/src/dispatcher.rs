@@ -495,6 +495,7 @@ async fn run_call(engine: &mut Engine, call: Call, cancelled: Arc<AtomicBool>) -
         Call::Schemas(_) => to_json(engine.schemas().await?),
         Call::Tables(params) => to_json(engine.tables(params).await?),
         Call::Structure(params) => to_json(engine.structure(params).await?),
+        Call::Structures(params) => to_json(engine.structures(params, cancelled).await?),
         Call::Rows(params) => to_json(engine.rows(params).await?),
         Call::Count(params) => to_json(engine.count(params).await?),
         Call::Cell(params) => to_json(engine.cell(params).await?),

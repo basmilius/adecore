@@ -4,7 +4,7 @@ import type { ResultColumn, SchemaInfo, TableInfo, TableStructure } from './sche
 import type { Cell, EditValue, Value } from './values.ts';
 
 /* Raised whenever a message changes shape, so a host refuses a helper from another release. */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 export type RowKey = Readonly<Record<string, Value>>;
 
@@ -64,6 +64,12 @@ export interface DatabaseMethods {
     schemas: { params: { readonly session: string }; result: { readonly schemas: readonly SchemaInfo[] } };
     tables: { params: { readonly session: string; readonly schema: string }; result: { readonly tables: readonly TableInfo[] } };
     structure: { params: TableTarget; result: TableStructure };
+    /*
+     * The structure of every table and view of a schema, in the order of `tables`. MySQL and MariaDB read them together, so
+     * a schema of hundreds of tables takes a few round trips to the server rather than several per table. They fill `ddl`
+     * only where it says more than the rest: for a view, and for a table with a generated column. SQLite always fills it.
+     */
+    structures: { params: { readonly session: string; readonly schema: string }; result: { readonly structures: readonly TableStructure[] } };
     rows: {
         params: TableTarget & {
             readonly where?: string;

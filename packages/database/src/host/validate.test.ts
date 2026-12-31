@@ -234,6 +234,9 @@ describe('execute, cancel and the session methods', () => {
         expect(rejection(request('schemas', {}))).toContain('"session"');
         expect(rejection(request('tables', { session: 's' }))).toContain('"schema"');
         expect(parseRequest(request('tables', { session: 's', schema: 'main' })).ok).toBe(true);
+        expect(rejection(request('structures', { session: 's' }))).toContain('"schema"');
+        expect(rejection(request('structures', { session: 's', schema: 'main', table: 'users' }))).toContain('"table"');
+        expect(parseRequest(request('structures', { session: 's', schema: 'main' })).ok).toBe(true);
     });
 });
 

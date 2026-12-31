@@ -19,6 +19,7 @@ import {
     type ServerInfo,
     type StatementResult,
     type TableKind,
+    type TableStructure,
     type TriggerInfo,
     type Value
 } from '../protocol/index.ts';
@@ -138,6 +139,22 @@ function findTable(session: Session, schema: string, name: string): Table {
     }
 
     return table;
+}
+
+function structureOf(table: Table, schema: string, name: string): TableStructure {
+    return {
+        schema,
+        name,
+        kind: table.kind,
+        columns: table.columns,
+        primaryKey: table.primaryKey,
+        rowKey: rowKeyOf(table),
+        indexes: table.indexes,
+        foreignKeys: table.foreignKeys,
+        ...(table.checks === undefined ? {} : { checks: table.checks }),
+        ...(table.triggers === undefined ? {} : { triggers: table.triggers }),
+        ddl: table.ddl
+    };
 }
 
 function rowKeyOf(table: Table): string[] | null {
@@ -449,23 +466,10 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
 
             return { tables: [...tables].map(([name, table]) => ({ name, kind: table.kind, rowEstimate: table.rows.length, comment: null })) };
         },
-        structure: ({ session, schema, table: name }) => {
-            const table = findTable(sessionOf(session), schema, name);
-
-            return {
-                schema,
-                name,
-                kind: table.kind,
-                columns: table.columns,
-                primaryKey: table.primaryKey,
-                rowKey: rowKeyOf(table),
-                indexes: table.indexes,
-                foreignKeys: table.foreignKeys,
-                ...(table.checks === undefined ? {} : { checks: table.checks }),
-                ...(table.triggers === undefined ? {} : { triggers: table.triggers }),
-                ddl: table.ddl
-            };
-        },
+        structure: ({ session, schema, table: name }) => structureOf(findTable(sessionOf(session), schema, name), schema, name),
+        structures: ({ session, schema }) => ({
+            structures: [...findSchema(sessionOf(session), schema)].map(([name, table]) => structureOf(table, schema, name))
+        }),
         rows: ({ session, schema, table: name, offset, limit, cellLimit, maxBytes }) => {
             const table = findTable(sessionOf(session), schema, name);
 

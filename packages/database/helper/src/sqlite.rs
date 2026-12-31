@@ -148,6 +148,10 @@ impl SqliteEngine {
         self.run(move |connection| table_structure(connection, &schema, &table)).await
     }
 
+    pub async fn structures(&self, schema: String, cancelled: Arc<AtomicBool>) -> Result<StructuresResult> {
+        self.run(move |connection| schema_structures(connection, &schema, &cancelled)).await
+    }
+
     pub async fn rows(&self, params: RowsParams) -> Result<RowsResult> {
         self.run(move |connection| read_rows(connection, &params)).await
     }
@@ -358,6 +362,22 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
             .transpose()?,
         ddl,
     })
+}
+
+fn schema_structures(connection: &Connection, schema: &str, cancelled: &AtomicBool) -> Result<StructuresResult> {
+    let structures = list_tables(connection, schema)?
+        .tables
+        .iter()
+        .map(|table| {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
+            table_structure(connection, schema, &table.name)
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(StructuresResult { structures })
 }
 
 /// The `hidden` of `table_xinfo` is 2 for a virtual and 3 for a stored generated column.

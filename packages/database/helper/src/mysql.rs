@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::mem::take;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -534,6 +536,243 @@ fn is_generated(extra: &str) -> bool {
     lower.contains("virtual") || lower.contains("stored generated") || lower.contains("persistent")
 }
 
+/// The place of `TABLE_NAME` in the rows of the view it belongs to.
+const COLUMNS_TABLE: usize = 7;
+const INDEXES_TABLE: usize = 3;
+const CHECKS_TABLE: usize = 2;
+const TRIGGERS_TABLE: usize = 3;
+
+/// Finds the table a row of `information_schema` belongs to. A server that ignores the case of a table name can write it
+/// differently in one view than in another, so a name that no table has exactly goes to the one that only differs in case.
+struct TablePlaces {
+    exact: HashMap<String, usize>,
+
+    /// `None` where several tables differ only in case.
+    folded: HashMap<String, Option<usize>>,
+}
+
+impl TablePlaces {
+    fn new(tables: &[TableInfo]) -> TablePlaces {
+        let mut places = TablePlaces {
+            exact: HashMap::new(),
+            folded: HashMap::new(),
+        };
+
+        for (index, table) in tables.iter().enumerate() {
+            places.exact.insert(table.name.clone(), index);
+
+            places
+                .folded
+                .entry(table.name.to_lowercase())
+                .and_modify(|place| *place = None)
+                .or_insert(Some(index));
+        }
+
+        places
+    }
+
+    fn of(&self, name: &str) -> Option<usize> {
+        self.exact
+            .get(name)
+            .copied()
+            .or_else(|| self.folded.get(&name.to_lowercase()).copied().flatten())
+    }
+
+    /// The rows of each table in the order they came, with the table's name at `name_at` in a row.
+    fn divide(&self, rows: Vec<Row>, name_at: usize) -> Vec<Vec<Row>> {
+        let mut divided: Vec<Vec<Row>> = Vec::new();
+        divided.resize_with(self.exact.len(), Vec::new);
+
+        for row in rows {
+            if let Some(place) = text_at(&row, name_at).and_then(|name| self.of(&name)) {
+                divided[place].push(row);
+            }
+        }
+
+        divided
+    }
+}
+
+/// What `information_schema` says about one table.
+struct TableRows {
+    columns: Vec<Row>,
+    indexes: Vec<Row>,
+
+    /// `None` where the server keeps no list of its checks.
+    checks: Option<Vec<Row>>,
+
+    triggers: Vec<Row>,
+}
+
+impl TableRows {
+    /// The table without its `ddl`, which takes a query of its own.
+    fn describe(self, flavor: Flavor, schema: String, name: String, kind: TableKind, foreign_keys: Vec<ForeignKeyInfo>) -> TableStructure {
+        let columns = columns_of(flavor, &self.columns);
+        let (indexes, primary_key, unique_candidates) = indexes_of(&self.indexes);
+        let candidate_refs: Vec<&[String]> = unique_candidates.iter().map(Vec::as_slice).collect();
+        let is_view = kind == TableKind::View;
+
+        let row_key = if is_view {
+            None
+        } else {
+            pick_row_key(&columns, &primary_key, &candidate_refs)
+        };
+
+        TableStructure {
+            schema,
+            name,
+            kind,
+            columns,
+            primary_key,
+            row_key,
+            indexes,
+            foreign_keys,
+            checks: self.checks.filter(|_| !is_view).map(|rows| checks_of(&rows)),
+            triggers: (!is_view).then(|| triggers_of(&self.triggers)),
+            ddl: None,
+        }
+    }
+}
+
+/// A column of a foreign key, with the actions of the key it is part of.
+struct ForeignKeyRow {
+    row: Row,
+    on_update: Option<String>,
+    on_delete: Option<String>,
+}
+
+fn columns_of(flavor: Flavor, rows: &[Row]) -> Vec<ColumnInfo> {
+    rows.iter()
+        .map(|row| {
+            let column_type = text_at(row, 1).unwrap_or_default();
+            let extra = text_at(row, 4).unwrap_or_default();
+            let data_type = text_at(row, 6).unwrap_or_default().to_lowercase();
+
+            ColumnInfo {
+                name: text_at(row, 0).unwrap_or_default(),
+                kind: mysql_kind(&column_type),
+                column_type,
+                nullable: text_at(row, 2).is_some_and(|nullable| nullable.eq_ignore_ascii_case("YES")),
+                default_value: default_expression(flavor, text_at(row, 3), &extra, &data_type),
+                auto_increment: extra.to_lowercase().contains("auto_increment"),
+                generated: is_generated(&extra),
+                comment: text_at(row, 5).filter(|comment| !comment.is_empty()),
+            }
+        })
+        .collect()
+}
+
+fn checks_of(rows: &[Row]) -> Vec<CheckInfo> {
+    rows.iter()
+        .map(|row| CheckInfo {
+            name: text_at(row, 0),
+            expression: bare_condition(&text_at(row, 1).unwrap_or_default()).to_string(),
+        })
+        .collect()
+}
+
+fn triggers_of(rows: &[Row]) -> Vec<TriggerInfo> {
+    rows.iter()
+        .map(|row| TriggerInfo {
+            name: text_at(row, 0).unwrap_or_default(),
+            timing: text_at(row, 1).unwrap_or_default().to_uppercase(),
+            event: text_at(row, 2).unwrap_or_default().to_uppercase(),
+            sql: None,
+        })
+        .collect()
+}
+
+/// The indexes, the columns of the primary key, and those of every unique index that covers whole columns.
+fn indexes_of(rows: &[Row]) -> (Vec<IndexInfo>, Vec<String>, Vec<Vec<String>>) {
+    struct Collected {
+        name: String,
+        unique: bool,
+        columns: Vec<String>,
+        complete: bool,
+    }
+
+    let mut collected: Vec<Collected> = Vec::new();
+
+    for row in rows {
+        let name = text_at(row, 0).unwrap_or_default();
+        let column = text_at(row, 2);
+
+        if collected.last().is_none_or(|last| last.name != name) {
+            collected.push(Collected {
+                name,
+                unique: number_at(row, 1) == Some(0),
+                columns: Vec::new(),
+                complete: true,
+            });
+        }
+
+        let current = collected.last_mut().expect("an index was just pushed");
+
+        match column {
+            Some(column) => current.columns.push(column),
+            None => current.complete = false,
+        }
+    }
+
+    collected.sort_by_key(|index| index.name != "PRIMARY");
+
+    let primary_key = collected
+        .iter()
+        .find(|index| index.name == "PRIMARY")
+        .map(|index| index.columns.clone())
+        .unwrap_or_default();
+
+    let candidates = collected
+        .iter()
+        .filter(|index| index.unique && index.name != "PRIMARY" && index.complete)
+        .map(|index| index.columns.clone())
+        .collect();
+
+    let indexes = collected
+        .into_iter()
+        .map(|index| IndexInfo {
+            primary: index.name == "PRIMARY",
+            name: index.name,
+            columns: index.columns,
+            unique: index.unique,
+            sql: None,
+        })
+        .collect();
+
+    (indexes, primary_key, candidates)
+}
+
+fn foreign_keys_of(rows: &[ForeignKeyRow]) -> Vec<ForeignKeyInfo> {
+    let mut keys: Vec<ForeignKeyInfo> = Vec::new();
+
+    for ForeignKeyRow { row, on_update, on_delete } in rows {
+        let name = text_at(row, 0);
+        let column = text_at(row, 1).unwrap_or_default();
+        let referenced_column = text_at(row, 4).unwrap_or_default();
+
+        if let Some(last) = keys.last_mut()
+            && last.name == name
+        {
+            last.columns.push(column);
+            last.referenced_columns.push(referenced_column);
+
+            continue;
+        }
+
+        keys.push(ForeignKeyInfo {
+            name,
+            columns: vec![column],
+            referenced_schema: text_at(row, 2).unwrap_or_default(),
+            referenced_table: text_at(row, 3).unwrap_or_default(),
+            referenced_columns: vec![referenced_column],
+            on_update: on_update.as_deref().and_then(foreign_key_action),
+            on_delete: on_delete.as_deref().and_then(foreign_key_action),
+        });
+    }
+
+    keys
+}
+
 impl MysqlEngine {
     pub async fn open(config: &MysqlConfig) -> Result<(MysqlEngine, ServerInfo, MysqlCanceller)> {
         let mut config = config.clone();
@@ -743,191 +982,132 @@ impl MysqlEngine {
         };
 
         let kind = kind_at(&kind_row, 0);
-
-        let column_rows: Vec<Row> = self
-            .connection
-            .exec(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, DATA_TYPE \
-                 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
-                (&schema, &table),
-            )
-            .await?;
-
-        let columns: Vec<ColumnInfo> = column_rows
-            .iter()
-            .map(|row| {
-                let column_type = text_at(row, 1).unwrap_or_default();
-                let extra = text_at(row, 4).unwrap_or_default();
-                let data_type = text_at(row, 6).unwrap_or_default().to_lowercase();
-
-                ColumnInfo {
-                    name: text_at(row, 0).unwrap_or_default(),
-                    kind: mysql_kind(&column_type),
-                    column_type,
-                    nullable: text_at(row, 2).is_some_and(|nullable| nullable.eq_ignore_ascii_case("YES")),
-                    default_value: default_expression(self.flavor, text_at(row, 3), &extra, &data_type),
-                    auto_increment: extra.to_lowercase().contains("auto_increment"),
-                    generated: is_generated(&extra),
-                    comment: text_at(row, 5).filter(|comment| !comment.is_empty()),
-                }
-            })
-            .collect();
-
-        let (indexes, primary_key, unique_candidates) = self.read_indexes(&schema, &table).await?;
-        let candidate_refs: Vec<&[String]> = unique_candidates.iter().map(Vec::as_slice).collect();
-
-        let row_key = if kind == TableKind::View {
-            None
-        } else {
-            pick_row_key(&columns, &primary_key, &candidate_refs)
-        };
-
-        let foreign_keys = self.read_foreign_keys(&schema, &table).await?;
+        let columns = self.read_columns(&schema, Some(&table)).await?;
+        let indexes = self.read_indexes(&schema, Some(&table)).await?;
+        let foreign_keys = foreign_keys_of(&self.read_foreign_keys(&schema, &table).await?);
 
         let (checks, triggers) = if kind == TableKind::View {
-            (None, None)
+            (None, Vec::new())
         } else {
-            (self.read_checks(&schema, &table).await?, Some(self.read_triggers(&schema, &table).await?))
+            (self.read_checks(&schema, Some(&table)).await?, self.read_triggers(&schema, Some(&table)).await?)
         };
 
         let ddl = self.read_ddl(&schema, &table, kind).await;
 
-        Ok(TableStructure {
-            schema,
-            name: table,
-            kind,
+        let rows = TableRows {
             columns,
-            primary_key,
-            row_key,
             indexes,
-            foreign_keys,
             checks,
             triggers,
+        };
+
+        Ok(TableStructure {
             ddl,
+            ..rows.describe(self.flavor, schema, table, kind, foreign_keys)
         })
     }
 
+    /// Reads every table and view of a schema with as many queries as one of them takes, plus one per statement that
+    /// `ddl` is filled with.
+    pub async fn structures(&mut self, schema: String, cancelled: &AtomicBool) -> Result<StructuresResult> {
+        let tables = self.tables(schema.clone()).await?.tables;
+        let places = TablePlaces::new(&tables);
+        let mut columns = places.divide(self.read_columns(&schema, None).await?, COLUMNS_TABLE);
+        let mut indexes = places.divide(self.read_indexes(&schema, None).await?, INDEXES_TABLE);
+        let mut foreign_keys = self.read_all_foreign_keys(&schema, &places).await?;
+        let mut checks = self.read_checks(&schema, None).await?.map(|rows| places.divide(rows, CHECKS_TABLE));
+        let mut triggers = places.divide(self.read_triggers(&schema, None).await?, TRIGGERS_TABLE);
+        let mut structures = Vec::with_capacity(tables.len());
+
+        for (index, table) in tables.into_iter().enumerate() {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
+            let rows = TableRows {
+                columns: take(&mut columns[index]),
+                indexes: take(&mut indexes[index]),
+                checks: checks.as_mut().map(|checks| take(&mut checks[index])),
+                triggers: take(&mut triggers[index]),
+            };
+
+            let mut structure = rows.describe(self.flavor, schema.clone(), table.name, table.kind, take(&mut foreign_keys[index]));
+
+            if table.kind == TableKind::View || structure.columns.iter().any(|column| column.generated) {
+                structure.ddl = self.read_ddl(&schema, &structure.name, table.kind).await;
+            }
+
+            structures.push(structure);
+        }
+
+        Ok(StructuresResult { structures })
+    }
+
+    /// The rows of an `information_schema` view for one table of a schema, or for all of them.
+    async fn read_view(
+        &mut self,
+        select: &str,
+        table_column: &str,
+        order: &str,
+        schema: &str,
+        table: Option<&str>,
+    ) -> std::result::Result<Vec<Row>, mysql_async::Error> {
+        match table {
+            Some(table) => {
+                self.connection
+                    .exec(format!("{select} AND {table_column} = ? ORDER BY {order}"), (schema, table))
+                    .await
+            }
+            None => self.connection.exec(format!("{select} ORDER BY {order}"), (schema,)).await,
+        }
+    }
+
+    async fn read_columns(&mut self, schema: &str, table: Option<&str>) -> Result<Vec<Row>> {
+        let select = "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, DATA_TYPE, TABLE_NAME \
+                      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?";
+
+        Ok(self.read_view(select, "TABLE_NAME", "ORDINAL_POSITION", schema, table).await?)
+    }
+
+    async fn read_indexes(&mut self, schema: &str, table: Option<&str>) -> Result<Vec<Row>> {
+        let select = "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, TABLE_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ?";
+
+        Ok(self.read_view(select, "TABLE_NAME", "INDEX_NAME, SEQ_IN_INDEX", schema, table).await?)
+    }
+
     /// `None` where the server keeps no list of its checks, which MySQL before 8.0.16 does not.
-    async fn read_checks(&mut self, schema: &str, table: &str) -> Result<Option<Vec<CheckInfo>>> {
+    async fn read_checks(&mut self, schema: &str, table: Option<&str>) -> Result<Option<Vec<Row>>> {
         // A MariaDB check is named per table, a MySQL one per schema, so only MariaDB can filter the checks by table directly.
-        let sql = match self.flavor {
-            Flavor::Mariadb => {
-                "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
-                 WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME"
-            }
-            Flavor::Mysql | Flavor::Sqlite => {
-                "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM information_schema.TABLE_CONSTRAINTS t \
+        let (select, table_column, order) = match self.flavor {
+            Flavor::Mariadb => (
+                "SELECT CONSTRAINT_NAME, CHECK_CLAUSE, TABLE_NAME FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ?",
+                "TABLE_NAME",
+                "CONSTRAINT_NAME",
+            ),
+            Flavor::Mysql | Flavor::Sqlite => (
+                "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE, t.TABLE_NAME FROM information_schema.TABLE_CONSTRAINTS t \
                  JOIN information_schema.CHECK_CONSTRAINTS c ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
-                 WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? AND t.CONSTRAINT_TYPE = 'CHECK' ORDER BY c.CONSTRAINT_NAME"
-            }
+                 WHERE t.CONSTRAINT_TYPE = 'CHECK' AND t.TABLE_SCHEMA = ?",
+                "t.TABLE_NAME",
+                "c.CONSTRAINT_NAME",
+            ),
         };
 
-        let rows: Vec<Row> = match self.connection.exec(sql, (schema, table)).await {
-            Ok(rows) => rows,
-            Err(mysql_async::Error::Server(server)) if server.state == UNKNOWN_TABLE_STATE => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-
-        Ok(Some(
-            rows.iter()
-                .map(|row| CheckInfo {
-                    name: text_at(row, 0),
-                    expression: bare_condition(&text_at(row, 1).unwrap_or_default()).to_string(),
-                })
-                .collect(),
-        ))
-    }
-
-    async fn read_triggers(&mut self, schema: &str, table: &str) -> Result<Vec<TriggerInfo>> {
-        let rows: Vec<Row> = self
-            .connection
-            .exec(
-                "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION FROM information_schema.TRIGGERS \
-                 WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY TRIGGER_NAME",
-                (schema, table),
-            )
-            .await?;
-
-        Ok(rows
-            .iter()
-            .map(|row| TriggerInfo {
-                name: text_at(row, 0).unwrap_or_default(),
-                timing: text_at(row, 1).unwrap_or_default().to_uppercase(),
-                event: text_at(row, 2).unwrap_or_default().to_uppercase(),
-                sql: None,
-            })
-            .collect())
-    }
-
-    async fn read_indexes(&mut self, schema: &str, table: &str) -> Result<(Vec<IndexInfo>, Vec<String>, Vec<Vec<String>>)> {
-        let rows: Vec<Row> = self
-            .connection
-            .exec(
-                "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME FROM information_schema.STATISTICS \
-                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX",
-                (schema, table),
-            )
-            .await?;
-
-        struct Collected {
-            name: String,
-            unique: bool,
-            columns: Vec<String>,
-            complete: bool,
+        match self.read_view(select, table_column, order, schema, table).await {
+            Ok(rows) => Ok(Some(rows)),
+            Err(mysql_async::Error::Server(server)) if server.state == UNKNOWN_TABLE_STATE => Ok(None),
+            Err(error) => Err(error.into()),
         }
-
-        let mut collected: Vec<Collected> = Vec::new();
-
-        for row in &rows {
-            let name = text_at(row, 0).unwrap_or_default();
-            let column = text_at(row, 2);
-
-            if collected.last().is_none_or(|last| last.name != name) {
-                collected.push(Collected {
-                    name,
-                    unique: number_at(row, 1) == Some(0),
-                    columns: Vec::new(),
-                    complete: true,
-                });
-            }
-
-            let current = collected.last_mut().expect("an index was just pushed");
-
-            match column {
-                Some(column) => current.columns.push(column),
-                None => current.complete = false,
-            }
-        }
-
-        collected.sort_by_key(|index| index.name != "PRIMARY");
-
-        let primary_key = collected
-            .iter()
-            .find(|index| index.name == "PRIMARY")
-            .map(|index| index.columns.clone())
-            .unwrap_or_default();
-
-        let candidates = collected
-            .iter()
-            .filter(|index| index.unique && index.name != "PRIMARY" && index.complete)
-            .map(|index| index.columns.clone())
-            .collect();
-
-        let indexes = collected
-            .into_iter()
-            .map(|index| IndexInfo {
-                primary: index.name == "PRIMARY",
-                name: index.name,
-                columns: index.columns,
-                unique: index.unique,
-                sql: None,
-            })
-            .collect();
-
-        Ok((indexes, primary_key, candidates))
     }
 
-    async fn read_foreign_keys(&mut self, schema: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
+    async fn read_triggers(&mut self, schema: &str, table: Option<&str>) -> Result<Vec<Row>> {
+        let select = "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS \
+                      WHERE EVENT_OBJECT_SCHEMA = ?";
+
+        Ok(self.read_view(select, "EVENT_OBJECT_TABLE", "TRIGGER_NAME", schema, table).await?)
+    }
+
+    async fn read_foreign_keys(&mut self, schema: &str, table: &str) -> Result<Vec<ForeignKeyRow>> {
         // MariaDB opens every table on the server unless each view gets the schema and table as plain values. A join on
         // those columns as well makes its optimizer lose them again, so the two views join on the constraint name alone.
         let rows: Vec<Row> = self
@@ -943,34 +1123,62 @@ impl MysqlEngine {
             )
             .await?;
 
-        let mut keys: Vec<ForeignKeyInfo> = Vec::new();
+        Ok(rows
+            .into_iter()
+            .map(|row| ForeignKeyRow {
+                on_update: text_at(&row, 5),
+                on_delete: text_at(&row, 6),
+                row,
+            })
+            .collect())
+    }
 
-        for row in &rows {
-            let name = text_at(row, 0);
-            let column = text_at(row, 1).unwrap_or_default();
-            let referenced_column = text_at(row, 4).unwrap_or_default();
+    /// The foreign keys of every table, by its place. The two views are read apart, since joining them for a whole schema
+    /// has to compare the table as well: MariaDB names a key per table.
+    async fn read_all_foreign_keys(&mut self, schema: &str, places: &TablePlaces) -> Result<Vec<Vec<ForeignKeyInfo>>> {
+        let columns: Vec<Row> = self
+            .connection
+            .exec(
+                "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, TABLE_NAME \
+                 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION",
+                (schema,),
+            )
+            .await?;
 
-            if let Some(last) = keys.last_mut()
-                && last.name == name
-            {
-                last.columns.push(column);
-                last.referenced_columns.push(referenced_column);
+        let actions: Vec<Row> = self
+            .connection
+            .exec(
+                "SELECT CONSTRAINT_NAME, UPDATE_RULE, DELETE_RULE, TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ?",
+                (schema,),
+            )
+            .await?;
 
-                continue;
-            }
+        let actions = places.divide(actions, 3);
 
-            keys.push(ForeignKeyInfo {
-                name,
-                columns: vec![column],
-                referenced_schema: text_at(row, 2).unwrap_or_default(),
-                referenced_table: text_at(row, 3).unwrap_or_default(),
-                referenced_columns: vec![referenced_column],
-                on_update: text_at(row, 5).as_deref().and_then(foreign_key_action),
-                on_delete: text_at(row, 6).as_deref().and_then(foreign_key_action),
-            });
-        }
+        Ok(places
+            .divide(columns, 5)
+            .into_iter()
+            .zip(actions)
+            .map(|(columns, actions)| {
+                let actions: HashMap<Option<String>, &Row> = actions.iter().map(|row| (text_at(row, 0), row)).collect();
 
-        Ok(keys)
+                let rows: Vec<ForeignKeyRow> = columns
+                    .into_iter()
+                    .filter_map(|row| {
+                        let action = actions.get(&text_at(&row, 0))?;
+
+                        Some(ForeignKeyRow {
+                            on_update: text_at(action, 1),
+                            on_delete: text_at(action, 2),
+                            row,
+                        })
+                    })
+                    .collect();
+
+                foreign_keys_of(&rows)
+            })
+            .collect())
     }
 
     /// `None` when the server will not show the statement, which a lack of privileges can cause.
