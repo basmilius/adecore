@@ -1,15 +1,17 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '../events.ts';
 import { claudeTranscriptRoot } from './roots.ts';
 import { UsageService } from './usage-service.ts';
+import { UsageStore } from './usage-store.ts';
 
 const made: string[] = [];
 const originalFetch = globalThis.fetch;
 
 afterEach(async () => {
+    jest.useRealTimers();
     globalThis.fetch = originalFetch;
     await Promise.all(made.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
@@ -156,4 +158,63 @@ test('a default account without usage stays in the list while the page is held t
     expect(await listed()).toEqual(['codex_work']);
     expect(await listed(['codex'])).toEqual(['codex', 'codex_work']);
     service.stop();
+});
+
+test('the history is let go ten minutes after the last question, not while a page is open, and the next question reads it again', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'ruimte-usage-service-'));
+    made.push(home);
+    const folder = join(home, 'claude', 'projects', '-work-repo');
+    const transcript = join(folder, 's-1.jsonl');
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+        transcript,
+        `${JSON.stringify({
+            type: 'assistant',
+            timestamp: '2026-10-13T09:00:00.000Z',
+            sessionId: 's-1',
+            cwd: '/work/repo',
+            message: { id: 'msg_1', model: 'claude-opus-5', usage: { input_tokens: 1000, output_tokens: 500 } }
+        })}\n`
+    );
+
+    jest.useFakeTimers();
+    const service = new UsageService({
+        home,
+        allowPriceFetch: false,
+        roots: [claudeTranscriptRoot('claude', join(home, 'claude'))],
+        knownProjects: async () => []
+    });
+    const load = jest.spyOn(UsageStore.prototype, 'load');
+
+    const spent = async (): Promise<number | undefined> => (await service.sessions([{ provider: 'claude', sessionId: 's-1' }]))[0]?.totals.output;
+
+    try {
+        expect(await spent()).toBe(500);
+
+        jest.advanceTimersByTime(9 * 60_000);
+
+        expect(await spent()).toBe(500);
+
+        jest.advanceTimersByTime(9 * 60_000);
+
+        expect(await spent()).toBe(500);
+        expect(load).toHaveBeenCalledTimes(1);
+
+        // What only the history still knows comes back with it.
+        await rm(transcript);
+        await spent();
+        jest.advanceTimersByTime(11 * 60_000);
+
+        expect(await spent()).toBe(500);
+        expect(load).toHaveBeenCalledTimes(2);
+
+        service.follow('client');
+        jest.advanceTimersByTime(30 * 60_000);
+
+        expect(await spent()).toBe(500);
+        expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+        load.mockRestore();
+        service.stop();
+    }
 });

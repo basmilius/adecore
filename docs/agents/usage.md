@@ -4,7 +4,7 @@ The host reads what the CLIs cost from their transcripts, and how much of each p
 
 ## Summaries
 
-`UsageService` reads the CLIs' transcripts, keeps an index in the data folder, and answers `usage.summary` for a period in the viewer's time zone. `usage.subscribe` keeps it scanning while a client follows. Every cost is an estimate, and a model without a known price costs `null`. [Storage](/agents/storage#usage) covers the files it keeps.
+`UsageService` reads the CLIs' transcripts, keeps an index in the data folder, and answers `usage.summary` for a period in the viewer's time zone. `usage.subscribe` keeps it scanning while a client follows. The index leaves memory ten minutes after the last question once no client follows, and the next question reads it from disk again. Every cost is an estimate, and a model without a known price costs `null`. [Storage](/agents/storage#usage) covers the files it keeps.
 
 The scanner reads Grok's per-session `usage.json` under `$GROK_HOME/sessions/` (default `~/.grok`) without counting a turn twice. Grok's own cost (`costUsdTicks`) wins over the price table. Grok has no plan reader, so it has no limits.
 

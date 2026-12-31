@@ -92,6 +92,19 @@ export class UsageStore {
         await removeFile(join(this.dir, LEGACY_INDEX_FILE));
     }
 
+    /* Lets go of everything in memory, for a next `load` to read again. False when the disk does not have all of it, and then nothing goes. */
+    release(): boolean {
+        if (this.pending.length > 0 || this.rewriteNext || this.stateDirty) {
+            return false;
+        }
+
+        this.usage.clear();
+        this.state.clear();
+        this.folded = null;
+
+        return true;
+    }
+
     /* The same array until something changes, so a caller only reads it. */
     records(): readonly UsageRecord[] {
         if (this.folded !== null) {
