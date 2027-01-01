@@ -392,6 +392,7 @@ export default {
             openInPreview: 'Openen in preview',
             openLink: 'Link openen',
             copyLink: 'Link kopiëren',
+            copyTable: 'Tabel kopiëren',
             download: 'Downloaden'
         }
     },
@@ -838,6 +839,9 @@ export default {
         renderFailed: 'Kon deze visualisatie niet tonen'
     },
     image: {
+        copy: 'Afbeelding kopiëren',
+        copied: 'Gekopieerd',
+        copyFailed: 'Kon de afbeelding niet kopiëren',
         zoomIn: 'Inzoomen',
         zoomOut: 'Uitzoomen',
         reset: 'Herstellen',
@@ -891,6 +895,8 @@ export default {
         copyFailed: 'Kon de code niet kopiëren.',
         mermaid: {
             diagram: 'Diagram',
+            copyPng: 'Kopiëren als PNG',
+            copySvg: 'Kopiëren als SVG',
             showSource: 'Bron tonen',
             showDiagram: 'Diagram tonen',
             failed: 'Kon het diagram niet tonen. Dit is de bron.',

@@ -392,6 +392,7 @@ export default {
             openInPreview: 'Open in preview',
             openLink: 'Open link',
             copyLink: 'Copy link',
+            copyTable: 'Copy table',
             download: 'Download'
         }
     },
@@ -838,6 +839,9 @@ export default {
         renderFailed: 'Could not show this visual'
     },
     image: {
+        copy: 'Copy image',
+        copied: 'Copied',
+        copyFailed: 'Could not copy the image',
         zoomIn: 'Zoom in',
         zoomOut: 'Zoom out',
         reset: 'Reset',
@@ -891,6 +895,8 @@ export default {
         copyFailed: 'Could not copy code.',
         mermaid: {
             diagram: 'Diagram',
+            copyPng: 'Copy as PNG',
+            copySvg: 'Copy as SVG',
             showSource: 'Show source',
             showDiagram: 'Show diagram',
             failed: 'Could not show diagram. Showing its source.',

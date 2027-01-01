@@ -1,5 +1,5 @@
-import { ErrorBoundary, IconButton, ScrollArea } from '@adecore/ui';
-import { Code, Workflow } from 'lucide-react';
+import { copyText, ErrorBoundary, IconButton, ScrollArea } from '@adecore/ui';
+import { Code, Image as ImageGlyph, Workflow } from 'lucide-react';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHostCodeMode } from '../../host/host-hooks';
@@ -9,6 +9,7 @@ import { CodeBlock } from './CodeBlock';
 import {
     DIAGRAM_TOKENS,
     GROUND_TOKEN,
+    groundedSvg,
     knownLayout,
     layoutKey,
     rememberLayout,
@@ -19,6 +20,7 @@ import {
     type DiagramLayout
 } from './mermaid';
 import { watchTheme } from './theme-watch';
+import { useCopyImage } from './use-copy-image';
 
 /* `key` is the source and font a drawing or a failure is of, which the block may have moved on from. */
 type Drawing = { state: 'drawing' } | { state: 'drawn'; key: string; image: DiagramLayout } | { state: 'failed'; key: string };
@@ -76,6 +78,7 @@ function resolveColor(style: CSSStyleDeclaration, token: string, ground: string)
 }
 
 interface DiagramLook {
+    ground: string;
     colors: Record<string, string>;
     font: DiagramFont;
 }
@@ -94,7 +97,7 @@ function diagramLook(element: HTMLElement): DiagramLook {
         size: Number.parseFloat(style.fontSize) || 14
     };
 
-    return { colors, font };
+    return { ground, colors, font };
 }
 
 /* Keeps the look on screen when nothing of it changed, so a change of the root that leaves every color alone draws nothing again. */
@@ -117,6 +120,7 @@ async function layOut(id: string, source: string, font: DiagramFont): Promise<Di
 export function MermaidBlock({ code }: { code: string }) {
     const { t } = useTranslation('agent-chat');
     const streaming = useContext(CodeStreamingContext);
+    const copyImage = useCopyImage();
     const dark = useHostCodeMode() === 'dark';
     const id = `mermaid-${useId().replace(/[^\w-]/g, '')}`;
     const frame = useRef<HTMLDivElement>(null);
@@ -187,6 +191,7 @@ export function MermaidBlock({ code }: { code: string }) {
 
     const image = drawing.state === 'drawn' && look !== null ? { ...drawing.image, svg: themedSvg(drawing.image.svg, look.colors) } : null;
     const src = image === null ? null : svgDataUrl(image.svg);
+    const copied = image === null || look === null ? null : groundedSvg(image.svg, look.ground);
     const laidOut = layoutState(drawing, streaming || look === null ? null : layoutKey(code, look.font));
     const imageFailed = imageState(load, src) === 'failed';
     // The source stays while the last attempt failed, so a block does not jump to an empty frame; only the note belongs to the current source.
@@ -214,6 +219,24 @@ export function MermaidBlock({ code }: { code: string }) {
         <div ref={frame} data-diagram-state={state} aria-busy={state === 'pending' || undefined}>
             <div
                 ref={threadMenuActions([
+                    ...(showsDiagram && copied !== null
+                        ? [
+                              {
+                                  id: 'mermaid.copyPng',
+                                  group: 'copy' as const,
+                                  label: t('code.mermaid.copyPng'),
+                                  icon: ImageGlyph,
+                                  run: () => void copyImage(svgDataUrl(copied))
+                              },
+                              {
+                                  id: 'mermaid.copySvg',
+                                  group: 'copy' as const,
+                                  label: t('code.mermaid.copySvg'),
+                                  icon: Code,
+                                  run: () => void copyText(copied)
+                              }
+                          ]
+                        : []),
                     toggle !== undefined && {
                         id: 'mermaid.source',
                         group: 'view',

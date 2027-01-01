@@ -119,6 +119,11 @@ export function themedSvg(svg: string, colors: Readonly<Record<string, string>>)
     return svg.slice(0, root.index) + tag + svg.slice(root.index + root[0].length);
 }
 
+/* The drawing on a ground of its own: it has none, and light lines of a dark theme vanish where a copy lands on white. */
+export function groundedSvg(svg: string, color: string): string {
+    return svg.replace(ROOT, (root) => `${root}<rect width="100%" height="100%" fill="${attributeText(color)}"/>`);
+}
+
 export function svgDataUrl(svg: string): string {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
