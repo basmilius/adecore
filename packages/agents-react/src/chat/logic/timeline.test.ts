@@ -169,6 +169,50 @@ describe('deriveTimelineRows', () => {
         expect(expanded.map((row) => row.id)).toEqual(['u1', 'fold-t1', 'r1', 'image', 'r2', 'a1']);
     });
 
+    test('a fold names exactly the calls it hides, each once and in order', () => {
+        const items: ChatThreadItem[] = [
+            thread[0]!,
+            thread[1]!,
+            tool('r1', 'Read', {}),
+            tool('r2', 'Read', {}),
+            tool('image', 'ImageGeneration', {}),
+            tool('b1', 'Bash', { command: 'ls' }),
+            thread[5]!
+        ];
+        const callsOf = (given: Partial<Parameters<typeof deriveTimelineRows>[1]> = {}) => {
+            const fold = deriveTimelineRows(items, { ...options, ...given }).find((row) => row.kind === 'turn-fold');
+
+            return fold?.kind === 'turn-fold' ? fold.tools.map((call) => call.id) : null;
+        };
+
+        expect(callsOf()).toEqual(['r1', 'r2', 'b1']);
+        // The calls of an open group stand below it as rows too.
+        expect(callsOf({ expandedGroups: new Set(['group-r1']) })).toEqual(['r1', 'r2', 'b1']);
+        expect(callsOf({ hideTools: true })).toEqual([]);
+    });
+
+    test('a fold names the calls inside a card it hides', () => {
+        const look: ToolLook = {
+            server: 'deploy',
+            Mark: () => null,
+            describe: (name) => ({ label: name }),
+            runCard: { takes: () => true, gathers: true, Card: () => null }
+        };
+        const items: ChatThreadItem[] = [
+            thread[0]!,
+            thread[1]!,
+            tool('d1', 'mcp__deploy__build', {}),
+            tool('b1', 'Bash', { command: 'ls' }),
+            tool('d2', 'mcp__deploy__push', {}),
+            thread[5]!
+        ];
+        const open = deriveTimelineRows(items, { ...options, toolLooks: [look], expandedTurns: new Set(['t1']) });
+        const fold = open.find((row) => row.kind === 'turn-fold');
+
+        expect(open.map((row) => row.kind)).toContain('work-card');
+        expect(fold?.kind === 'turn-fold' && fold.tools.map((call) => call.id)).toEqual(['d1', 'b1', 'd2']);
+    });
+
     test('hidden tools leave a settled turn its fold and a running turn its working row', () => {
         const hidden = { ...options, hideTools: true };
         const settled = deriveTimelineRows(thread, { ...hidden, expandedTurns: new Set(['t1']) });

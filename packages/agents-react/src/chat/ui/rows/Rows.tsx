@@ -33,7 +33,7 @@ import { TurnFoldRow, WorkingRow } from './TurnHeader';
 import { VisualRow } from './VisualRow';
 import { WorkCardRow } from './WorkCardRow';
 import { WorkflowRow } from './WorkflowRow';
-import { WorkGroupRow, WorkLiveRow, WorkRow } from './WorkRows';
+import { HostToolGroup, WorkGroupRow, WorkLiveRow, WorkRow } from './WorkRows';
 
 export interface RowProps {
     row: TimelineRow;
@@ -162,16 +162,19 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
             return <SubagentBranchRow chatId={chatId} branch={row} onToggle={toggleSubagent} onOpenConversation={openConversation} />;
         case 'turn-fold':
             return (
-                <TurnFoldRow
-                    turn={row.turn}
-                    label={row.label}
-                    counts={row.counts}
-                    expanded={row.expanded}
-                    expandable={row.expandable}
-                    start={row.start}
-                    onToggle={() => toggleTurn(row.turn.id)}
-                    onOpen={openerOf(row.start?.turn, openSubagent)}
-                />
+                <>
+                    <TurnFoldRow
+                        turn={row.turn}
+                        label={row.label}
+                        counts={row.counts}
+                        expanded={row.expanded}
+                        expandable={row.expandable}
+                        start={row.start}
+                        onToggle={() => toggleTurn(row.turn.id)}
+                        onOpen={openerOf(row.start?.turn, openSubagent)}
+                    />
+                    {!row.expanded && <HostToolGroup tools={row.tools} chatId={chatId} />}
+                </>
             );
         case 'forks':
             return <ForksRow chatId={chatId} turnId={row.turnId} />;
