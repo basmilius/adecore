@@ -27,6 +27,16 @@ describe('the highlighter id of a path', () => {
         expect(lspLanguageIdOf(shikiLanguageOfPath(path))).toBe(language);
     });
 
+    test.each([
+        ['shaders/house.wgsl', 'wgsl'],
+        ['shaders/house.wesl', 'wgsl'],
+        ['shaders/sky.frag', 'glsl'],
+        ['shaders/sky.hlsl', 'hlsl'],
+        ['shaders/Sky.metal', 'cpp']
+    ])('finds the highlighter id of the shader %s', (path, language) => {
+        expect(shikiLanguageOfPath(path)).toBe(language);
+    });
+
     test('leaves the files that only a path of its own names to the host', () => {
         expect(shikiLanguageOfPath('go.mod')).toBe('text');
         expect(shikiLanguageOfPath('build.zon')).toBe('text');
