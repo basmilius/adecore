@@ -36,7 +36,7 @@ function register(ids: string, rules: Partial<LanguageRules>): void {
 }
 
 register(
-    'typescript javascript typescriptreact javascriptreact tsx jsx ts js mjs cjs mts cts java c cpp c++ csharp cs go rust rs swift kotlin kt scala dart zig groq prisma astro svelte objective-c objc glsl hlsl proto protobuf scss less jsonc json5',
+    'typescript javascript typescriptreact javascriptreact tsx jsx ts js mjs cjs mts cts java c cpp c++ csharp cs go rust rs swift kotlin kt scala dart zig groq prisma astro svelte objective-c objc glsl hlsl wgsl proto protobuf scss less jsonc json5',
     { slash: true, block: true, braced: true }
 );
 
@@ -138,5 +138,5 @@ export function startsExpressionAfter(character: string): boolean {
 
 /* The character that ends a statement in a language, or null where a line break does. */
 export function statementTerminator(language: string): ';' | null {
-    return isPlainScript(language) || /^(php|java|c|cpp|c\+\+|csharp|cs|rust|rs|dart|zig|glsl|hlsl|scala)$/i.test(language) ? ';' : null;
+    return isPlainScript(language) || /^(php|java|c|cpp|c\+\+|csharp|cs|rust|rs|dart|zig|glsl|hlsl|wgsl|scala)$/i.test(language) ? ';' : null;
 }

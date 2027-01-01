@@ -28,7 +28,22 @@ const PATH_IDS: Record<string, string> = {
     lua: 'lua',
     go: 'go',
     swift: 'swift',
-    zig: 'zig'
+    zig: 'zig',
+    wgsl: 'wgsl',
+    wesl: 'wgsl',
+    glsl: 'glsl',
+    vert: 'glsl',
+    frag: 'glsl',
+    comp: 'glsl',
+    geom: 'glsl',
+    tesc: 'glsl',
+    tese: 'glsl',
+    vsh: 'glsl',
+    fsh: 'glsl',
+    hlsl: 'hlsl',
+    fx: 'hlsl',
+    // Shiki has no Metal grammar; Metal is a dialect of C++.
+    metal: 'cpp'
 };
 
 /* The highlighter id for the code of a file we only know by its path, such as a place another file refers to. */

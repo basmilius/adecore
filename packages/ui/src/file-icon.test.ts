@@ -10,6 +10,12 @@ describe('fileIconFor', () => {
         expect(fileIconFor('logo.png')).toBe('seti-purple-image');
     });
 
+    test('gives every shader language the one shader icon', () => {
+        for (const name of ['house.wgsl', 'house.wesl', 'sky.glsl', 'sky.vert', 'sky.frag', 'sky.hlsl', 'Sky.metal']) {
+            expect(fileIconFor(name)).toBe('seti-purple-shader');
+        }
+    });
+
     test('reads the longest extension first', () => {
         expect(fileIconFor('Button.spec.ts')).toBe('seti-orange-typescript');
     });
