@@ -1,5 +1,5 @@
 import type { ChatThinkingItem, ChatToolItem } from '@adecore/agent-contracts';
-import { copyText, Icon, MiddleTruncate, ScrollArea, Spinner } from '@adecore/ui';
+import { copyText, ErrorBoundary, Icon, MiddleTruncate, ScrollArea, Spinner } from '@adecore/ui';
 import clsx from 'clsx';
 import i18next from 'i18next';
 import { Brain, Hand, SquareTerminal } from 'lucide-react';
@@ -400,6 +400,56 @@ function useCallFold(fold: CallFold | undefined): [open: boolean, setOpen: (open
     ];
 }
 
+/* Something the host draws with every line, behind a boundary, so one that throws leaves the thread standing. */
+function HostPart({ resetKey, children }: { resetKey: unknown; children: ReactNode }) {
+    const { t } = useTranslation('agent-chat');
+
+    return (
+        <ErrorBoundary label={t('timeline.cardFailed')} resetKeys={[resetKey]} compact className="relative rounded-lg">
+            {children}
+        </ErrorBoundary>
+    );
+}
+
+/* Its own component, so a host that throws is caught by the boundary around it. */
+function HostToolCallBody({ tool, chatId }: { tool: ChatToolItem; chatId: string | undefined }) {
+    return useChatHost().renderToolCall?.(tool, chatId) ?? null;
+}
+
+/* What the host draws under the line of a call, open or closed. */
+function HostToolCall({ tool, chatId }: { tool: ChatToolItem; chatId: string | undefined }) {
+    const { renderToolCall } = useChatHost();
+
+    if (renderToolCall === undefined) {
+        return null;
+    }
+
+    return (
+        <HostPart resetKey={tool}>
+            <HostToolCallBody tool={tool} chatId={chatId} />
+        </HostPart>
+    );
+}
+
+function HostToolGroupBody({ tools, chatId }: { tools: readonly ChatToolItem[]; chatId: string }) {
+    return useChatHost().renderToolGroup?.(tools, chatId) ?? null;
+}
+
+/* What the host draws under a line that hides these calls: a closed group or a folded turn. */
+export function HostToolGroup({ tools, chatId }: { tools: readonly ChatToolItem[]; chatId: string }) {
+    const { renderToolGroup } = useChatHost();
+
+    if (renderToolGroup === undefined || tools.length === 0) {
+        return null;
+    }
+
+    return (
+        <HostPart resetKey={tools}>
+            <HostToolGroupBody tools={tools} chatId={chatId} />
+        </HostPart>
+    );
+}
+
 interface WorkRowProps {
     tool: ChatToolItem;
     fold?: CallFold;
@@ -447,6 +497,7 @@ export function WorkRow({ tool, fold, chatId, nested, detail, icon, label, faile
                     <ReadImage path={image} />
                 </div>
             )}
+            <HostToolCall tool={tool} chatId={chatId} />
             {open && opens && <ToolBody tool={tool} chatId={chatId} />}
         </div>
     );
@@ -485,6 +536,7 @@ export function WorkLiveRow({ chatId, tool: derived, nested, fold }: { chatId: s
             >
                 {run === null ? <CallWords tool={tool} live /> : <LookWords run={run} chatId={chatId} live />}
             </Line>
+            <HostToolCall tool={tool} chatId={chatId} />
             {open && hasToolBody(tool) && <ToolBody tool={tool} chatId={chatId} />}
             {open && tail !== null && (
                 <ScrollArea
@@ -538,10 +590,15 @@ interface WorkGroupRowProps {
 /* A run of calls as one line, "4 files, 2 searches"; opening it lists every call. While a call runs the line says which and for how long, in the same place. */
 export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, onToggle }: WorkGroupRowProps) {
     const { t } = useTranslation('agent-chat');
+    const { toolGroupLine } = useChatHost();
     const failed = tools.filter(toolFailed).length;
     const running = tools.filter((tool) => tool.state === 'running');
     const awaiting = useAwaitsApproval(chatId, running);
     const reasoning = thought === undefined ? null : splitThought(thought.text);
+    const line = toolGroupLine?.(tools, running.length > 0) ?? null;
+    const words = line?.text ?? summary;
+    // The counts of the thread are short enough to stand whole beside other words; those of a host may be a sentence.
+    const fit = line === null ? 'shrink-0' : 'min-w-0 truncate';
     let icon = reasoning !== null ? <Icon icon={Brain} size={12} /> : look === undefined ? toolIcon(tools[0]!.name) : <look.Mark size={12} />;
 
     if (awaiting) {
@@ -570,17 +627,18 @@ export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, 
                 onToggle={onToggle}
             >
                 {reasoning === null ? (
-                    <span className={clsx('tabular-nums', running.length > 0 ? 'shrink-0' : 'min-w-0 truncate')}>{summary}</span>
+                    <span className={clsx('tabular-nums', running.length > 0 ? fit : 'min-w-0 truncate')}>{words}</span>
                 ) : (
                     <>
                         <span data-find-field="text" className={clsx('min-w-0', expanded ? 'font-medium wrap-anywhere text-text' : 'truncate')}>
                             {reasoning.title}
                         </span>
-                        <span className={clsx(LINE_QUIET, 'shrink-0 tabular-nums')}>{summary}</span>
+                        <span className={clsx(LINE_QUIET, 'tabular-nums', line === null && 'shrink-0')}>{words}</span>
                     </>
                 )}
+                {line?.detail !== undefined && <span className={clsx(LINE_QUIET, 'tabular-nums')}>{line.detail}</span>}
                 {/* Opened, the running call has a line of its own, and a title would change its length with every command. */}
-                {!expanded && reasoning === null && <RunningWords running={running} chatId={chatId} />}
+                {!expanded && reasoning === null && line === null && <RunningWords running={running} chatId={chatId} />}
             </Line>
             {expanded && reasoning !== null && reasoning.body !== '' && (
                 <div className={LINE_CHILDREN}>
@@ -589,6 +647,7 @@ export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, 
                     </div>
                 </div>
             )}
+            {!expanded && chatId !== undefined && <HostToolGroup tools={tools} chatId={chatId} />}
         </div>
     );
 }

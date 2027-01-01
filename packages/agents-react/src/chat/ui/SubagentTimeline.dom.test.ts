@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { workflowAgentRef, type ChatApprovalItem, type ChatSubagentResult } from '@adecore/agent-contracts';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ChatHostProvider, type ChatHostLayer } from '../../host/host';
 import { ChatScopeContext } from '../../scope';
 import { testScope } from '../../scope.fixture.test';
 import type { ChatTransport } from '../../transport';
@@ -59,6 +60,79 @@ test('a child transcript leaves its waiting prompts to the main composer', async
         expect(element.textContent).toContain('Reviewing the changes');
         expect(element.querySelector('.prompt-card')).toBeNull();
         expect(requests.filter((request) => request.type === 'chat.approve')).toEqual([]);
+    } finally {
+        await act(async () => {
+            root.unmount();
+        });
+
+        element.remove();
+    }
+});
+
+test('the host draws under the calls and the groups of a sub-agent too', async () => {
+    const call = (id: string): ChatSubagentResult['items'][number] => ({
+        kind: 'tool',
+        id,
+        createdAt: 0,
+        turnId: null,
+        toolUseId: id,
+        name: 'Bash',
+        input: { command: 'ls' },
+        output: 'a.txt',
+        state: 'done',
+        parentToolUseId: null
+    });
+
+    const page: ChatSubagentResult = {
+        items: [
+            call('single'),
+            { kind: 'assistant', id: 'reply', createdAt: 0, turnId: null, text: 'Two more.', streaming: false, parentToolUseId: null },
+            call('first'),
+            call('second')
+        ],
+        pending: [],
+        history: { start: 0, cursor: null },
+        source: 'claude-transcript',
+        live: false
+    };
+
+    const transport = {
+        status: 'open',
+        request: async (type: string) => (type === 'chat.subagent' ? page : {}),
+        on: () => () => {},
+        subscribeStatus: () => () => {}
+    } as ChatTransport;
+
+    const host: ChatHostLayer = {
+        renderToolCall: (tool, chatId) => createElement('i', { 'data-drawn': `${chatId} ${tool.id}` }),
+        renderToolGroup: (tools, chatId) => createElement('b', { 'data-drawn': [chatId, ...tools.map((tool) => tool.id)].join(' ') })
+    };
+
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const drawn = () => [...element.querySelectorAll('[data-drawn]')].map((part) => part.getAttribute('data-drawn'));
+
+    try {
+        await act(async () => {
+            root.render(
+                createElement(
+                    ChatHostProvider,
+                    { host },
+                    createElement(
+                        ChatScopeContext.Provider,
+                        { value: testScope('child-host-test', { transport }) },
+                        createElement(SubagentTimeline, { chatId: 'parent', toolUseId: 'task' })
+                    )
+                )
+            );
+        });
+
+        expect(drawn()).toEqual(['parent single', 'parent first second']);
+
+        await act(async () => element.querySelector<HTMLButtonElement>('[data-item-id="group-first"] button')!.click());
+
+        expect(drawn()).toEqual(['parent single', 'parent first', 'parent second']);
     } finally {
         await act(async () => {
             root.unmount();

@@ -60,6 +60,9 @@ export function Workspace() {
 | `useHidesToolCalls(scopeId, chatId)` | `false`                                          | Leave tool lines out of a thread and a subagent's work. Generated images and the turn's duration stay. |
 | `commandLooks`                     | Every shell call reads as itself                   | Programs of your own drawn as tools of their own in a thread. See [Programs as tools](/agents-react/chat/timeline#programs-as-tools). |
 | `toolLooks`                        | Every MCP call reads as its CLI names it           | MCP servers of your own whose tools are drawn as tools of their own. See [MCP servers as tools](/agents-react/chat/timeline#mcp-servers-as-tools). |
+| `renderToolCall(tool, chatId)`     | Nothing                                            | Under the line of a tool call, open or closed. See [Under tool calls](#under-tool-calls).              |
+| `renderToolGroup(tools, chatId)`   | Nothing                                            | Under a closed group of calls and a folded turn, with the calls that line hides.                       |
+| `toolGroupLine(tools, running)`    | The thread's own count, such as "4 files, 2 commands" | The line of a group of calls in your words, as `{ text, detail? }`; `null` keeps the thread's own. |
 | `useTimelineFind(options)`         | No find in a thread                                | Find in a thread: you get the rows and refs, you hand back a `TimelineFind` with the bar to draw.      |
 | `dictation`                        | `PlainTextarea`, no dictation button               | A `Textarea` for written answers, and an editor extension plus a control for the composer.             |
 | `prompts`                          | No prompts of your own                             | Approvals or questions of your own beside a chat's. See [Prompts](/agents-react/chat/prompts#prompts-of-your-own). |
@@ -166,6 +169,28 @@ function useBranchStatus(scopeId: string, chatId: string): readonly ComposerStat
 
 const CHAT_HOST: Partial<ChatHost> = { useComposerStatus: useBranchStatus };
 ```
+
+## Under tool calls
+
+`renderToolCall` and `renderToolGroup` draw in the thread without a click, such as the pictures a tool returned. `renderToolCall` draws right under the line of a call, above what the call opens to, and gets the `ChatToolItem` and the id of the chat. Closing a group or folding a turn takes the lines of its calls away, so `renderToolGroup` draws under that line instead, with exactly the calls it hides. Once a person opens it, each call draws its own again. Both also run in a subagent's conversation, with the id of the chat it belongs to.
+
+`toolGroupLine` words the line of a group, with a quiet `detail` after the text. `running` is true while one of the calls runs. The thread then leaves out the words of the running call, since your line says what happens.
+
+```tsx
+import type { ChatHost } from '@adecore/agents-react';
+
+const CHAT_HOST: Partial<ChatHost> = {
+    renderToolCall: (tool) => <Previews className="my-1 ml-6" tools={[tool]} />,
+    renderToolGroup: (tools) => <Previews className="my-1 ml-6" tools={tools} />,
+    toolGroupLine: (tools, running) =>
+        tools.every(isSketchTool) ? { text: running ? 'Sketching' : 'Made a sketch', detail: `${tools.length} steps` } : null
+};
+```
+
+- Return `null` for a call you have nothing for. What you draw spans the width of the row, so indent it yourself to line it up with the words.
+- None of the three may call a hook. Return a component that does.
+- A `WorkGroupRow` you draw yourself calls `renderToolGroup` only when it gets a `chatId`.
+- A chat that hides its tool calls draws none of this. A run drawn by a `runCard` is up to its card.
 
 ## Visuals
 

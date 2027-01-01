@@ -177,12 +177,14 @@ export type TimelineRow =
           heldBack?: boolean;
       }
     // The header of a settled turn, which folds the work under it. `start` stands in for the `turn-start` it took in.
+    // `tools` are the calls among that work, in the order of the thread; a call that stays in sight is none of them.
     | {
           kind: 'turn-fold';
           id: string;
           turn: ChatThreadTurn;
           label: string;
           counts: TurnCounts;
+          tools: ChatToolItem[];
           hiddenCount: number;
           expanded: boolean;
           expandable: boolean;

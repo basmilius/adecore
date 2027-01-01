@@ -16,9 +16,10 @@ import { ChatScopeContext } from '../../../scope';
 import { testScope } from '../../../scope.fixture.test';
 import { turnCounts } from '../../logic/timeline';
 import { FindRevealContext } from '../find-reveal';
+import { Row } from './Rows';
 import { TurnFoldRow, WorkingRow } from './TurnHeader';
 import { WorkflowRow } from './WorkflowRow';
-import { ToolBody, WorkGroupRow, WorkRow } from './WorkRows';
+import { ToolBody, WorkGroupRow, WorkLiveRow, WorkRow } from './WorkRows';
 
 const scope = testScope('work-rows-test');
 
@@ -118,6 +119,84 @@ describe('WorkGroupRow', () => {
         const document = render(createElement(WorkGroupRow, { tools, summary: 'Ran 2 commands', expanded: false, onToggle: () => undefined }));
 
         expect(document.querySelector('.text-status-error')).toBeNull();
+    });
+});
+
+describe('what the host draws with the calls', () => {
+    const host: ChatHostLayer = {
+        renderToolCall: (call, chatId) => createElement('i', { 'data-call': call.id, 'data-chat': chatId }),
+        renderToolGroup: (calls, chatId) => createElement('b', { 'data-group': calls.map((call) => call.id).join(' '), 'data-chat': chatId })
+    };
+    const worded: ChatHostLayer = {
+        toolGroupLine: (calls, running) => (running ? { text: 'Drawing shapes' } : { text: 'Drew shapes', detail: `${calls.length} steps` })
+    };
+
+    const drawn = (layer: ChatHostLayer, node: ReactNode) => render(createElement(ChatHostProvider, { host: layer }, node));
+
+    const first = tool({ command: 'ls' }, 'a.txt');
+    const second = { ...tool({ command: 'bun test' }, null), id: 'second' };
+    const busy = { ...tool({ command: 'bun run build' }, null), id: 'busy', state: 'running' as const };
+
+    const group = (tools: ChatToolItem[], expanded: boolean, chatId?: string) =>
+        createElement(WorkGroupRow, { ...(chatId === undefined ? {} : { chatId }), tools, summary: '2 commands', expanded, onToggle: () => undefined });
+
+    const fold = (tools: ChatToolItem[], expanded: boolean) => {
+        const turn: ChatTurnItem = { id: 't1', kind: 'turn', turnId: 't1', createdAt: 1000, state: 'done', endedAt: 2000, costUsd: 0 };
+        const nothing = () => undefined;
+
+        return createElement(Row, {
+            row: { kind: 'turn-fold', id: 'fold-t1', turn, label: 'Worked, 1s', counts: turnCounts(tools), tools, hiddenCount: 1, expanded, expandable: true },
+            chatId: 'chat',
+            latestCard: null,
+            toggleGroup: nothing,
+            toggleCall: nothing,
+            toggleTurn: nothing,
+            toggleSubagent: nothing,
+            openSubagent: nothing
+        });
+    };
+
+    test.each([true, false])('a call has it under its line with open %p, before what the call opens to', (open) => {
+        const call = { chatId: 'chat', fold: { open, onToggle: () => undefined } };
+
+        for (const document of [
+            drawn(host, createElement(WorkRow, { ...call, tool: first })),
+            drawn(host, createElement(WorkLiveRow, { ...call, tool: { ...first, state: 'running' as const } }))
+        ]) {
+            expect(document.querySelectorAll('[data-call="call"][data-chat="chat"]')).toHaveLength(1);
+            expect(document.querySelector('button + [data-call]')).not.toBeNull();
+            expect(document.querySelector('[data-call] + *') !== null).toBe(open);
+        }
+    });
+
+    test('a closed group and a folded turn have it with the calls they hide, and an open one has none', () => {
+        for (const line of [(expanded: boolean) => group([first, second], expanded, 'chat'), (expanded: boolean) => fold([first, second], expanded)]) {
+            expect(drawn(host, line(false)).querySelector('[data-chat="chat"]')?.getAttribute('data-group')).toBe('call second');
+            expect(drawn(host, line(true)).querySelector('[data-group]')).toBeNull();
+        }
+
+        expect(drawn(host, fold([], false)).querySelector('[data-group]')).toBeNull();
+    });
+
+    test('the host words the line of a group, and the running call is then not named beside it', () => {
+        const settled = drawn(worded, group([first, second], false)).querySelector('button')!;
+        const running = drawn(worded, group([first, busy], false)).querySelector('button')!;
+
+        expect(settled.textContent).toContain('Drew shapes');
+        expect(settled.textContent).toContain('2 steps');
+        expect(settled.textContent).not.toContain('2 commands');
+        expect(running.textContent).toContain('Drawing shapes');
+        expect(running.textContent).not.toContain('bun run build');
+    });
+
+    test('a host that hands null keeps the line of the thread, and draws nothing under it', () => {
+        const silent: ChatHostLayer = { renderToolCall: () => null, renderToolGroup: () => null, toolGroupLine: () => null };
+
+        for (const node of [group([first, busy], false, 'chat'), fold([first], false), createElement(WorkRow, { tool: first })]) {
+            expect(drawn(silent, node).toString()).toBe(render(node).toString());
+        }
+
+        expect(drawn(silent, group([first, busy], false)).documentElement.textContent).toContain('bun run build');
     });
 });
 

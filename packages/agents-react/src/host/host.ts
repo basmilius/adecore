@@ -8,6 +8,7 @@ import type {
     ChatGoalAction,
     ChatQueuedMessage,
     ChatSubagentItem,
+    ChatToolItem,
     ChatUiChoicePayload,
     ChatUiDiffPayload,
     ChatUiDiffReading,
@@ -613,6 +614,18 @@ export interface ChatHost {
 
     /* A tool call the host draws itself, under its line; null leaves it to the thread. */
     renderToolResult?(tool: { name: string; input: unknown; output: string | null; state: string }, chatId: string | undefined): ReactNode;
+
+    /* Under the line of a tool call, open or closed; null draws nothing. Runs on every draw of the row, so it calls no hooks itself. */
+    renderToolCall?(tool: ChatToolItem, chatId: string | undefined): ReactNode;
+
+    /* Under a line that hides these calls, a closed group or a folded turn; null draws nothing. Like `renderToolCall`, it calls no hooks itself. */
+    renderToolGroup?(tools: readonly ChatToolItem[], chatId: string): ReactNode;
+
+    /*
+     * The line of a group of calls in the host's words, with a quiet detail behind it; null keeps the line of the
+     * thread. `running` says a call of the group still runs, which the thread then no longer names beside the line.
+     */
+    toolGroupLine?(tools: readonly ChatToolItem[], running: boolean): { text: string; detail?: string } | null;
 
     /* Beside a message's own actions, which like them show once the reply is whole. */
     renderMessageActions?(message: { chatId: string; id: string; kind: 'user' | 'assistant'; text: string }): ReactNode;

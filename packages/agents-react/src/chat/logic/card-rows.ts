@@ -12,6 +12,19 @@ export function toolsOf(row: TimelineRow): readonly ChatToolItem[] {
     return (row.kind === 'work' || row.kind === 'work-live') && !row.nested ? [row.tool] : [];
 }
 
+/* Every call a fold over these rows takes out of sight, the ones inside a card included. */
+export function foldedToolsOf(rows: readonly TimelineRow[]): ChatToolItem[] {
+    return rows.flatMap((row): readonly ChatToolItem[] => {
+        if (row.kind === 'work-card') {
+            const between = new Map(row.between?.map(({ after, rows: inner }) => [after, inner]));
+
+            return row.items.flatMap((item) => [...(item.kind === 'tool' ? [item] : []), ...foldedToolsOf(between.get(item.id) ?? [])]);
+        }
+
+        return row.kind === 'workflow' || row.kind === 'sent' ? [row.tool] : toolsOf(row);
+    });
+}
+
 /* The row between the calls of a card that draws the item `id`; null for an item that is a call of the card or is not in it. */
 export function rowBetween(row: TimelineRow, id: string): TimelineRow | null {
     const rows = row.kind === 'work-card' ? (row.between ?? []).flatMap((entry) => entry.rows) : [];

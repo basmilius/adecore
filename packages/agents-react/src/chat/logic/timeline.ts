@@ -6,7 +6,7 @@ import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { CommandLook, ToolLook, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { Look, SubagentBranch, TimelineRow, TurnCounts, TurnStart } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
-import { toolsOf } from './card-rows';
+import { foldedToolsOf, toolsOf } from './card-rows';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
@@ -1200,7 +1200,8 @@ function deriveSettledTurn(
 
     const hidden = work.filter((row) => !visible(row));
     // With the tool lines left out, a turn that only ran tools has nothing behind its fold to open.
-    const expandable = shownRows(hidden, options).length > 0;
+    const folded = shownRows(hidden, options);
+    const expandable = folded.length > 0;
     const expanded = expandable && options.expandedTurns.has(turnId);
     const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
 
@@ -1212,6 +1213,7 @@ function deriveSettledTurn(
             turn,
             label: turnLabel(turn, chunkItems),
             counts: turnCounts(rest, options.commandLooks, options.toolLooks),
+            tools: foldedToolsOf(folded),
             hiddenCount: hidden.length,
             expanded,
             expandable
