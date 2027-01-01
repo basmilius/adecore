@@ -1,13 +1,16 @@
 import { FileIcon, Icon, ScrollArea, Tooltip } from '@adecore/ui';
 import clsx from 'clsx';
-import { Zap } from 'lucide-react';
-import { createContext, memo, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { Copy, Table2, Zap } from 'lucide-react';
+import { createContext, memo, useContext, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { MarkGlyph } from '../../agents/AgentIcon';
 import { useChatHost, type ChatHost, type FileRef, type ShellCodeBlockContext } from '../../host/host';
 import { useHostCommitLink } from '../../host/host-hooks';
+import { threadMenuActions } from '../logic/thread-menu-actions';
 import type { ReferenceToken } from '../mentions';
+import { copyTable, tableTextOf } from '../table-copy';
 import { MENTION_TONE, SKILL_TONE, TOKEN_ICON } from './chips';
 import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
@@ -28,6 +31,7 @@ import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
 import { remarkSourceChips } from './remark-source-chips';
 import { repoLink } from './repo-link';
 import { RepoChip } from './RepoChip';
+import { useCopyImage } from './use-copy-image';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 
@@ -316,14 +320,45 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
     const path = typeof src === 'string' ? localImagePath(src, cwd) : null;
 
     if (HostImage === undefined || path === null) {
-        return <DisplayImage src={src} alt={alt} />;
+        return <PlainImage src={src} alt={alt} />;
     }
 
     return <HostImage path={path} alt={alt ?? ''} />;
 }
 
 function PlainImage({ src, alt }: { src?: string; alt?: string }) {
-    return <DisplayImage src={src} alt={alt} />;
+    const { t } = useTranslation('agent-chat');
+    const copyImage = useCopyImage();
+
+    return (
+        <DisplayImage
+            ref={threadMenuActions([
+                src !== undefined && { id: 'image.copy', group: 'copy', label: t('image.copy'), icon: Copy, run: () => void copyImage(src) }
+            ])}
+            src={src}
+            alt={alt}
+        />
+    );
+}
+
+/* A table wider than the column scrolls on its own instead of pushing the thread sideways. */
+function MarkdownTable({ children }: { children?: ReactNode }) {
+    const { t } = useTranslation('agent-chat');
+    const table = useRef<HTMLTableElement>(null);
+
+    const copy = (): void => {
+        if (table.current !== null) {
+            void copyTable(tableTextOf(table.current));
+        }
+    };
+
+    return (
+        <div ref={threadMenuActions([{ id: 'table.copy', group: 'copy', label: t('timeline.menu.copyTable'), icon: Table2, run: copy }])} className="contents">
+            <ScrollArea axis="x" className="chat-table">
+                <table ref={table}>{children}</table>
+            </ScrollArea>
+        </div>
+    );
 }
 
 /*
@@ -364,14 +399,7 @@ const components = {
     code: MarkdownCode,
     a: MarkdownLink,
     img: MarkdownImage,
-    table({ children }: { children?: ReactNode }) {
-        // A table wider than the column scrolls on its own instead of pushing the thread sideways.
-        return (
-            <ScrollArea axis="x" className="chat-table">
-                <table>{children}</table>
-            </ScrollArea>
-        );
-    }
+    table: MarkdownTable
 };
 
 /* For text from outside this machine, where a path in inline code is not a file anybody meant to open here. */

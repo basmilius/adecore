@@ -68,6 +68,8 @@ Prompts in every state, for tests and demos. See [Testing](/agents-react/guide/t
 
 `imageForDisplay(blob)` decodes HEIC and HEIF into PNG for a browser display URL or canvas. Other formats keep their original blob. The decoder loads on demand and works under a CSP without `unsafe-eval`.
 
+`copyImage(source)` puts a picture on the clipboard as PNG, from a URL or a `Blob`, and returns whether it worked. Call it from a press without awaiting anything first. An SVG is drawn at twice its size. A remote URL must allow cross-origin reads.
+
 `DisplayImage` (also exported by `@adecore/agents-react/chat/ui`) adds a HEIC and HEIF fallback to native image props. Remote sources must allow cross-origin reads.
 
 `VisualPageFrame` replaces embedded HEIC and HEIF data URLs in a page with PNG data URLs before it hands the page to its sandbox. It leaves unreadable images in place so the rest of the document can open.

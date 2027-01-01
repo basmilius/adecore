@@ -121,13 +121,6 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
                   setSaving(false);
               };
 
-    const lightboxActions = (
-        <>
-            {openFile !== undefined && <IconButton icon={ExternalLink} size="sm" label={t('generatedImage.open')} onClick={openFile} />}
-            {save !== undefined && <IconButton icon={FolderDown} size="sm" label={t('generatedImage.save')} disabled={saving} onClick={() => void save()} />}
-        </>
-    );
-
     return (
         <LineCard
             icon={<Icon icon={ImageIcon} size={12} />}
@@ -149,7 +142,6 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
                         alt={attachment.name}
                         aspect={aspect}
                         className={aspect === undefined ? 'max-h-90 max-w-full object-contain' : undefined}
-                        actions={lightboxActions}
                         open={lightbox}
                         onOpenChange={setLightbox}
                         menu={[

@@ -312,6 +312,7 @@ exports[`the public API ./chat/ui exports these names 1`] = `
 exports[`the public API ./images exports these names 1`] = `
 [
   "DisplayImage",
+  "copyImage",
   "imageForDisplay",
 ]
 `;

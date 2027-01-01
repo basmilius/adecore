@@ -151,3 +151,15 @@ test('a workflow offers Stop last, and only while it runs', async () => {
     await mount(<WorkflowRow chatId="chat" tool={{ ...running, state: 'done' }} workflow={workflow} />);
     expect(await menuOn(find('Release'))).toEqual(['Copy', '---', 'Select all']);
 });
+
+test('a table in an answer copies as one', async () => {
+    await mount(<Markdown text={'| Name | Size |\n| --- | --- |\n| one | 1 |'} />);
+
+    expect(await menuOn(find('one'))).toEqual(['Copy', 'Copy table', '---', 'Select all']);
+});
+
+test('a picture from the web copies', async () => {
+    await mount(<Markdown text="![A house](https://example.com/house.png)" />);
+
+    expect(await menuOn(container!.querySelector('img')!)).toEqual(['Copy', 'Copy image', '---', 'Select all']);
+});

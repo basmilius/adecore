@@ -2,9 +2,11 @@ import type { UiProps, UiTone } from '@adecore/intelligent-ui';
 import { Button, Icon, Pill, ScrollArea } from '@adecore/ui';
 import { formatBytes, formatDuration, formatMoment, formatNumber, formatPercent, formatRounded } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, Check, CircleDashed, X, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, CircleDashed, Table2, X, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { threadMenuActions } from '../../../logic/thread-menu-actions';
+import { copyTable } from '../../../table-copy';
 import { useBlockLocal } from '../block-local';
 import { uiChildrenOf, uiNodeLabel, uiWithUnit } from '../node-text';
 import type { UiLiveValue, UiRendererProps } from '../render-context';
@@ -384,8 +386,29 @@ export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'
     const order = sorted === undefined || sort === null ? rows.map((_, index) => index) : uiTableOrder(rows, sorted, sort.descending);
     const shown = all ? order : order.slice(0, UI_TABLE_ROWS);
 
+    const copiedCell = (value: unknown, column: UiTableColumn): string => {
+        const cell = uiTableCell(value, column);
+
+        return cell.kind === 'check' ? `${t(`blocks.table.${cell.mark}`)} ${cell.text}` : cellText(cell, column);
+    };
+
+    // Every row in the order on screen, also those past the fifty a person has not asked for yet.
+    const copy = (): void => {
+        const noted = note !== undefined && rows.some((row) => noteOf(row) !== '');
+        const lines = order.map((index) => [
+            ...columns.map((column) => copiedCell(rows[index]![column.key], column)),
+            ...(noted ? [noteOf(rows[index]!)] : [])
+        ]);
+        const last = total === undefined ? [] : [[...columns.map((column) => copiedCell(total[column.key], column)), ...(noted ? [''] : [])]];
+
+        void copyTable({ head: [...columns.map((column) => column.title), ...(noted ? [note] : [])], rows: [...lines, ...last] });
+    };
+
     return (
-        <div className="flex flex-col items-start gap-1.5">
+        <div
+            ref={threadMenuActions([{ id: 'table.copy', group: 'copy', label: t('timeline.menu.copyTable'), icon: Table2, run: copy }])}
+            className="flex flex-col items-start gap-1.5"
+        >
             {/* A wheel at the table's end goes on to the thread, which a bounce in the table would swallow. */}
             <ScrollArea axis="both" className="-my-1.5 max-h-80 w-full" viewportClassName="overscroll-y-auto">
                 <table
