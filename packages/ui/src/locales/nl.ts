@@ -57,6 +57,9 @@ export default {
         clear: 'Zoekopdracht wissen',
         noMatch: 'Geen icoon past bij "{{query}}"'
     },
+    dayStrip: {
+        today: 'Vandaag'
+    },
     zoom: {
         out: 'Uitzoomen',
         in: 'Inzoomen',

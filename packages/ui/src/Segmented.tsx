@@ -22,6 +22,9 @@ export interface SegmentedProps<T extends string> {
        `unpicked` does so for every option but the picked one, which shows its icon and its label. */
     iconOnly?: boolean | 'unpicked';
 
+    /* As wide as its container, which the options share evenly, such as the views of a narrow panel. */
+    fill?: boolean;
+
     className?: string;
     ref?: Ref<HTMLDivElement>;
 }
@@ -41,6 +44,7 @@ export function Segmented<T extends string>({
     orientation = 'horizontal',
     size = 'md',
     iconOnly = false,
+    fill = false,
     className,
     ref
 }: SegmentedProps<T>) {
@@ -60,13 +64,15 @@ export function Segmented<T extends string>({
         event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
     };
 
+    const shares = fill && !vertical;
+
     return (
         <div
             ref={ref}
             className={clsx(
                 'flex bg-surface-sunken p-0.5 text-xs font-medium dark:bg-surface-idle',
                 sizing.track,
-                vertical ? 'w-full flex-col items-stretch gap-0.5' : clsx(sizing.row, 'w-fit items-center'),
+                vertical ? 'w-full flex-col items-stretch gap-0.5' : clsx(sizing.row, fill ? 'w-full' : 'w-fit', 'items-center'),
                 className
             )}
             role="radiogroup"
@@ -90,13 +96,14 @@ export function Segmented<T extends string>({
                         className={clsx(
                             'relative flex items-center transition-colors disabled:opacity-50',
                             square ? clsx(sizing.square, 'justify-center') : clsx(sizing.option, 'gap-1.5 text-left'),
+                            shares && 'min-w-0 flex-1 justify-center',
                             picked ? 'bg-surface-raised text-text shadow-raised' : 'text-text-muted enabled:hover:text-text'
                         )}
                         onClick={() => onValueChange(option.id)}
                         onKeyDown={(event) => move(event, index)}
                     >
                         {option.icon && <Icon icon={option.icon} size={sizing.icon} className="shrink-0" />}
-                        {!square && option.label}
+                        {!square && (shares ? <span className="min-w-0 truncate">{option.label}</span> : option.label)}
                         {!square && note !== undefined && <span className="sr-only">, {note}</span>}
                         {option.indicator === true && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-text-muted" />}
                     </button>

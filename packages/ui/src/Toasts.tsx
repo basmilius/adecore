@@ -196,6 +196,7 @@ export function Toasts<T extends Toast>({ store, footer, className, ref }: Toast
             className={clsx('fixed right-4 bottom-4 z-(--z-popup) flex w-90 max-w-[calc(100vw-32px)] flex-col gap-2', className)}
             role="status"
             aria-live="polite"
+            data-toasts=""
             onPointerEnter={() => store.getState().hold()}
             // A menu of a toast bubbles through here as well, but the pointer on it is not on the stack.
             onPointerOver={(event) => {

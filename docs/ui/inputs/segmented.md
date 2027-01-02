@@ -36,6 +36,12 @@ An option with `disabled: true` dims, and the keyboard and the tab stop skip it.
 
 <Demo src="inputs/segmented-size" />
 
+## The width of its container
+
+`fill` makes the track as wide as its container and shares that width evenly among the options, for the views of a narrow panel.
+
+<Demo src="inputs/segmented-fill" />
+
 ## Props
 
 | Prop | Type | Default | |
@@ -48,6 +54,7 @@ An option with `disabled: true` dims, and the keyboard and the tab stop skip it.
 | `orientation` | `'horizontal' \| 'vertical'` | `'horizontal'` | |
 | `size` | `'md' \| 'sm'` | `'md'` | |
 | `iconOnly` | `boolean \| 'unpicked'` | `false` | |
+| `fill` | `boolean` | `false` | |
 | `className` | `string` | | |
 | `ref` | `Ref<HTMLDivElement>` | | |
 

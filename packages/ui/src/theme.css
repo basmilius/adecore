@@ -248,6 +248,8 @@
 
 /* Who floats over whom. Whole numbers in one place, so a new popup cannot guess. */
 :root {
+    /* A flyout stands over the page and under every dialog; its backdrop takes the step below it. */
+    --z-flyout: 75;
     --z-dialog-backdrop: 80;
     --z-dialog: 90;
     --z-popup: 100;
@@ -592,6 +594,71 @@
         transform-origin: var(--transform-origin);
     }
     .picker-popup[data-starting-style], .picker-popup[data-ending-style] { opacity: 0; scale: 0.96; }
+    /* A card beside a panel, pointing at the row it belongs to. Expanded, the same element is a dialog over the page. */
+    .flyout-positioner { z-index: var(--z-flyout); }
+    /* Expanded it spans the page, and a press beside the card is for the backdrop under it. */
+    .flyout-positioner[data-expanded] { display: grid; place-items: center; pointer-events: none !important; }
+    .flyout-popup {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        width: var(--flyout-width);
+        max-width: calc(100vw - 24px);
+        max-height: calc(100dvh - 24px);
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--float-shadow);
+        outline: none;
+        transform-origin: var(--transform-origin);
+        transition: opacity 120ms ease, scale 120ms ease;
+        animation: flyout-card 120ms ease;
+        pointer-events: auto;
+        /* It may lie over a custom title bar, whose drag region would take its clicks. */
+        -webkit-app-region: no-drag;
+    }
+    .flyout-popup[data-starting-style], .flyout-popup[data-ending-style] { opacity: 0; scale: 0.97; }
+    .flyout-popup[data-expanded] {
+        height: calc(100dvh - 80px);
+        max-width: calc(100vw - 32px);
+        transform-origin: center;
+        animation-name: flyout-dialog;
+    }
+    /* A card that is open already has no opening transition left when it becomes a dialog or a card again. Two names, since a change of name starts one. */
+    @keyframes flyout-card { from { opacity: 0; scale: 0.97; } }
+    @keyframes flyout-dialog { from { opacity: 0; scale: 0.97; } }
+    /* The card itself cannot clip, or its arrow would go. */
+    .flyout-body {
+        display: flex;
+        flex: 0 1 auto;
+        flex-direction: column;
+        min-height: 0;
+        border-radius: 13px;
+        overflow: hidden;
+    }
+    .flyout-popup[data-expanded] > .flyout-body { flex-grow: 1; }
+    .flyout-arrow {
+        width: 12px;
+        height: 12px;
+        rotate: 45deg;
+        /* Under its border as well, as on the card, or the line would show the dark page through it and be gone. */
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+    }
+    .flyout-arrow[data-side='left'] { right: -7px; border-left-color: transparent; border-bottom-color: transparent; }
+    .flyout-arrow[data-side='right'] { left: -7px !important; border-right-color: transparent; border-top-color: transparent; }
+    .flyout-positioner[data-anchor-hidden] .flyout-arrow { visibility: hidden; }
+    .flyout-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: calc(var(--z-flyout) - 1);
+        background: color-mix(in srgb, var(--bg) 55%, transparent);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 120ms ease;
+    }
+    .flyout-backdrop[data-expanded] { opacity: 1; pointer-events: auto; }
+    .flyout-backdrop[data-starting-style], .flyout-backdrop[data-ending-style] { opacity: 0; }
     /* One stack for everything that floats: a dialog, then the menus and selects a dialog can host,
        then the tooltips over those. A popup under its own dialog is the bug this ordering prevents;
        a component reaches the middle step with `z-(--z-popup)`. */
@@ -1397,6 +1464,29 @@
         scrollbar-width: none;
     }
     .ade-tab-strip::-webkit-scrollbar { display: none; }
+    /* Seven days wide whatever the width. A mouse drags it freely and lets it settle on a whole day. */
+    .day-strip {
+        position: relative;
+        display: flex;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        user-select: none;
+        -webkit-user-select: none;
+    }
+    .day-strip::-webkit-scrollbar { display: none; }
+    .day-strip[data-dragging] { scroll-snap-type: none; cursor: grabbing; }
+    .day-strip-day {
+        display: flex;
+        flex: 0 0 calc(100% / 7);
+        flex-direction: column;
+        align-items: center;
+        scroll-snap-align: start;
+        padding: 6px 0;
+        border-radius: 10px;
+    }
+    .day-strip-day:focus-visible { outline-offset: -2px; }
     /* Tabs that scroll sideways instead of handing the rest to a menu. The pixel at the bottom holds a
        line tab's underline, which the scroll box would clip otherwise. */
     .tabs-scroll {

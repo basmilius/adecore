@@ -81,7 +81,7 @@ interface Setup {
     statusOnly?: boolean;
     info?: ChatThreadInfo;
     onLayout?(host: HTMLElement): void;
-    onContentHeight?(height: number): void;
+    onContentHeight?(height: number, composerHeight: number): void;
 }
 
 const NO_HOST: Partial<ChatHost> = {};
@@ -1001,6 +1001,7 @@ for (const cached of [true, false]) {
 
 test("the thread's height reaches its host only once its rows are laid out, and again when one grows", async () => {
     const heights: number[] = [];
+    const composers = new Set<number>();
 
     await mounted(
         { rowHeights: [60, 90, 120], composerHeight: 80 },
@@ -1010,11 +1011,17 @@ test("the thread's height reaches its host only once its rows are laid out, and 
             await resizeRow(2, 200);
             expect(heights.at(-1)).toBe(350);
         },
-        { onContentHeight: (height) => heights.push(height) }
+        {
+            onContentHeight: (height, composerHeight) => {
+                heights.push(height);
+                composers.add(composerHeight);
+            }
+        }
     );
 
-    // Never the estimate of the rows before they were measured.
+    // Never the estimate of the rows before they were measured, and never the composer in it.
     expect(heights.every((height) => height === 270 || height === 350)).toBe(true);
+    expect(composers.has(80)).toBe(true);
 });
 
 test('cached history remains visible when a later failed status arrives', async () => {
