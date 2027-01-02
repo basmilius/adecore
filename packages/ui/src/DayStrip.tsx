@@ -217,7 +217,10 @@ function DayCell({ day, picked, today, mark, onPick }: DayCellProps) {
         >
             <span className="text-2xs text-text-muted">{formatDateTime(date, WEEKDAY)}</span>
             <span
-                className={clsx('text-sm font-medium tabular-nums', day === today ? 'text-accent-on-surface' : day < today && !picked ? 'text-text-muted' : 'text-text')}
+                className={clsx(
+                    'text-sm font-medium tabular-nums',
+                    day === today ? 'text-accent-on-surface' : day < today && !picked ? 'text-text-muted' : 'text-text'
+                )}
             >
                 {formatDateTime(date, DAY)}
             </span>

@@ -43,8 +43,8 @@ export default function FlyoutDemo() {
             </aside>
             <Flyout.Root open={request !== undefined} onOpenChange={(next) => !next && close()} beside={panel} expanded={expanded}>
                 <Flyout.Popup anchor={row} width={320}>
-                    <PanelHeader title={<Flyout.Title render={<span />}>{request?.title}</Flyout.Title>}>
-                        <span className="grow" />
+                    <PanelHeader>
+                        <Flyout.Title className="min-w-0 grow truncate text-sm font-medium text-text">{request?.title}</Flyout.Title>
                         <IconButton icon={Maximize2} label="Open in a window" size="sm" active={expanded} onClick={() => setExpanded(!expanded)} />
                         <CloseButton label="Close" size="sm" onClick={close} />
                     </PanelHeader>
