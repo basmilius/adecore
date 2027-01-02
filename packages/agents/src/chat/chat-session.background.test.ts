@@ -661,6 +661,33 @@ describe('stopping one subagent of the CLI', () => {
         await run.session.dispose();
     });
 
+    test('a backend that answers later which turns it ended has only the rows marked that still run by then', async () => {
+        const run = rig();
+        const { promise, resolve } = Promise.withResolvers<readonly string[]>();
+        run.backend.stopSubagents = () => promise;
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, threadId] of [
+            ['t1', 'thread-1'],
+            ['t2', 'thread-2']
+        ]) {
+            run.event({ type: 'task.started', ref: ref!, description: ref!, subagentType: null, prompt: null, background: true, threadId });
+        }
+
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.markSubagentsStopped();
+        expect(row(run.session, 't1')).toMatchObject({ status: 'running' });
+
+        run.event({ type: 'task.done', ref: 't2', taskId: null, summary: null, ok: true });
+        resolve(['thread-1', 'thread-2']);
+        await flush();
+        expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
+        expect(row(run.session, 't2')).toMatchObject({ status: 'done' });
+        expect(run.session.thread.list().at(-1)).toMatchObject({ kind: 'note', text: '"t1" was stopped.' });
+        await run.session.dispose();
+    });
+
     test('a subagent the CLI would not stop after all runs again, and can be stopped once more', async () => {
         const run = rig();
         run.backend.stopSubagents = (threadIds) => threadIds ?? ['thread-1'];

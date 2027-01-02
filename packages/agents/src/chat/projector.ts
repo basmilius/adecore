@@ -134,6 +134,23 @@ export interface BackgroundTaskSource {
 // How often the thread says how far the thinking got, since a CLI may move its estimate many times a second.
 const THINKING_COUNT_MS = 1_000;
 
+/* What a projector keeps beside the thread, as plain JSON, for the host that goes on with the same CLI. */
+export interface ProjectorCarry {
+    taskSummary: string | null;
+    taskToolUseId: string | null;
+    taskFailed: boolean;
+    budgets: [string, { items: number; textBytes: number }][];
+    handedOver: [string, string][];
+    pendingMetadata: [string, { model?: string; start?: Extract<BackendEvent, { type: 'task.started' }> }][];
+    backgroundCalls: string[];
+    backgroundTasks: [string, BackgroundTaskSource][];
+    unplacedCalls: string[];
+    wokenRows: [string, string][];
+    thinking: { id: string; refs: string[]; last: string | null } | null;
+    stretch: { startedAt: number; tokens: number; saidAt: number | null } | null;
+    costBeforeTurn: number | null;
+}
+
 function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
     const names = (needsLogin: boolean): string =>
         servers
@@ -205,6 +222,41 @@ export class ThreadProjector {
         this.providerName = options.providerName;
         this.account = options.account ?? (() => null);
         this.now = options.now ?? Date.now;
+    }
+
+    carry(): ProjectorCarry {
+        return {
+            taskSummary: this.taskSummary,
+            taskToolUseId: this.taskToolUseId,
+            taskFailed: this.taskFailed,
+            budgets: [...this.budgets],
+            handedOver: [...this.handedOver],
+            pendingMetadata: [...this.pendingMetadata],
+            backgroundCalls: [...this.backgroundCalls],
+            backgroundTasks: [...this.backgroundTasks],
+            unplacedCalls: [...this.unplacedCalls],
+            wokenRows: [...this.wokenRows],
+            thinking: this.thinking === null ? null : { ...this.thinking, refs: [...this.thinking.refs] },
+            stretch: this.stretch === null ? null : { ...this.stretch },
+            costBeforeTurn: this.costBeforeTurn
+        };
+    }
+
+    /* Goes on where `carry` was taken, in a projector that saw nothing yet. */
+    takeUp(carry: ProjectorCarry): void {
+        this.taskSummary = carry.taskSummary;
+        this.taskToolUseId = carry.taskToolUseId;
+        this.taskFailed = carry.taskFailed;
+        carry.budgets.forEach(([id, budget]) => this.budgets.set(id, budget));
+        carry.handedOver.forEach(([key, report]) => this.handedOver.set(key, report));
+        carry.pendingMetadata.forEach(([id, metadata]) => this.pendingMetadata.set(id, metadata));
+        carry.backgroundCalls.forEach((id) => this.backgroundCalls.add(id));
+        carry.backgroundTasks.forEach(([id, source]) => this.backgroundTasks.set(id, source));
+        carry.unplacedCalls.forEach((ref) => this.unplacedCalls.add(ref));
+        carry.wokenRows.forEach(([ref, id]) => this.wokenRows.set(ref, id));
+        this.thinking = carry.thinking === null ? null : { ...carry.thinking, refs: new Set(carry.thinking.refs) };
+        this.stretch = carry.stretch;
+        this.costBeforeTurn = carry.costBeforeTurn;
     }
 
     /* Forgets what it kept about items of a thread that was just emptied. */
