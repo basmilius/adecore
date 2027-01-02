@@ -11,6 +11,7 @@ export * as ContextMenu from './context-menu/index.parts.ts';
 export * as FileTree from './file-tree/index.parts.ts';
 export * as Tree from './tree/index.parts.ts';
 export * as Dialog from './dialog/index.parts.ts';
+export * as Flyout from './flyout/index.parts.ts';
 export * as KeyValueList from './key-value-list/index.parts.ts';
 export * as Menu from './menu/index.parts.ts';
 export * as Popover from './popover/index.parts.ts';
@@ -25,6 +26,7 @@ export type { CardSpan } from './card/context.ts';
 export type { ComboboxInputProps, ComboboxItemProps, ComboboxPopupProps } from './combobox/parts.tsx';
 export type { CommandPaletteFooterProps, CommandPaletteInputProps, CommandPalettePopupProps, CommandPaletteRootProps } from './command-palette/parts.tsx';
 export type { DialogDescriptionProps, DialogFooterProps, DialogPopupProps, DialogTextProps, DialogTitleProps } from './dialog/parts.tsx';
+export type { FlyoutPopupProps, FlyoutRootProps } from './flyout/parts.tsx';
 
 export type {
     MenuCheckProps,
@@ -69,10 +71,12 @@ export { ColorSwatch, type ColorSwatchProps } from './ColorSwatch.tsx';
 export { CopyButton, type CopyButtonProps } from './CopyButton.tsx';
 export { ColorWheelPicker, type ColorWheelPickerProps } from './ColorWheelPicker.tsx';
 export { ColumnResizeHandle, type ColumnResizeHandleProps } from './ColumnResizeHandle.tsx';
+export { DayStrip, type DayMark, type DayStripProps } from './DayStrip.tsx';
 export { DisabledReason, type DisabledReasonProps } from './DisabledReason.tsx';
 export { DockShell, type DockShellProps } from './DockShell.tsx';
 export { EmptyScene, type EmptySceneProps } from './EmptyScene.tsx';
 export { EmptyState, type EmptyStateProps } from './EmptyState.tsx';
+export { EntryRow, type EntryRowProps } from './EntryRow.tsx';
 export { ErrorBoundary, type ErrorBoundaryProps } from './ErrorBoundary.tsx';
 export { Field, FieldHint, FormError, type FieldHintProps, type FieldProps, type FormErrorProps } from './Field.tsx';
 export { FileIcon, type FileIconProps } from './FileIcon.tsx';
@@ -84,6 +88,7 @@ export { Kbd, KeyCap, Keys, type KbdProps, type KeyCapProps, type KeysProps } fr
 export { ListRow, type ListRowProps } from './ListRow.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { MiddleTruncate, type MiddleTruncateProps } from './MiddleTruncate.tsx';
+export { NowLine, type NowLineProps } from './NowLine.tsx';
 export { PanelEmpty, type PanelEmptyProps } from './PanelEmpty.tsx';
 export { PanelHeader, type PanelHeaderProps, type PanelHeaderVariant } from './PanelHeader.tsx';
 export { Pill, type PillProps } from './Pill.tsx';

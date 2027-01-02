@@ -22,8 +22,11 @@ export interface SlidingColumnProps {
     /* The line beside the surface without a gap; off beside something that draws an edge of its own over that pixel, such as a workspace's sheet. */
     edge?: boolean;
 
-    bounds: { min: number; max(): number };
-    onWidthChange(width: number): void;
+    /* How far a drag goes. Needed with `onWidthChange` only. */
+    bounds?: { min: number; max(): number };
+
+    /* Left out, the column has one width and no handle. */
+    onWidthChange?(width: number): void;
 
     /* For a column whose place is restored as the page loads; only what a person does afterwards should animate. */
     instant?: boolean;
@@ -79,11 +82,11 @@ export function SlidingColumn({
     const left = side === 'left';
 
     const { startResize } = useColumnResize(column, {
-        min: bounds.min + spacing,
-        max: () => bounds.max() + spacing,
+        min: (bounds?.min ?? 0) + spacing,
+        max: bounds && (() => bounds.max() + spacing),
         size: width + spacing,
         from: side,
-        onSize: (next) => onWidthChange(next - spacing)
+        onSize: (next) => onWidthChange?.(next - spacing)
     });
 
     useEffect(() => {
@@ -126,7 +129,7 @@ export function SlidingColumn({
                     style={{ width, ...(left ? { marginRight: spacing } : { marginLeft: spacing }) }}
                     onKeyDown={body?.onKeyDown}
                 >
-                    {open && (
+                    {open && onWidthChange !== undefined && (
                         <ColumnResizeHandle
                             from={side}
                             className="sliding-column-resize"

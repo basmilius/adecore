@@ -73,6 +73,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['Checkbox', '/ui/inputs/checkbox'],
         ['ChoiceCards', '/ui/inputs/choice-cards'],
         ['Combobox', '/ui/inputs/combobox'],
+        ['DayStrip', '/ui/inputs/day-strip'],
         ['Field', '/ui/inputs/field'],
         ['Input and TextArea', '/ui/inputs/input'],
         ['Segmented', '/ui/inputs/segmented'],
@@ -100,6 +101,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['ConfirmDialog', '/ui/overlays/confirm-dialog'],
         ['Dialog', '/ui/overlays/dialog'],
         ['DisabledReason', '/ui/overlays/disabled-reason'],
+        ['Flyout', '/ui/overlays/flyout'],
         ['Popover', '/ui/overlays/popover'],
         ['PreviewCard', '/ui/overlays/preview-card'],
         ['PromptDialog', '/ui/overlays/prompt-dialog'],
@@ -107,6 +109,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
     ]),
     group('Display', [
         ['Avatar', '/ui/display/avatar'],
+        ['EntryRow and NowLine', '/ui/display/entry-row'],
         ['FileIcon', '/ui/display/file-icon'],
         ['Icon', '/ui/display/icon'],
         ['Kbd, KeyCap and Keys', '/ui/display/kbd'],

@@ -57,6 +57,9 @@ export default {
         clear: 'Clear search',
         noMatch: 'No icon matches "{{query}}"'
     },
+    dayStrip: {
+        today: 'Today'
+    },
     zoom: {
         out: 'Zoom out',
         in: 'Zoom in',

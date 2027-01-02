@@ -272,9 +272,9 @@ function ThreadReferences({ scopeId, chatId, children }: { scopeId: string; chat
  * `overlay` stands in the thread's place and runs on under the composer as the thread does
  * (`CoveredBottomContext`), so the thread keeps where it was underneath and the composer stays in
  * reach for the prompts it answers.
- * `onContentHeight` hears what the thread's rows and its padding take, without the composer, once
- * the rows in view are laid out at their real heights, for a host that sizes its frame to the thread.
- * Rows out of view still count at an estimate, so a frame up to the viewport's height gets it exact.
+ * `onContentHeight` hears what the thread's rows and its padding take once the rows in view are laid
+ * out at their real heights, and apart from it what the composer takes, for a host that sizes its
+ * frame to either. Rows out of view still count at an estimate, so a frame up to the viewport's height gets it exact.
  */
 export function Timeline({
     chatId,
@@ -285,7 +285,7 @@ export function Timeline({
     chatId: string;
     composer?: ReactNode;
     overlay?: ReactNode;
-    onContentHeight?: (height: number) => void;
+    onContentHeight?: (height: number, composerHeight: number) => void;
 }) {
     const host = useChatHost();
     const { fork } = host;
@@ -620,8 +620,8 @@ export function Timeline({
         }
 
         const style = getComputedStyle(thread);
-        onContentHeight(totalSize + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0));
-    }, [onContentHeight, initialLayout, empty, loadingHistory, totalSize]);
+        onContentHeight(totalSize + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0), composerHeight);
+    }, [onContentHeight, initialLayout, empty, loadingHistory, totalSize, composerHeight]);
 
     useLayoutEffect(() => {
         // The space under the thread is the composer's height, so that height is part of this end position.
