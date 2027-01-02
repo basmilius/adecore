@@ -1,5 +1,5 @@
-import { CloseButton, EntryRow, Flyout, Icon, IconButton, PanelHeader } from '@adecore/ui';
-import { GitPullRequest, Maximize2 } from 'lucide-react';
+import { EntryRow, Flyout, Icon, IconButton, PanelHeader } from '@adecore/ui';
+import { GitPullRequest, Maximize2, X } from 'lucide-react';
 import { useState } from 'react';
 
 const REQUESTS = [
@@ -46,7 +46,7 @@ export default function FlyoutDemo() {
                     <PanelHeader>
                         <Flyout.Title className="min-w-0 grow truncate text-sm font-medium text-text">{request?.title}</Flyout.Title>
                         <IconButton icon={Maximize2} label="Open in a window" size="sm" active={expanded} onClick={() => setExpanded(!expanded)} />
-                        <CloseButton label="Close" size="sm" onClick={close} />
+                        <IconButton icon={X} label="Close" size="sm" render={<Flyout.Close />} />
                     </PanelHeader>
                     <p className="p-4 text-sm text-text-muted">{request?.detail}</p>
                 </Flyout.Popup>

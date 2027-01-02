@@ -57,6 +57,9 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
     const scroller = useRef<HTMLDivElement>(null);
     const drag = useRef<{ from: number; left: number; moved: boolean } | null>(null);
     const settling = useRef(0);
+
+    /* The first day a smooth scroll is on its way to. What is in view only follows it. */
+    const heading = useRef<string | null>(null);
     const [first, setFirst] = useState(() => within(startOfWeek(value, locale), min, max));
     const last = addDays(first, IN_VIEW - 1);
     const todayInView = first <= today && today <= last;
@@ -64,12 +67,16 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
     const cellWidth = (): number => (scroller.current?.firstElementChild as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
 
     const scrollToWeek = (day: string, smooth: boolean): void => {
-        const left = daysFrom(min, within(startOfWeek(day, locale), min, max)) * cellWidth();
+        const week = within(startOfWeek(day, locale), min, max);
+        heading.current = smooth ? week : null;
+        const left = daysFrom(min, week) * cellWidth();
         scroller.current?.scrollTo({ left, behavior: smooth && !reducedMotion() ? 'smooth' : 'instant' });
     };
 
     const showValue = useEffectEvent((smooth: boolean): void => {
-        if (!smooth || value < first || value > last) {
+        const ends = heading.current ?? first;
+
+        if (!smooth || [first, ends].some((from) => value < from || value > addDays(from, IN_VIEW - 1))) {
             scrollToWeek(value, smooth);
         }
     });
@@ -80,6 +87,14 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
         showValue(mounted.current);
         mounted.current = true;
     }, [value]);
+
+    const keepPlace = useEffectEvent((): void => {
+        // In braces, since a browser may hand back a promise and React would take that for a cleanup.
+        scroller.current?.scrollTo({ left: daysFrom(min, first) * cellWidth(), behavior: 'instant' });
+    });
+
+    // At midnight the days may move on by one, and the strip with them.
+    useLayoutEffect(() => keepPlace(), [min]);
 
     const reportVisible = useEffectEvent((): void => onVisibleChange?.(first, last));
 
@@ -111,6 +126,7 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
     // A finger scrolls the strip itself; a mouse without a wheel that goes sideways has only this.
     const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
         if (event.pointerType === 'mouse' && event.button === 0) {
+            heading.current = null;
             drag.current = { from: event.clientX, left: event.currentTarget.scrollLeft, moved: false };
         }
     };
@@ -119,6 +135,13 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
         const held = drag.current;
 
         if (held === null) {
+            return;
+        }
+
+        // Let go outside the strip before it had the pointer, which it never heard.
+        if ((event.buttons & 1) === 0) {
+            onPointerEnd(event);
+
             return;
         }
 
@@ -158,7 +181,9 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
     return (
         <div ref={ref} className={clsx('flex min-w-0 flex-col', className)}>
             <div className="flex h-8 shrink-0 items-center gap-2 pr-1 pl-2">
-                <span className="min-w-0 grow truncate text-sm font-semibold text-text">{formatDateTime(dateOfDay(addDays(first, 3)), MONTH)}</span>
+                <span className="min-w-0 grow truncate text-sm font-semibold text-text">
+                    <Month day={addDays(first, 3)} />
+                </span>
                 {!(todayInView && value === today) && (
                     <Button
                         size="sm"
@@ -177,29 +202,52 @@ export function DayStrip({ value, onValueChange, today, min, max, label, marks, 
                 aria-label={label}
                 className="day-strip"
                 onScroll={onScroll}
+                onScrollEnd={() => {
+                    heading.current = null;
+                }}
                 onKeyDown={onKeyDown}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerEnd}
                 onPointerCancel={onPointerEnd}
+                onLostPointerCapture={onPointerEnd}
             >
                 {daysBetween(min, max).map((day) => (
-                    <DayCell key={day} day={day} picked={day === value} today={today} mark={marks?.[day]} onPick={onValueChange} />
+                    <DayCell
+                        key={day}
+                        day={day}
+                        picked={day === value}
+                        stop={day === within(value, min, max)}
+                        today={today}
+                        mark={marks?.[day]}
+                        onPick={onValueChange}
+                    />
                 ))}
             </div>
         </div>
     );
 }
 
+function Month({ day }: { readonly day: string }) {
+    // The formatter reads the language from a module, not from an input, so a compiled render would keep its first words.
+    'use no memo';
+    useFormatLocale();
+
+    return formatDateTime(dateOfDay(day), MONTH);
+}
+
 interface DayCellProps {
     readonly day: string;
     readonly picked: boolean;
+
+    /* The one day Tab stops at, also while the picked one is out of range. */
+    readonly stop: boolean;
     readonly today: string;
     readonly mark: DayMark | undefined;
     onPick(day: string): void;
 }
 
-function DayCell({ day, picked, today, mark, onPick }: DayCellProps) {
+function DayCell({ day, picked, stop, today, mark, onPick }: DayCellProps) {
     const { t } = useTranslation('ui');
     const date = dateOfDay(day);
     const name = [formatDateTime(date, WHOLE_DAY), day === today ? t('dayStrip.today') : undefined, mark?.label].filter((part) => part !== undefined);
@@ -210,7 +258,7 @@ function DayCell({ day, picked, today, mark, onPick }: DayCellProps) {
             role="radio"
             aria-checked={picked}
             aria-label={name.join(', ')}
-            tabIndex={picked ? 0 : -1}
+            tabIndex={stop ? 0 : -1}
             data-day={day}
             className={clsx('day-strip-day', picked ? 'bg-surface-active' : 'hover:bg-surface-hover')}
             onClick={() => onPick(day)}

@@ -20,14 +20,17 @@ export interface FlyoutAnchor {
     getBoundingClientRect(): AnchorRect;
 }
 
+/* Where the card last hung, for as long as it is open. */
+export interface FlyoutPlace {
+    middle: number | null;
+}
+
 /*
  * The line the card hangs from: as wide as the panel, at the middle of the row. The card then stands beside the
  * panel and not beside the row, which is inset in it. A row that left the page keeps its last place, since the
- * list may draw the same row again in the next frame.
+ * list may draw the same row again in the next frame, or none at all.
  */
-export function besidePanel(row: Element | null, panel: Element): FlyoutAnchor {
-    let middle: number | null = null;
-
+export function besidePanel(row: Element | null, panel: Element, place: FlyoutPlace): FlyoutAnchor {
     return {
         contextElement: row ?? panel,
         getBoundingClientRect() {
@@ -35,10 +38,10 @@ export function besidePanel(row: Element | null, panel: Element): FlyoutAnchor {
 
             if (row?.isConnected) {
                 const rect = row.getBoundingClientRect();
-                middle = rect.top + rect.height / 2;
+                place.middle = rect.top + rect.height / 2;
             }
 
-            const at = middle ?? edge.top;
+            const at = place.middle ?? edge.top;
 
             return { x: edge.left, y: at, left: edge.left, right: edge.right, top: at, bottom: at, width: edge.width, height: 0 };
         }

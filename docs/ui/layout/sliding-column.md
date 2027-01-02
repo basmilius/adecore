@@ -12,8 +12,6 @@ Closed, the column is 0 pixels wide and inert. The contents keep the stored widt
 
 You hold the width. During a drag, `onWidthChange` reports whole pixels within `bounds.min` and `bounds.max()`. Clamp a stored width yourself with [`clampColumnSize`](/ui/hooks/use-column-resize#clampcolumnsize) before passing it in.
 
-Without `onWidthChange` the column keeps one width and has no resize handle.
-
 `instant` skips the animation, for a width restored on page load.
 
 ## Space between panels
@@ -33,8 +31,8 @@ Without `onWidthChange` the column keeps one width and has no resize handle.
 | `width` | `number` | | Required. In pixels, already clamped. |
 | `gap` | `number` | `0` | Space on the free edge of the column, in whole pixels. |
 | `edge` | `boolean` | `true` | The border on the free edge without a gap. Off in a `Workspace` side panel, whose left edge is the sheet's. |
-| `bounds` | `{ min: number; max(): number }` | | Needed with `onWidthChange`. `max` is read at drag time. |
-| `onWidthChange` | `(width: number) => void` | | Left out, a person cannot resize the column. |
+| `bounds` | `{ min: number; max(): number }` | | Required. `max` is read at drag time. |
+| `onWidthChange` | `(width: number) => void` | | Required. |
 | `instant` | `boolean` | `false` | |
 | `body` | `{ ref: RefObject<HTMLDivElement \| null>; onKeyDown(event): void }` | | |
 | `children` | `ReactNode` | | |

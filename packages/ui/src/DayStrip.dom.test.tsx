@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { useState } from 'react';
+import { act, useState } from 'react';
 import { DayStrip } from './DayStrip.tsx';
 import { installFakeFormats, press, testPage } from './render.fixture.test.tsx';
 
 describe('a strip of days', () => {
     installFakeFormats();
-    const { container, render } = testPage();
+    const { container, render, unmount } = testPage();
 
     function Harness({ initial, picked = () => {} }: { initial: string; picked?: (day: string) => void }) {
         const [day, setDay] = useState(initial);
@@ -50,6 +50,30 @@ describe('a strip of days', () => {
         }
 
         expect(checked().dataset.day).toBe('2027-01-31');
+    });
+
+    test('forgets a press that was let go outside the strip', async () => {
+        await render(<Harness initial="2027-01-07" />);
+        const strip = container.querySelector<HTMLElement>('[role="radiogroup"]')!;
+        const move = (type: string, clientX: number, buttons: number): Promise<void> =>
+            act(async () => void strip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0, buttons, clientX })));
+        await move('pointerdown', 100, 1);
+        await move('pointermove', 60, 0);
+        await move('pointermove', 20, 1);
+        expect(strip.hasAttribute('data-dragging')).toBe(false);
+    });
+
+    test('goes away cleanly in a browser whose scrolling hands back a promise', async () => {
+        const { scrollTo } = Element.prototype;
+        Element.prototype.scrollTo = (() => Promise.resolve()) as never;
+
+        try {
+            await render(<Harness initial="2027-01-07" />);
+            await unmount();
+            expect(container.childElementCount).toBe(0);
+        } finally {
+            Element.prototype.scrollTo = scrollTo;
+        }
     });
 
     test('offers the way back to today only from another day', async () => {

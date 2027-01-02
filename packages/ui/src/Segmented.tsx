@@ -64,6 +64,8 @@ export function Segmented<T extends string>({
         event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
     };
 
+    const shares = fill && !vertical;
+
     return (
         <div
             ref={ref}
@@ -94,14 +96,14 @@ export function Segmented<T extends string>({
                         className={clsx(
                             'relative flex items-center transition-colors disabled:opacity-50',
                             square ? clsx(sizing.square, 'justify-center') : clsx(sizing.option, 'gap-1.5 text-left'),
-                            fill && !vertical && 'min-w-0 flex-1 justify-center',
+                            shares && 'min-w-0 flex-1 justify-center',
                             picked ? 'bg-surface-raised text-text shadow-raised' : 'text-text-muted enabled:hover:text-text'
                         )}
                         onClick={() => onValueChange(option.id)}
                         onKeyDown={(event) => move(event, index)}
                     >
                         {option.icon && <Icon icon={option.icon} size={sizing.icon} className="shrink-0" />}
-                        {!square && option.label}
+                        {!square && (shares ? <span className="min-w-0 truncate">{option.label}</span> : option.label)}
                         {!square && note !== undefined && <span className="sr-only">, {note}</span>}
                         {option.indicator === true && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-text-muted" />}
                     </button>

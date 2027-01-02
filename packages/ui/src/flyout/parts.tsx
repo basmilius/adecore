@@ -2,7 +2,8 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Component, createContext, useContext, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { withClass } from '../class-name.ts';
 import { isInFloatingLayer } from '../floating.ts';
-import { besidePanel, FLYOUT_MARGIN } from './geometry.ts';
+import { renderPositioner } from '../popup-layer.ts';
+import { besidePanel, FLYOUT_MARGIN, type FlyoutPlace } from './geometry.ts';
 
 /* How far the top of the card stands over the middle of the row, so the arrow points out of its header. */
 const RISE = 56;
@@ -12,14 +13,15 @@ const GAP = 10;
 /* Over what Base UI works out: the positioner then spans the page and its style sheet centers the card in it. */
 const WHOLE_PAGE: CSSProperties = { position: 'fixed', left: 0, top: 0, width: '100%', height: '100%', transform: 'none' };
 
-interface FlyoutPlace {
+interface FlyoutState {
     readonly open: boolean;
+    readonly place: FlyoutPlace;
     readonly beside: Element | null;
     readonly expanded: boolean;
     readonly dismissible: boolean;
 }
 
-const FlyoutContext = createContext<FlyoutPlace>({ open: false, beside: null, expanded: false, dismissible: true });
+const FlyoutContext = createContext<FlyoutState>({ open: false, place: { middle: null }, beside: null, expanded: false, dismissible: true });
 
 export type FlyoutRootProps = Omit<ComponentProps<typeof BasePopover.Root>, 'modal' | 'handle' | 'triggerId' | 'defaultTriggerId' | 'open' | 'defaultOpen'> & {
     open: boolean;
@@ -42,10 +44,22 @@ export function FlyoutRoot({ open, beside, expanded = false, dismissible = true,
         setShown(expanded);
     }
 
+    const [wasOpen, setWasOpen] = useState(open);
+    const [place, setPlace] = useState<FlyoutPlace>({ middle: null });
+
+    // A card that opens anew hangs from its own row, and never where the last one did.
+    if (open !== wasOpen) {
+        setWasOpen(open);
+
+        if (open) {
+            setPlace({ middle: null });
+        }
+    }
+
     const pressCloses = (target: EventTarget | null): boolean => dismissible && !staysOpen(target, beside);
 
     return (
-        <FlyoutContext value={{ open, beside, expanded: open ? expanded : shown, dismissible }}>
+        <FlyoutContext value={{ open, place, beside, expanded: open ? expanded : shown, dismissible }}>
             <BasePopover.Root
                 modal={open && expanded ? 'trap-focus' : false}
                 open={open}
@@ -66,9 +80,9 @@ export function FlyoutRoot({ open, beside, expanded = false, dismissible = true,
 }
 
 /* What a person uses in the panel, such as another row for the card. An empty spot between them is the page's. */
-const CONTROLS = 'button, a, input, select, textarea, label, summary, [role="button"], [role="scrollbar"], .ade-scrollbar';
+const CONTROLS = 'button, a, input, select, textarea, label, summary, [role="button"], [role="scrollbar"], .ade-scrollbar, .sliding-column-resize';
 
-/* A menu or a dialog opened from the card may live in another root, so a press in any of them is no press on the page. */
+/* A menu or a dialog opened from the card may live in another root, so a press in any of them is no press on the page. Neither is one on a toast. */
 function staysOpen(target: EventTarget | null, beside: Element | null): boolean {
     if (!(target instanceof Element)) {
         return false;
@@ -76,7 +90,7 @@ function staysOpen(target: EventTarget | null, beside: Element | null): boolean 
 
     const control = target.closest(CONTROLS);
 
-    return (control !== null && beside?.contains(control) === true) || isInFloatingLayer(target);
+    return (control !== null && beside?.contains(control) === true) || isInFloatingLayer(target) || target.closest('[data-toasts]') !== null;
 }
 
 export const FlyoutTitle = BasePopover.Title;
@@ -119,7 +133,7 @@ export function FlyoutPopup(props: FlyoutPopupProps) {
 }
 
 function FlyoutCard({ anchor, side = 'left', width = 480, expandedWidth = 920, className, children, ...props }: FlyoutPopupProps) {
-    const { beside, expanded, dismissible } = useContext(FlyoutContext);
+    const { place, beside, expanded, dismissible } = useContext(FlyoutContext);
     const positioner = useRef<HTMLDivElement>(null);
 
     // The button that expanded the card is often gone by then, and a dialog holds the focus.
@@ -147,8 +161,10 @@ function FlyoutCard({ anchor, side = 'left', width = 480, expandedWidth = 920, c
             <BasePopover.Positioner
                 ref={positioner}
                 className="flyout-positioner"
+                // A press anywhere closes it, so the title bar and embedded pages have to let that press through. Not where it closes nothing.
+                render={(layer, state) => renderPositioner(layer, { open: state.open && dismissible })}
                 data-expanded={expanded ? '' : undefined}
-                anchor={besidePanel(anchor, beside)}
+                anchor={besidePanel(anchor, beside, place)}
                 side={side}
                 align="start"
                 sideOffset={GAP}
@@ -167,6 +183,8 @@ function FlyoutCard({ anchor, side = 'left', width = 480, expandedWidth = 920, c
                 >
                     {!expanded && anchor !== null && <BasePopover.Arrow className="flyout-arrow" />}
                     <div className="flyout-body">{children}</div>
+                    {/* Base UI keeps the focus only in a popup with a close part, and a caller may close with a button of its own. */}
+                    <BasePopover.Close hidden />
                 </BasePopover.Popup>
             </BasePopover.Positioner>
         </BasePopover.Portal>

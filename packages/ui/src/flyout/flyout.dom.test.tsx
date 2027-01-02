@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { press, settle, testPage } from '../render.fixture.test.tsx';
+import { createToastStore, type ToastStoreHook } from '../toast-store.ts';
+import { Toasts } from '../Toasts.tsx';
 import * as Flyout from './index.parts.ts';
 
 describe('a card beside a panel', () => {
     const { container, render } = testPage();
     let asked: boolean[];
+    let toasts: ToastStoreHook;
 
     beforeEach(() => {
         asked = [];
+        toasts = createToastStore();
     });
 
     function Harness({ expanded = false, dismissible = true }: { expanded?: boolean; dismissible?: boolean }) {
@@ -25,7 +29,9 @@ describe('a card beside a panel', () => {
                     <button ref={setRow} type="button">
                         Row
                     </button>
+                    <div className="sliding-column-resize" />
                 </aside>
+                <Toasts store={toasts} />
                 <Flyout.Root open={panel !== null} onOpenChange={(open) => asked.push(open)} beside={panel} expanded={expanded} dismissible={dismissible}>
                     <Flyout.Popup anchor={row}>
                         <Flyout.Title>Run</Flyout.Title>
@@ -59,6 +65,23 @@ describe('a card beside a panel', () => {
         expect(asked).toEqual([false, false, false]);
     });
 
+    test('stays open for a press on a toast and on the edge the panel is resized by', async () => {
+        await render(<Harness />);
+        await settle();
+        await pressOn(container.querySelector('[role="status"]')!);
+        await pressOn(container.querySelector('.sliding-column-resize')!);
+        expect(asked).toEqual([]);
+    });
+
+    test('takes the press from embedded pages and the title bar only while that press closes it', async () => {
+        await render(<Harness />);
+        await settle();
+        expect(document.documentElement.hasAttribute('data-popup-open')).toBe(true);
+        await render(<Harness dismissible={false} />);
+        await settle();
+        expect(document.documentElement.hasAttribute('data-popup-open')).toBe(false);
+    });
+
     test('a card that is not dismissible leaves a press on the page and on the shade alone, and hears Escape', async () => {
         await render(<Harness dismissible={false} />);
         await settle();
@@ -86,6 +109,8 @@ describe('a card beside a panel', () => {
         const dialog = draft().closest('[role="dialog"]')!;
         expect(dialog.getAttribute('aria-modal')).toBe('true');
         expect(dialog.contains(document.activeElement)).toBe(true);
+        // The page is out of reach for the keyboard and a screen reader, without a close part of the caller's.
+        expect(container.querySelector('main')!.closest('[aria-hidden="true"]')).not.toBeNull();
         await pressOn(shade());
         expect(asked).toEqual([false]);
     });

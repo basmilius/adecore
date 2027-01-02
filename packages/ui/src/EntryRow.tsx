@@ -24,7 +24,7 @@ export type EntryRowProps = Omit<useRender.ComponentProps<'button'>, 'title'> & 
 
 /* An entry of a list in order of time: what it is, one line about it and when. A button, unless `render` makes it a link. */
 export function EntryRow({ icon, title, detail, time, timeAt = 'end', selected = false, muted = false, render, className, ref, ...props }: EntryRowProps) {
-    const moment = time !== undefined && <span className="shrink-0 text-xs/5 text-text-muted tabular-nums">{time}</span>;
+    const moment = time !== undefined && <span className="shrink-0 text-xs/5 whitespace-nowrap text-text-muted tabular-nums">{time}</span>;
 
     return useRender({
         render,
@@ -41,7 +41,8 @@ export function EntryRow({ icon, title, detail, time, timeAt = 'end', selected =
             ),
             children: (
                 <>
-                    {timeAt === 'start' && <span className="flex w-10 shrink-0">{moment}</span>}
+                    {/* A clock with AM and PM is wider, and then is so in every row. */}
+                    {timeAt === 'start' && <span className="flex min-w-10 shrink-0">{moment}</span>}
                     <span className="grid h-5 w-4 shrink-0 place-items-center">{icon}</span>
                     <span className="flex min-w-0 grow flex-col">
                         <span className="truncate text-sm/5 text-text">{title}</span>
