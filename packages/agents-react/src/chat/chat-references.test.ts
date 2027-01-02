@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { referablesOfChats, type Referable, type Referables } from '../host/references';
-import { referenceDepth, referenceSuggestions, referenceTokens } from './chat-references';
+import { opensReferences, referenceDepth, referenceSuggestions, referenceTokens } from './chat-references';
 
 const ITEMS: Referable[] = [
     { id: 'view-research', name: 'Research Q3', kind: 'chat', group: 'views' },
@@ -84,6 +84,43 @@ describe('referenceSuggestions over a canvas', () => {
 
     test('typing the name of a canvas finds what stands on it', () => {
         expect(referenceSuggestions({ items, chatsOnly: false }, 'boa', [], 8).map((item) => item.id)).toEqual(['board', 'runner']);
+    });
+});
+
+describe('referenceSuggestions over a canvas with more nodes than fit', () => {
+    const api = { id: 'api', name: 'API', kind: 'canvas' } as const;
+    const nodeOn = (id: string, name: string): Referable => ({ id, name, kind: 'note', group: 'views', trail: [api] });
+    const nodes = Array.from({ length: 30 }, (_, i) => nodeOn(`note-${i}`, `Note ${i}`));
+    const items: Referable[] = [{ ...api, group: 'views' }, ...nodes, nodeOn('namesake', 'API')];
+    const ids = (from: readonly Referable[], query: string, limit: number): string[] =>
+        referenceSuggestions({ items: from, chatsOnly: false }, query, [], limit).map((item) => item.id);
+
+    test('a node named like its canvas keeps a place, in the order of the list', () => {
+        expect(ids(items, 'api', 4)).toEqual(['api', 'note-0', 'note-1', 'namesake']);
+    });
+
+    test('a canvas that comes along counts toward the limit, and a node that does not fit with it is left out', () => {
+        const first: Referable = { id: 'first', name: 'Note first', kind: 'note', group: 'canvas' };
+
+        expect(ids([first, ...items], 'note', 3)).toEqual(['first', 'api', 'note-0']);
+        expect(ids([first, ...items], 'note', 2)).toEqual(['first']);
+    });
+});
+
+describe('references that wait for a search', () => {
+    const board = { id: 'board', name: 'Board', kind: 'canvas' } as const;
+    const runner: Referable = { id: 'runner', name: 'Runner', kind: 'chat', group: 'views', trail: [board], searchOnly: true };
+    const items: Referable[] = [runner, { ...board, group: 'views' }, { id: 'plan', name: 'Plan', kind: 'note', group: 'views' }];
+
+    test('take no row and no place until a person types', () => {
+        expect(referenceSuggestions({ items, chatsOnly: false }, '', [], 2).map((item) => item.id)).toEqual(['board', 'plan']);
+        expect(referenceSuggestions({ items, chatsOnly: false }, 'run', [], 2).map((item) => item.id)).toEqual(['runner', 'board']);
+    });
+
+    test('open no menu on a bare # when nothing else is on offer', () => {
+        expect(opensReferences({ items, chatsOnly: false }, '')).toBe(true);
+        expect(opensReferences({ items, chatsOnly: true }, '')).toBe(false);
+        expect(opensReferences({ items, chatsOnly: true }, 'r')).toBe(true);
     });
 });
 

@@ -11,7 +11,7 @@ import { useChatScope } from '../../../scope';
 import { useReportedModelsByProvider } from '../../../state/chats';
 import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
-import { referenceSuggestions, referenceTokens } from '../../chat-references';
+import { opensReferences, referenceSuggestions, referenceTokens } from '../../chat-references';
 import { namesInPlace, type ChatDraft } from '../../drafts';
 import { usableSlashCommands } from '../../guards';
 import { rewritten } from '../../image-refs';
@@ -294,7 +294,8 @@ export function usePromptMenus<D extends PromptDraft>({
     const mentionCount = files.length + named.length;
     // A host with nothing to point at keeps `#fff` out of the way rather than saying nothing matches.
     const offersReferences = referables.items.some((item) => !referables.chatsOnly || item.kind === 'chat');
-    const referenceMenuOpen = !commandMenuOpen && !skillMenuOpen && !mentionMenuOpen && referenceQuery !== null && offersReferences;
+    const referenceMenuOpen =
+        !commandMenuOpen && !skillMenuOpen && !mentionMenuOpen && referenceQuery !== null && opensReferences(referables, referenceQuery.query);
 
     // What the editor draws as chips and the send checks are still in the text, under the name each was picked with.
     const referenceChips = referenceTokens([...draft.chats, ...draft.references], referables.items, draft.referenceNames).map((token) => {
