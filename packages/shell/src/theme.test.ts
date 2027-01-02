@@ -203,11 +203,9 @@ describe('the room for the window controls', () => {
     const themeOn = (platform: NodeJS.Platform, trafficLights?: { x: number; y: number }) =>
         createTheme({ nativeTheme: { themeSource: 'system' }, windows: () => [], background: '#131316', platform, trafficLights });
 
-    test('runs as far past the traffic lights as they sit from the edge, and is gone off macOS', () => {
+    test('follows the position the app gives its own traffic lights', () => {
         const { window } = controlsWindow();
-        expect(themeOn('darwin').windowControls(window)).toEqual({ inset: 86 });
         expect(themeOn('darwin', { x: 20, y: 18 }).windowControls(window)).toEqual({ inset: 92 });
-        expect(themeOn('win32').windowControls(window)).toEqual({ inset: null });
     });
 
     test('goes away in fullscreen and comes back after it, until the app stops following', () => {

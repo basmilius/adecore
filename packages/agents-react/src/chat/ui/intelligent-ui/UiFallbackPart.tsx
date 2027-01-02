@@ -1,5 +1,3 @@
-import { Icon } from '@adecore/ui';
-import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Markdown } from '../Markdown';
 
@@ -7,23 +5,21 @@ import { Markdown } from '../Markdown';
 type UiFallbackProblem = { kind: 'unknown'; component: string } | { kind: 'failed' };
 
 /*
- * One part of a block as the markdown it stands for, on a card in a quiet tile under a line that says why.
- * A person sees it as a repair, never as an error, so nothing here is red.
+ * One part of a block as the Markdown it stands for, plain among the other parts. The foot of the block says which
+ * components this version does not know; a part that failed while it was drawn says so itself. A person sees it as a
+ * repair, never as an error, so nothing here is red.
  */
 export function UiFallbackPart({ fallback, problem }: { fallback: string; problem: UiFallbackProblem }) {
     const { t } = useTranslation('agent-chat');
 
     return (
-        <div className="chat-ui-flat flex flex-col gap-1.5 rounded-xl bg-ui-tile p-1.5">
-            <span className="chat-ui-flat-inner flex items-center gap-1.5 px-1.5 pt-0.5 text-2xs text-text-muted">
-                <Icon icon={Info} size={12} className="shrink-0" />
-                {problem.kind === 'unknown' ? t('blocks.unknownComponent', { component: problem.component }) : t('blocks.renderFailed')}
-            </span>
-            {fallback !== '' && (
-                // A fallback is often data without a space in it, such as the JSON of a chart.
-                <div className="min-w-0 rounded-lg bg-ui-inset px-3 py-2.5 wrap-anywhere shadow-[inset_0_0_0_1px_var(--border)]">
-                    <Markdown text={fallback} fileLinks={false} />
-                </div>
+        // A fallback is often data without a space in it, such as the JSON of a chart.
+        <div className="flex min-w-0 flex-col gap-1 wrap-anywhere" data-ui-fallback={problem.kind}>
+            {fallback !== '' && <Markdown text={fallback} fileLinks={false} />}
+            {(problem.kind === 'failed' || fallback === '') && (
+                <span className="text-2xs text-text-muted">
+                    {problem.kind === 'failed' ? t('blocks.renderFailed') : t('blocks.unknownComponent', { component: problem.component })}
+                </span>
             )}
         </div>
     );

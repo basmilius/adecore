@@ -7,6 +7,7 @@ export {
     SettingsDialog,
     type SettingsDialogProps,
     type SettingsGroupEntry,
+    type SettingsHeroBar,
     type SettingsSearch,
     type SettingsSearchResult,
     type SettingsSectionEntry

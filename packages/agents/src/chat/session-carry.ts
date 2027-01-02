@@ -23,6 +23,7 @@ export interface SessionCarry {
     launchedRuntimeMode: RuntimeMode | null;
     launchedFolders: readonly string[];
     launchedProjectConfig: boolean;
+    launchedMemoryFolder?: string;
     launchedResume: string | null;
     sentTurn: { turnId: string; input: TurnInput } | null;
     streamedReply: string | null;
@@ -31,6 +32,7 @@ export interface SessionCarry {
     quietWatched: boolean;
     quietTurnId: string | null;
     sendAfterStop: boolean;
+    stoppedTurnId: string | null;
     sendAfterReplacement: boolean;
     staleResults: number;
     spokenTurnId: string | null;

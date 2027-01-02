@@ -1,4 +1,4 @@
-import type { AgentKind } from '@adecore/agent-contracts';
+import { clipText, type AgentKind } from '@adecore/agent-contracts';
 import { defaultAccountEnv } from '../providers/accounts/accounts.ts';
 import { cliExecutable, runsClaudeCode, type ChatProvider } from '../providers/provider.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
@@ -22,7 +22,7 @@ export interface ChatTitleInput {
 }
 
 function cap(text: string, limit: number): string {
-    return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+    return text.length <= limit ? text : `${clipText(text, limit)}...`;
 }
 
 /* JSON, since a model left to write freely opens with a sentence, and that sentence would become the name. */
@@ -56,15 +56,11 @@ export function parseTitle(output: string): string | null {
         return null;
     }
 
-    let parsed: unknown;
+    let parsed: { title: unknown };
 
     try {
-        parsed = JSON.parse(output.slice(start, end + 1));
+        parsed = JSON.parse(output.slice(start, end + 1)) as { title: unknown };
     } catch {
-        return null;
-    }
-
-    if (typeof parsed !== 'object' || parsed === null || !('title' in parsed)) {
         return null;
     }
 
@@ -82,15 +78,13 @@ export function namedByOneShot(provider: Pick<ChatProvider, 'claudeCode' | 'oneS
 }
 
 /*
- * A title for a chat whose CLI names nothing itself, from the agent CLI the host already has in
- * its one-shot print mode. Null when no CLI here answers a single prompt, when it fails or when it
- * takes too long: the name the client derived from the prompt then stays.
- *
- * The chat's own CLI runs under the chat's account (`env`, else `input.env`), so the first prompt and
- * answer go to the plan the chat itself runs on. When that CLI cannot answer, another installed one
- * may name a chat of the default account, in the environment of its own default account, since the
- * chat's account belongs to the chat's CLI alone. A chat on an extra account is named by its own CLI or by none: another CLI would
- * send the conversation to a plan the person did not pick for it.
+ * A title for a chat whose CLI names nothing itself, from an agent CLI the host already has, in its
+ * one-shot print mode. Null when none can answer, when it fails or when it takes too long. The chat's own
+ * CLI runs under the chat's account (`input.env`), so the first prompt and answer go to the plan the chat
+ * itself runs on. Another installed one steps in only for a chat of the default account, in the
+ * environment of its own default account: for an extra account it would send the conversation to a plan
+ * the person did not pick. `env` is the host's own environment, which every default account starts from;
+ * absent, this process's.
  */
 export async function suggestChatTitle(
     registry: ProviderRegistry,
@@ -111,7 +105,7 @@ export async function suggestChatTitle(
         return null;
     }
 
-    const accountEnv = (own ? (env ?? input.env) : undefined) ?? defaultAccountEnv(provider, process.env);
+    const accountEnv = (own ? input.env : undefined) ?? defaultAccountEnv(provider, env ?? process.env);
     const runEnv = provider.oneShotEnv === undefined ? accountEnv : { ...accountEnv, ...provider.oneShotEnv };
 
     try {

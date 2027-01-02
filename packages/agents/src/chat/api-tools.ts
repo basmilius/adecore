@@ -1,9 +1,10 @@
 import type { ChatFileChange, RuntimeMode } from '@adecore/agent-contracts';
+import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import { executeApiCommand } from './api-command-tool.ts';
-import { executeApiFileTool } from './api-file-tools.ts';
+import { executeApiFileTool, MAX_PATH_LENGTH, MAX_READ_OFFSET } from './api-file-tools.ts';
 
-const toolPath = z.string().min(1).max(1024);
+const toolPath = z.string().min(1).max(MAX_PATH_LENGTH);
 
 function toolCall<Name extends string, Shape extends z.ZodRawShape>(name: Name, fields: Shape) {
     return z.object({ type: z.literal('tool.call'), id: z.string(), name: z.literal(name), ...fields });
@@ -11,7 +12,7 @@ function toolCall<Name extends string, Shape extends z.ZodRawShape>(name: Name, 
 
 const ApiToolCallSchema = z.discriminatedUnion('name', [
     toolCall('list_files', { path: toolPath }),
-    toolCall('read_file', { path: toolPath, offset: z.number().int().min(0).max(100_000), limit: z.number().int().min(1).max(100).optional() }),
+    toolCall('read_file', { path: toolPath, offset: z.number().int().min(0).max(MAX_READ_OFFSET), limit: z.number().int().min(1).max(100).optional() }),
     toolCall('search_files', { path: toolPath, query: z.string().min(1).max(500), glob: z.string().max(200).optional() }),
     toolCall('edit_file', { path: toolPath, oldText: z.string().min(1).max(12000), newText: z.string().max(12000) }),
     toolCall('write_file', { path: toolPath, content: z.string().max(12000) }),
@@ -30,8 +31,6 @@ export interface ApiToolDefinition {
 export interface ApiToolResult {
     output: string;
     failed: boolean;
-    // Only validation failures before any side effect may let the model correct its input.
-    recoverable?: boolean;
     changes?: ChatFileChange[];
 }
 
@@ -49,40 +48,30 @@ export const API_TOOL_NAMES = {
     ask_user: 'AskUserQuestion'
 } as const satisfies Record<ApiToolCall['name'], string>;
 
-const string = { type: 'string' };
+const DESCRIPTIONS: Record<ApiToolCall['name'], string> = {
+    list_files: 'List a project directory. Paths must be relative, with forward slashes.',
+    read_file: 'Read up to 100 lines of a project file. Offset is zero-based; continue using nextOffset.',
+    search_files: 'Search project files for text.',
+    edit_file: 'Replace one exact occurrence of oldText in a project file. Read it first.',
+    write_file: 'Write a project file, up to 12000 characters.',
+    run_command: 'Run a shell command in the project. Windows uses PowerShell; macOS/Linux use sh.',
+    ask_user:
+        'Ask the person a question and wait for the answer. Use it whenever you need a decision, a preference or a fact you cannot find in the project, instead of writing the question in your reply. Give options when the answer is a choice.'
+};
 
-function definition(
-    name: ApiToolCall['name'],
-    description: string,
-    properties: Record<string, unknown>,
-    required = Object.keys(properties)
-): ApiToolDefinition {
-    return { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } };
-}
+export const API_TOOLS: readonly ApiToolDefinition[] = ApiToolCallSchema.options.map((option) => {
+    const { type: _type, id: _id, name, ...fields } = option.shape;
 
-export const API_TOOLS: readonly ApiToolDefinition[] = [
-    definition('list_files', 'List a project directory. Paths must be relative, with forward slashes.', { path: string }),
-    definition(
-        'read_file',
-        'Read up to 100 lines of a project file. Offset is zero-based; continue using nextOffset.',
-        {
-            path: string,
-            offset: { type: 'integer', minimum: 0 },
-            limit: { type: 'integer', minimum: 1, maximum: 100 }
-        },
-        ['path', 'offset']
-    ),
-    definition('search_files', 'Search project files for text.', { path: string, query: string, glob: string }, ['path', 'query']),
-    definition('edit_file', 'Replace one exact occurrence of oldText in a project file. Read it first.', { path: string, oldText: string, newText: string }),
-    definition('write_file', 'Write a project file, up to 12000 characters.', { path: string, content: string }),
-    definition('run_command', 'Run a shell command in the project. Windows uses PowerShell; macOS/Linux use sh.', { command: string }),
-    definition(
-        'ask_user',
-        'Ask the person a question and wait for the answer. Use it whenever you need a decision, a preference or a fact you cannot find in the project, instead of writing the question in your reply. Give options when the answer is a choice.',
-        { question: string, options: { type: 'array', items: string, maxItems: 6 } },
-        ['question']
-    )
-];
+    const { properties, required } = z.toJSONSchema(z.object(fields), {
+        // Not every model API accepts a length limit in a tool definition, so none goes along.
+        override: ({ jsonSchema }) => {
+            delete jsonSchema.minLength;
+            delete jsonSchema.maxLength;
+        }
+    });
+
+    return { name: name.value, description: DESCRIPTIONS[name.value], parameters: { type: 'object', properties, required, additionalProperties: false } };
+});
 
 /*
  * The mode a chat on a plain API works in. `auto` is a CLI's own classifier deciding what is safe, which a
@@ -112,13 +101,9 @@ export function apiNeedsApproval(mode: RuntimeMode, tool: string): boolean {
 }
 
 export function apiToolCall(id: string, name: string, argumentsJson: string): ApiToolCall {
-    if (!API_TOOLS.some((entry) => entry.name === name)) {
-        throw new Error('Unsupported tool requested.');
-    }
-
     const input: unknown = JSON.parse(argumentsJson);
 
-    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    if (!isRecord(input)) {
         throw new Error('Invalid tool arguments.');
     }
 

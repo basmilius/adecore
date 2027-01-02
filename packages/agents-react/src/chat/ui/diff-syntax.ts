@@ -4,7 +4,7 @@ import type { DiffDocument } from '@adecore/merge';
 import type { DiffSyntaxRuntime } from './diff/syntax-runtime';
 
 export { createDiffSyntaxRuntime, diffSyntaxRuntime } from './diff/syntax-runtime';
-export type { DiffSyntaxRuntime, DiffSyntaxRuntimeOptions, DiffSyntaxSession } from './diff/syntax-runtime';
+export type { DiffSyntaxRuntime } from './diff/syntax-runtime';
 
 export interface DiffSyntaxMapping {
     readonly documents: Readonly<Record<'old' | 'new', DiffSyntaxDocument>>;
@@ -59,14 +59,11 @@ export function diffSourceTokens(document: DiffDocument, mapping: DiffSyntaxMapp
 
                 const count = text.length;
 
-                void sides[side].request(block).then(
-                    (packet) => {
-                        if (!disposed) {
-                            publish(text.map((text, line) => (packet === null || packet.lines.length !== count + 1 ? null : lineTokensOf(packet, line, text))));
-                        }
-                    },
-                    () => publish(text.map(() => null))
-                );
+                void sides[side]
+                    .request(block)
+                    .then((packet) =>
+                        publish(text.map((text, line) => (packet === null || packet.lines.length !== count + 1 ? null : lineTokensOf(packet, line, text))))
+                    );
             }
 
             return undefined;

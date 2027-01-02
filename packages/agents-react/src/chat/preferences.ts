@@ -30,7 +30,9 @@ export interface ChatPreferences {
     readingWidth: ChatReadingWidth;
     /* Which key sends from the composer. It never reaches a machine either. */
     sendKey: ChatSendKey;
-    /* The models a person starred, per CLI, which the pickers list first. Neither does this. */
+    /* Whether the task list of a composer opens as one line, as the person left the last one. It never reaches a machine either. */
+    tasksFolded: boolean;
+    /* The models a person starred, per CLI, which the pickers list first. It never reaches a machine either. */
     favoriteModels: Partial<Record<AgentKind, string[]>>;
     /* When a person last changed any of it; what settles whose pick a machine uses when several clients told it one. */
     changedAt: number;
@@ -44,6 +46,7 @@ export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
     accountByMachine: {},
     readingWidth: DEFAULT_READING_WIDTH,
     sendKey: DEFAULT_SEND_KEY,
+    tasksFolded: false,
     favoriteModels: {},
     changedAt: 0
 };
@@ -84,6 +87,7 @@ export function parseChatPreferences(raw: string | null): ChatPreferences {
             accountByMachine: { ...stored.accountByMachine },
             readingWidth: isChatReadingWidth(stored.readingWidth) ? stored.readingWidth : DEFAULT_READING_WIDTH,
             sendKey: isChatSendKey(stored.sendKey) ? stored.sendKey : DEFAULT_SEND_KEY,
+            tasksFolded: stored.tasksFolded === true,
             favoriteModels: parseFavoriteModels(stored.favoriteModels),
             changedAt: typeof stored.changedAt === 'number' ? stored.changedAt : 0
         };
@@ -158,16 +162,11 @@ export function chatPreferencesPayload(
     accounts?: ProviderAccounts | null,
     ordered = false
 ): ChatPreferencesPayload {
-    const kinds = ordered
-        ? [...new Set(Object.values(accounts?.accounts ?? {}).map((account) => account.kind))]
-        : Object.keys(preferences.accountByMachine[scopeId] ?? {});
+    const known = accounts?.accounts ?? {};
+    const kinds = ordered ? [...new Set(Object.values(known).map((account) => account.kind))] : Object.keys(preferences.accountByMachine[scopeId] ?? {});
 
     const picks = kinds.flatMap((provider) => {
-        const account = ordered
-            ? accounts
-                ? topAccountOf(accounts.accounts, provider)
-                : null
-            : accountFor(preferences, scopeId, provider as AgentKind, accounts);
+        const account = ordered ? topAccountOf(known, provider) : accountFor(preferences, scopeId, provider as AgentKind, accounts);
 
         return account === null || (ordered && account === provider) ? [] : [[provider, account] as const];
     });
@@ -227,6 +226,11 @@ export function rememberReadingWidth(readingWidth: ChatReadingWidth): void {
 /* Leaves `changedAt` alone, like the reading width. */
 export function rememberSendKey(sendKey: ChatSendKey): void {
     store({ ...useChatPreferences.getState(), sendKey });
+}
+
+/* Leaves `changedAt` alone, like the reading width. */
+export function rememberTasksFolded(tasksFolded: boolean): void {
+    store({ ...useChatPreferences.getState(), tasksFolded });
 }
 
 export function rememberChatSelection(provider: AgentKind, selection: ModelSelection): void {

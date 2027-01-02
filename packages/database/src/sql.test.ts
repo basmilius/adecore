@@ -6,7 +6,6 @@ import {
     notEqualsCondition,
     orderByClause,
     parseOrderBy,
-    parseOrderByLoose,
     qualifiedName,
     quoteIdentifier,
     sqlLiteral
@@ -108,40 +107,36 @@ describe('orderByClause', () => {
 });
 
 describe('parseOrderBy', () => {
-    const columns = ['id', 'name', 'created_at'];
-
     test('reads empty text as no sorts', () => {
-        expect(parseOrderBy('sqlite', '  ', columns)).toEqual([]);
+        expect(parseOrderBy('sqlite', '')).toEqual([]);
+        expect(parseOrderBy('sqlite', '  ')).toEqual([]);
     });
 
-    test('reads bare and quoted columns with and without a direction', () => {
-        expect(parseOrderBy('sqlite', 'created_at DESC, "name"', columns)).toEqual([
-            { column: 'created_at', direction: 'desc' },
+    test('reads bare and quoted columns with and without a direction, keeping the spelling', () => {
+        expect(parseOrderBy('sqlite', 'Created_At DESC, "name"')).toEqual([
+            { column: 'Created_At', direction: 'desc' },
             { column: 'name', direction: 'asc' }
         ]);
-        expect(parseOrderBy('mysql', '`id` desc', columns)).toEqual([{ column: 'id', direction: 'desc' }]);
-    });
-
-    test('finds a column without regard to case', () => {
-        expect(parseOrderBy('sqlite', 'NAME asc', columns)).toEqual([{ column: 'name', direction: 'asc' }]);
+        expect(parseOrderBy('sqlite', 'NAME asc')).toEqual([{ column: 'NAME', direction: 'asc' }]);
+        expect(parseOrderBy('mysql', '`id` desc')).toEqual([{ column: 'id', direction: 'desc' }]);
     });
 
     test('undoes the doubled quote mark of a quoted name', () => {
-        expect(parseOrderBy('sqlite', '"we""ird"', ['we"ird'])).toEqual([{ column: 'we"ird', direction: 'asc' }]);
+        expect(parseOrderBy('sqlite', '"we""ird"')).toEqual([{ column: 'we"ird', direction: 'asc' }]);
     });
 
-    test('is null for anything that is not a plain list of known columns', () => {
-        expect(parseOrderBy('sqlite', 'unknown', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', 'lower(name)', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', 'name DESC NULLS LAST', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', 'name,', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', ',name', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', 'name, name DESC', columns)).toBeNull();
-        expect(parseOrderBy('sqlite', '1', columns)).toBeNull();
+    test('is null for anything that is not a plain list', () => {
+        expect(parseOrderBy('sqlite', 'lower(name)')).toBeNull();
+        expect(parseOrderBy('sqlite', 'name NULLS LAST')).toBeNull();
+        expect(parseOrderBy('sqlite', 'name DESC NULLS LAST')).toBeNull();
+        expect(parseOrderBy('sqlite', 'name,')).toBeNull();
+        expect(parseOrderBy('sqlite', ',name')).toBeNull();
+        expect(parseOrderBy('sqlite', 'name, name DESC')).toBeNull();
+        expect(parseOrderBy('sqlite', '1')).toBeNull();
     });
 
     test('does not take a double quoted word for a column in MySQL', () => {
-        expect(parseOrderBy('mysql', '"name"', columns)).toBeNull();
+        expect(parseOrderBy('mysql', '"name"')).toBeNull();
     });
 
     test('reads what orderByClause writes', () => {
@@ -151,27 +146,8 @@ describe('parseOrderBy', () => {
         ];
 
         for (const engine of ['sqlite', 'mysql'] as const) {
-            expect(parseOrderBy(engine, orderByClause(engine, sorts), columns)).toEqual(sorts);
+            expect(parseOrderBy(engine, orderByClause(engine, sorts))).toEqual(sorts);
         }
-    });
-});
-
-describe('parseOrderByLoose', () => {
-    test('reads a plain list without knowing the columns, keeping the spelling', () => {
-        expect(parseOrderByLoose('sqlite', 'Created_At DESC, "name"')).toEqual([
-            { column: 'Created_At', direction: 'desc' },
-            { column: 'name', direction: 'asc' }
-        ]);
-    });
-
-    test('is null for anything that is not a plain list', () => {
-        expect(parseOrderByLoose('sqlite', 'lower(name)')).toBeNull();
-        expect(parseOrderByLoose('sqlite', 'name NULLS LAST')).toBeNull();
-        expect(parseOrderByLoose('mysql', '"name"')).toBeNull();
-    });
-
-    test('reads empty text as no sorts', () => {
-        expect(parseOrderByLoose('sqlite', '')).toEqual([]);
     });
 });
 

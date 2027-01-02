@@ -1,23 +1,9 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { describe, expect, test } from 'bun:test';
+import { at, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
 
 async function setup(served = true) {
     const service = new FakeLanguageService();
@@ -29,11 +15,7 @@ async function setup(served = true) {
         ]);
     }
 
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'let value = 1;\nvalue + 1;', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, language } = await mountLanguage(service, { text: 'let value = 1;\nvalue + 1;', uri });
 
     const asked = () => service.calls.filter((call) => call.method === 'textDocument/codeAction').map((call) => call.params);
 
@@ -87,6 +69,33 @@ describe('the context menu', () => {
 
         expect(language.popups.slot('menu').get()).toEqual({ x: 5, y: 6, refactors: [] });
         expect(asked()).toEqual([]);
+    });
+
+    test('pastes at every caret when the browser refuses its own paste', async () => {
+        const { editor, language } = await setup();
+        const carets = [at(0, 14), at(1, 10)].map((position) => ({ start: position, end: position }));
+        editor.setSelections(carets);
+        const globals = { document: { execCommand: () => false }, navigator: { clipboard: { readText: () => Promise.resolve('X') } } };
+        const previous = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+
+        for (const [name, value] of Object.entries(globals)) {
+            Object.defineProperty(globalThis, name, { value, configurable: true });
+        }
+
+        try {
+            language.contextMenu.clipboard('paste');
+            await settle();
+        } finally {
+            for (const [name, descriptor] of previous) {
+                if (descriptor === undefined) {
+                    Reflect.deleteProperty(globalThis, name);
+                } else {
+                    Object.defineProperty(globalThis, name, descriptor);
+                }
+            }
+        }
+
+        expect(editor.getText()).toBe('let value = 1;X\nvalue + 1;X');
     });
 
     test('closes when the editor lets go of the document', async () => {

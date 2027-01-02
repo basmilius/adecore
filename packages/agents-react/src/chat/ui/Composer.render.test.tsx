@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import type {
     ChatQuestionItem,
     ChatQueuedMessage,
@@ -23,6 +23,8 @@ import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatActions, type ChatHost, type ChatToast, type ComposerHeaderSlotProps, type ComposerStatusItem } from '../../host/host';
 import type { PromptDraft } from '../../host/prompts';
 import type { Referables } from '../../host/references';
+import { lendLocalStorage } from '../../local-storage.fixture.test';
+import { lendGlobals, lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { useProviderAccountsStore } from '../../state/provider-accounts';
@@ -31,13 +33,16 @@ import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
-import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
+import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, flushDrafts, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
+import { uploadKey } from '../image-refs';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
+import { renderTracker } from '../render-harness.fixture.test';
 import { forgetReturnedMessages } from '../returned-messages';
 import { forgetStashed, reloadStash, useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
 import { imagesOf, pillsOf } from './composer/image-field';
+import { QuoteTakerContext, type QuoteTaker } from './quote-selection';
 
 const SCOPE_ID = 'composer-test';
 const CHAT = 'chat';
@@ -73,7 +78,7 @@ function providerOf(capabilities: Partial<ProviderCapabilities>, model: ModelInf
         defaultModel: 'model',
         capabilities: { ...CAPABILITIES, ...capabilities },
         resumeCommand: 'claude --resume {id}'
-    } as ProviderInfo;
+    };
 }
 
 function infoOf(patch: Partial<ChatThreadInfo> = {}): ChatThreadInfo {
@@ -92,7 +97,7 @@ function infoOf(patch: Partial<ChatThreadInfo> = {}): ChatThreadInfo {
         usage: { turns: 0, contextTokens: 0, contextWindow: 200_000, costUsd: 0 },
         background: [],
         ...patch
-    } as unknown as ChatThreadInfo;
+    } as ChatThreadInfo;
 }
 
 interface Options {
@@ -145,6 +150,8 @@ interface Mounted {
     switchChat(chatId: string): Promise<void>;
     /* The chat moves on under the mounted composer, such as a turn that ends. */
     update(info: ChatThreadInfo, items: ChatThreadItem[]): Promise<void>;
+    /* What the buttons on a selection in an answer hand the composer. */
+    quote: QuoteTaker;
     /* The chat each send went to, beside `sent`. */
     sentTo: string[];
 }
@@ -189,83 +196,18 @@ function withEditorGlobals(page: ReturnType<typeof createPage>): () => void {
     };
 
     const document = page.document as unknown as Record<string, unknown>;
-    const window = page.window as unknown as Record<string, unknown>;
     document.getSelection = () => selection;
     document.hasFocus = () => false;
-    window.getSelection = () => selection;
-    const ownReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
-    Object.defineProperty(globalThis, 'FileReader', { value: ownReader?.value ?? DataUrlReader, configurable: true });
-    // No frame ever comes, so the editor never measures a layout linkedom does not have.
-    window.requestAnimationFrame = () => 0;
-    window.cancelAnimationFrame = () => {};
 
-    const fromPage = [
-        'window',
-        'document',
-        'Node',
-        'Element',
-        'HTMLElement',
-        'getComputedStyle',
-        'requestAnimationFrame',
-        'cancelAnimationFrame',
-        'MutationObserver'
-    ];
-
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'];
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
-
-    return () => {
-        if (ownReader === undefined) {
-            Reflect.deleteProperty(globalThis, 'FileReader');
-        }
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    };
-}
-
-interface Fiber {
-    type: unknown;
-    memoizedProps: Record<string, unknown> | null;
-    child: Fiber | null;
-    sibling: Fiber | null;
-}
-
-function propsIn(container: object, ...path: string[]): Record<string, unknown> | null {
-    const key = Object.keys(container).find((entry) => entry.startsWith('__reactContainer$'))!;
-
-    const find = (fiber: Fiber | null, name: string): Fiber | null => {
-        for (let node = fiber; node !== null; node = node.sibling) {
-            const found = typeof node.type === 'function' && (node.type as { name: string }).name === name ? node : find(node.child, name);
-
-            if (found !== null) {
-                return found;
-            }
-        }
-
-        return null;
-    };
-
-    let fiber: Fiber | null = (container as Record<string, { stateNode: { current: Fiber } }>)[key]!.stateNode.current;
-
-    for (const name of path) {
-        fiber = find(fiber?.child ?? null, name);
-    }
-
-    return fiber?.memoizedProps ?? null;
+    return lendPage(page, {
+        getComputedStyle: page.window.getComputedStyle,
+        getSelection: () => selection,
+        FileReader: globalThis.FileReader ?? DataUrlReader,
+        MutationObserver: page.window.MutationObserver,
+        // No frame ever comes, so the editor never measures a layout linkedom does not have.
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {}
+    });
 }
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -335,25 +277,34 @@ async function mount(options: Options = {}): Promise<Mounted> {
     const sentTo: string[] = [];
     let chat = CHAT;
     const chats = new Set([CHAT]);
+    let taker: QuoteTaker | null = null;
+
+    const registerTaker = (take: QuoteTaker): (() => void) => {
+        taker = take;
+
+        return () => (taker = null);
+    };
 
     const elementOf = (chatId: string) => (
         <ChatHostProvider host={host}>
             <ChatScopeContext.Provider value={scope}>
-                <Composer
-                    chatId={chatId}
-                    info={{ ...info, chatId } as ChatThreadInfo}
-                    focused={options.focused ?? false}
-                    disabled={options.disabled ?? false}
-                    readOnly={options.readOnly ?? false}
-                    providerFixed={false}
-                    onSend={(text, extras) => {
-                        sent.push({ text, extras });
-                        sentTo.push(chatId);
+                <QuoteTakerContext.Provider value={registerTaker}>
+                    <Composer
+                        chatId={chatId}
+                        info={{ ...info, chatId }}
+                        focused={options.focused ?? false}
+                        disabled={options.disabled ?? false}
+                        readOnly={options.readOnly ?? false}
+                        providerFixed={false}
+                        onSend={(text, extras) => {
+                            sent.push({ text, extras });
+                            sentTo.push(chatId);
 
-                        return options.onSend?.(text, extras);
-                    }}
-                    onRetarget={async () => undefined}
-                />
+                            return options.onSend?.(text, extras);
+                        }}
+                        onRetarget={async () => undefined}
+                    />
+                </QuoteTakerContext.Provider>
             </ChatScopeContext.Provider>
         </ChatHostProvider>
     );
@@ -393,12 +344,13 @@ async function mount(options: Options = {}): Promise<Mounted> {
         sent,
         calls,
         sentTo,
+        quote: (quotes, itemId) => taker?.(quotes, itemId),
         view,
         visibility,
         switchChat: async (chatId) => {
             chat = chatId;
             chats.add(chatId);
-            useChats.getState().reset(scope.keyOf(chatId), { ...info, chatId } as ChatThreadInfo, []);
+            useChats.getState().reset(scope.keyOf(chatId), { ...info, chatId }, []);
             await visibility(true);
         },
         update: async (next, items) => {
@@ -429,7 +381,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
         click: (target, modifiers = {}) => fire(target, 'click', { button: 0, altKey: false, shiftKey: false, ...modifiers }),
         fire,
         byLabel: (label) => page.host.querySelector(`[aria-label="${label}"]`),
-        propsOf: (...path) => propsIn(page.host, ...path),
+        propsOf: (...path) => renderTracker(page.host).propsOf(...path),
         draw: async (node) => {
             const container = page.document.createElement('div');
             page.document.body.appendChild(container);
@@ -472,11 +424,87 @@ function clearShelf(): void {
     }
 }
 
+/* A shelf that is empty when the test starts and again when it ends. */
+function emptyShelf(): void {
+    clearShelf();
+    cleanups.push(clearShelf);
+}
+
 /* Lets a host's answer, or a debounce `ms` long, land. */
 async function settle(ms = 0): Promise<void> {
     await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, ms));
     });
+}
+
+/* Lets an answer reach whoever waits for it, without letting the composer draw. */
+async function answered(): Promise<void> {
+    for (let turn = 0; turn < 10; turn += 1) {
+        await Promise.resolve();
+    }
+}
+
+/* File reads that wait until the test lets each one finish or fail. */
+function holdReads(): Array<{ finish(): void; fail(): void }> {
+    const readers: Array<{ finish(): void; fail(): void }> = [];
+
+    class HeldReader {
+        result: string | null = null;
+        error: Error | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        readAsDataURL(file: File): void {
+            readers.push({
+                finish: () => {
+                    this.result = `data:${file.type};base64,${btoa('image')}`;
+                    this.onload?.();
+                },
+                fail: () => {
+                    this.error = new Error('unreadable');
+                    this.onerror?.();
+                }
+            });
+        }
+    }
+
+    cleanups.push(lendGlobals({ FileReader: HeldReader }));
+
+    return readers;
+}
+
+/* The rows a menu holds, drawn as its open popup would draw them. */
+async function menuRows(composer: Mounted, owner: string): Promise<HTMLElement[]> {
+    const popup = composer.propsOf(owner, 'MenuPopup') as { children: ReactNode };
+    const drawn = await composer.draw(<Menu.Root>{popup.children}</Menu.Root>);
+
+    return [...drawn.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+/* The first element of a component of this name among what a popup was given, for one linkedom cannot open. */
+function elementNamed(node: ReactNode, name: string): ReactElement<Record<string, unknown>> | null {
+    for (const child of Children.toArray(node)) {
+        if (!isValidElement<Record<string, unknown>>(child)) {
+            continue;
+        }
+
+        if (typeof child.type === 'function' && child.type.name === name) {
+            return child;
+        }
+
+        const found = elementNamed(child.props.children as ReactNode, name);
+
+        if (found !== null) {
+            return found;
+        }
+    }
+
+    return null;
+}
+
+/* Every line under the box, for when a message that waits to be put back stands beside a notice. */
+function notices(composer: Mounted): string[] {
+    return [...composer.page.host.querySelectorAll('[role="status"] > span, [role="alert"] > span')].map((line) => line.textContent ?? '');
 }
 
 describe('sending', () => {
@@ -510,29 +538,219 @@ describe('sending', () => {
     });
 });
 
+describe('replying per point', () => {
+    const NOTICE = '1 point has no answer. Send again to leave it out.';
+
+    const withPoints = async (options: Options = {}, points = ['One', 'Two']): Promise<Mounted> => {
+        const composer = await mount(options);
+        await act(async () => composer.quote(points, 'reply'));
+
+        return composer;
+    };
+
+    test('each answer leaves under its question, with where both stand and the reply they are about', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Tab');
+        await composer.type('no');
+        await composer.press('Enter');
+
+        expect(composer.sent).toHaveLength(1);
+        const { text, extras } = composer.sent[0]!;
+        expect(text).toBe('> One\n\nyes\n\n> Two\n\nno');
+        expect(extras.quotes).toEqual([
+            { from: 0, to: 5, answer: { from: 7, to: 10 }, source: { kind: 'reply', itemId: 'reply' } },
+            { from: 12, to: 17, answer: { from: 19, to: 21 }, source: { kind: 'reply', itemId: 'reply' } }
+        ]);
+        expect(composer.text()).toBe('');
+        expect(readDraft(CHAT)).toEqual(EMPTY_DRAFT);
+    });
+
+    test('Shift+Enter twice leaves the answer, and that text is kept apart in the message', async () => {
+        const composer = await withPoints({}, ['One']);
+        await composer.type('yes');
+        await composer.press('Enter', { shiftKey: true });
+        await composer.press('Enter', { shiftKey: true });
+        await composer.type('And more.');
+        await composer.press('Enter');
+
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes\n\n---\n\nAnd more.']);
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test('Enter waits once while a point has no answer, and the next one sends without it', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        expect(notices(composer)).toEqual([NOTICE]);
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes']);
+    });
+
+    test('an edit after the notice makes the next Enter wait again, and Tab goes to the open point', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Enter');
+        await composer.type('!');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        await composer.press('Tab');
+        await composer.type('no');
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes!\n\n> Two\n\nno']);
+    });
+
+    test('Command+Enter and a message with one quote never wait', async () => {
+        const composer = await withPoints();
+        await composer.press('Enter', { metaKey: true });
+        await act(async () => composer.quote(['Three'], 'reply'));
+        await composer.press('Enter');
+        // Nothing but questions still goes, since there is nothing else to send.
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\n> Two', '> Three']);
+    });
+
+    test('a command in an answer expands there and leaves the points alone', async () => {
+        const expand = async (args: string): Promise<string> => `Check ${args}`;
+        const composer = await withPoints({
+            host: { useExpandingCommands: () => [{ name: 'check', hint: '', expand }] }
+        });
+
+        await composer.type('/check it');
+        await composer.press('Enter');
+        await settle();
+        expect(composer.sent).toEqual([]);
+        expect(composer.text()).toBe('One\nCheck it\nTwo\n');
+        await composer.press('Enter', { metaKey: true });
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nCheck it']);
+    });
+
+    test('a mention in an answer goes along with the message, and the words of a question name nothing', async () => {
+        const text = 'See @a.ts\n@b.ts then';
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['a.ts', 'b.ts'], quotes: [{ from: 0, to: 9, answer: { from: 10, to: text.length } }] });
+        const composer = await mount();
+        await composer.press('Enter');
+        expect(composer.sent[0]!.text).toBe('> See @a.ts\n\n@b.ts then');
+        expect(composer.sent[0]!.extras.mentions).toEqual(['b.ts']);
+    });
+
+    test('points come back as they were after the composer is drawn anew', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.remount();
+        expect(composer.text()).toBe('One\nyes\nTwo\n');
+        await composer.press('Enter', { metaKey: true });
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test.each([
+        ['queue', 'Add to the list. Hold Option or Alt to send it now.'],
+        ['steer', 'Steer now. Hold Option or Alt to add it to the list.']
+    ] as const)('an Enter that waits for a point leaves the send on %s, with a list above the box', async (delivery, label) => {
+        const composer = await withPoints({
+            info: infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue: [{ id: 'task', text: 'Later', createdAt: 1 }] }),
+            host: { useSendDelivery: () => delivery }
+        });
+
+        await composer.type('yes');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        expect(notices(composer)).toContain(NOTICE);
+        expect(composer.byLabel(label)).not.toBeNull();
+        expect(composer.byLabel('Tasks')).not.toBeNull();
+        expect(composer.text()).toContain('yes');
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.extras.delivery)).toEqual([delivery]);
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test('a question that opens with a slash is steered, since it is no command', async () => {
+        const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true });
+        const composer = await withPoints({ info: busy, host: { useSendDelivery: () => 'steer' } }, ['/compact now?']);
+        await composer.type('no');
+        await composer.press('Enter');
+        expect(composer.sent[0]!.extras.delivery).toBe('steer');
+    });
+
+    test('a message taken back from the queue is points again', async () => {
+        const composer = await mount({
+            info: infoOf({
+                activeTurnId: 'turn-1',
+                status: 'running',
+                running: true,
+                queue: [{ id: 'queued', text: '> One\n\nyes\n\n---\n\nMore', quotes: [{ from: 0, to: 5, answer: { from: 7, to: 10 } }], createdAt: 1 }]
+            })
+        });
+
+        await composer.click(composer.byLabel('Edit task 1')!);
+        await settle();
+        expect(composer.text()).toBe('One\nyes\nMore');
+        expect(readDraft(CHAT).quotes).toEqual([{ from: 0, to: 3, answer: { from: 4, to: 7 } }]);
+    });
+});
+
 describe('steering', () => {
-    const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true } as Partial<ChatThreadInfo>);
+    const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true });
 
     test('a running turn takes the message when the host steers and the provider can', async () => {
         const composer = await mount({ info: busy, host: { useSendDelivery: () => 'steer' } });
         await composer.type('Also this');
-        expect(composer.byLabel('Send now. Hold Option or Alt to queue.')).not.toBeNull();
+        expect(composer.byLabel('Steer now. Hold Option or Alt to add it to the list.')).not.toBeNull();
         await composer.press('Enter');
         expect(composer.sent[0]?.extras.delivery).toBe('steer');
+    });
+
+    test('a message on its way into the turn draws no list, and a task beside it does', async () => {
+        const aside = { id: 'aside', text: 'Also this', createdAt: 1, steering: true };
+        const composer = await mount({ info: { ...busy, queue: [aside] } });
+        expect(composer.byLabel('Tasks')).toBeNull();
+        expect(composer.page.host.textContent).not.toContain('Also this');
+        await composer.update({ ...busy, queue: [aside, { id: 'task', text: 'Later', createdAt: 2 }] }, []);
+        expect(composer.byLabel('Tasks')).not.toBeNull();
+        expect(composer.page.host.textContent).not.toContain('Also this');
     });
 
     test('Alt sends the other way', async () => {
         const composer = await mount({ info: busy, host: { useSendDelivery: () => 'queue' } });
         await composer.type('Also this');
-        await composer.click(composer.byLabel('Queue after this turn. Hold Option or Alt to send now.')!, { altKey: true });
+        await composer.click(composer.byLabel('Add to the list. Hold Option or Alt to send it now.')!, { altKey: true });
         expect(composer.sent[0]?.extras.delivery).toBe('steer');
     });
 
     test('a provider that cannot steer queues, whatever the host prefers', async () => {
         const composer = await mount({ info: busy, capabilities: { steer: false }, host: { useSendDelivery: () => 'steer' } });
         await composer.type('Also this');
-        await composer.click(composer.byLabel('Queue')!, { altKey: true });
+        await composer.click(composer.byLabel('Add to the list')!, { altKey: true });
         expect(composer.sent[0]?.extras.delivery).toBe('queue');
+    });
+
+    test('the button shows what a press does, also while Option or Alt is held', async () => {
+        const composer = await mount({ info: busy });
+        await composer.type('Also this');
+        const icon = (): string => composer.page.host.querySelector('button[class*="bg-accent"] svg')?.getAttribute('class') ?? '';
+        expect(icon()).toContain('list-plus');
+        await composer.fire(composer.page.window as unknown as Element, 'keydown', { key: 'Alt', altKey: true });
+        expect(icon()).toContain('arrow-up');
+        expect(composer.byLabel('Steer now')).not.toBeNull();
+        await composer.fire(composer.page.window as unknown as Element, 'keyup', { key: 'Alt', altKey: false });
+        expect(icon()).toContain('list-plus');
+        await composer.update(infoOf(), []);
+        expect(icon()).toContain('arrow-up');
+        expect(composer.byLabel('Send')).not.toBeNull();
+    });
+
+    test('an answer to what the agent asked goes to the agent, and with Alt onto the list', async () => {
+        const asked = infoOf({ queue: [{ id: 'queued', text: 'Later', createdAt: 1 }], queuePaused: true, queueAsked: { turnId: 'turn-1' } });
+        const composer = await mount({ info: asked, host: { useCanOrderQueue: () => true } });
+        await composer.type('Yes');
+        expect(composer.byLabel('Answer. Hold Option or Alt to add it to the list.')).not.toBeNull();
+        await composer.press('Enter');
+        await composer.type('One more');
+        await composer.press('Enter', { altKey: true });
+        expect(composer.sent.map(({ text, extras }) => [text, extras.delivery, extras.listed])).toEqual([
+            ['Yes', 'steer', undefined],
+            ['One more', 'queue', true]
+        ]);
     });
 
     test('the stop button stops the turn', async () => {
@@ -558,8 +776,7 @@ describe('mentions', () => {
         const composer = await mount({ host: { searchFiles } });
         await composer.type('Read @');
         await settle();
-        const options = composer.page.host.querySelectorAll('[role="option"]');
-        expect([...options].map((option) => option.textContent)).toEqual(['app.tssrc', 'util.tssrc/lib']);
+        expect(optionTexts(composer)).toEqual(['app.tssrc', 'util.tssrc/lib']);
         await composer.press('ArrowDown');
         await composer.press('Enter');
         expect(composer.text()).toBe('Read @src/lib/util.ts ');
@@ -576,7 +793,7 @@ describe('mentions', () => {
         const composer = await mount({ host: { searchFiles } });
         await composer.type('@util');
         await settle(120);
-        expect([...composer.page.host.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['util.tssrc/lib']);
+        expect(optionTexts(composer)).toEqual(['util.tssrc/lib']);
     });
 
     test('offers files only, never another chat', async () => {
@@ -584,6 +801,21 @@ describe('mentions', () => {
         await composer.type('@');
         await settle();
         expect(optionTexts(composer)).toEqual(['app.tssrc', 'util.tssrc/lib']);
+    });
+
+    test('a search that failed says so instead of that nothing matches', async () => {
+        const composer = await mount({
+            host: {
+                searchFiles: async () => {
+                    throw new Error('The machine said no');
+                }
+            }
+        });
+
+        await composer.type('@');
+        await settle();
+        expect(composer.page.host.textContent).toContain('Could not search files');
+        expect(composer.page.host.textContent).not.toContain('No files here');
     });
 
     test('a CLI that does not expand mentions gets no picker', async () => {
@@ -655,7 +887,312 @@ describe('# references', () => {
 
         expect(composer.sent[0]).toEqual({
             text: 'Draw in #Sketch and #Research Q3',
-            extras: { delivery: 'queue', mentions: [], skills: [], chats: ['view-q3'], attachments: [], references: ['view-sketch'] }
+            extras: {
+                delivery: 'queue',
+                mentions: [],
+                skills: [],
+                chats: ['view-q3'],
+                attachments: [],
+                references: ['view-sketch'],
+                referenceNames: { 'view-q3': 'Research Q3', 'view-sketch': 'Sketch' }
+            }
+        });
+    });
+
+    describe('two views with one name', () => {
+        const plans: Referables = {
+            items: [
+                { id: 'view-canvas', name: 'Plan', kind: 'canvas', group: 'views' },
+                { id: 'chat-plan', name: 'Plan', kind: 'chat', group: 'views' }
+            ],
+            chatsOnly: false
+        };
+
+        const both = { chats: ['chat-plan'], references: ['view-canvas'], referenceNames: { 'view-canvas': 'Plan', 'chat-plan': 'Plan 2' } };
+
+        const chipsOf = (text: string, ...references: Array<{ id: string; name: string }>) => ({
+            clipboardData: clipboardOf({
+                'text/plain': text,
+                'application/x-adecore-chips': JSON.stringify({ text, mentions: [], skills: [], references })
+            })
+        });
+
+        const paste = (composer: Mounted, ...copied: Parameters<typeof chipsOf>) => composer.fire(composer.view().contentDOM, 'paste', chipsOf(...copied));
+
+        async function withFirst(): Promise<Mounted> {
+            const composer = await mount({ host: { useReferables: () => plans } });
+            await composer.type('#Pl');
+            await composer.press('Enter');
+            await settle();
+            await composer.caret(composer.text().length);
+
+            return composer;
+        }
+
+        test('the second pick gets a number, and the send points at both', async () => {
+            const composer = await withFirst();
+            await composer.type('and #Pl');
+            expect(optionTexts(composer)).toEqual(['Plan']);
+            await composer.press('Enter');
+            expect(composer.text()).toBe('#Plan and #Plan 2 ');
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '#Plan and #Plan 2', extras: both });
+        });
+
+        test('a pick keeps clear of a number that stands in the text', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks, #Pl');
+            await composer.press('Enter');
+            expect(composer.text()).toBe('#Plan 2 weeks, #Plan 3 ');
+        });
+
+        test('an undo that brings a deleted pick back finds its own view again', async () => {
+            const composer = await withFirst();
+            await act(async () => composer.view().dispatch({ changes: { from: 0, to: 6 }, userEvent: 'delete' }));
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan 2');
+            await act(async () => void undo(composer.view()));
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe('#Plan ');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras.references).toEqual(['view-canvas']);
+        });
+
+        test('a pasted copy gets the number in the same step, which an undo and a redo take whole', async () => {
+            const composer = await withFirst();
+            await paste(composer, 'and #Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan and #Plan 2');
+            expect(composer.view().state.selection.main.head).toBe(composer.text().length);
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe('#Plan ');
+            await act(async () => void redo(composer.view()));
+            expect(composer.text()).toBe('#Plan and #Plan 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '#Plan and #Plan 2', extras: both });
+        });
+
+        test('a view that is there already is pasted under the name it has here', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan', { id: 'view-canvas', name: 'Plan' });
+            await paste(composer, ' and #Plan', { id: 'chat-plan', name: 'Plan' });
+            await paste(composer, ' or #Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan and #Plan 2 or #Plan 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject(both);
+        });
+
+        test('a paste leaves the text around it alone and takes the number itself', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks ');
+            await paste(composer, '#Plan 2', { id: 'chat-plan', name: 'Plan 2' });
+            expect(composer.text()).toBe('#Plan 2 weeks #Plan 2 2');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras.references).toEqual(['view-canvas']);
+            expect(composer.sent[0]?.extras.chats).toEqual(['chat-plan']);
+        });
+
+        test('a view that is there already becomes words where its name here would read as the other', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            await paste(composer, ' in #Plan 2 weeks', { id: 'view-canvas', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 2 in Plan 2 weeks');
+        });
+
+        test('words right behind a paste take nothing out of it', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks');
+            await composer.caret('#Plan'.length);
+            await paste(composer, ' #Plan 2  #Plan', { id: 'view-canvas', name: 'Plan 2' }, { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan  #Plan 3 2 weeks');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
+        test('a copy pasted right before words that spell a deleted pick points at its own view', async () => {
+            const composer = await withFirst();
+            await paste(composer, '#Plan 2 review', { id: 'view-review', name: 'Plan 2 review' });
+            expect(composer.text()).toBe('#Plan #Plan 2 review');
+            await act(async () => composer.view().dispatch({ changes: { from: 6, to: composer.text().length, insert: 'review' }, userEvent: 'delete' }));
+            await composer.caret(6);
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 3 review');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
+        test.each(['Planning', 'Plan'])('a copy pasted right after a word is sent beside a pick called %s', async (name) => {
+            const items = [{ id: 'view-canvas', name, kind: 'canvas', group: 'views' } as const, plans.items[1]!];
+            const composer = await mount({ host: { useReferables: () => ({ items, chatsOnly: false }) } });
+            await composer.type(`#${name}`);
+            await composer.press('Enter');
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type('and');
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: ['chat-plan'], references: ['view-canvas'] });
+        });
+
+        test('a paste over a chip keeps the name its view had, so an undo finds every view again', async () => {
+            const composer = await withFirst();
+            await composer.type('2 weeks, #Pl');
+            await composer.press('Enter');
+            const text = composer.text();
+            await act(async () => composer.view().dispatch({ selection: { anchor: '#Plan '.length, head: text.length } }));
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan #Plan 3');
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe(text);
+            await composer.press('Enter');
+
+            expect(composer.sent[0]?.extras).toMatchObject({
+                references: ['view-canvas'],
+                referenceNames: { 'view-canvas': 'Plan', 'chat-plan': 'Plan 3' }
+            });
+        });
+
+        test('a copy pasted in code stays as it was and points at nothing', async () => {
+            const composer = await withFirst();
+            await composer.type('``');
+            await composer.caret(composer.text().length - 1);
+            await paste(composer, '#Plan', { id: 'chat-plan', name: 'Plan' });
+            expect(composer.text()).toBe('#Plan `#Plan`');
+            await composer.press('Enter');
+            expect(composer.sent[0]?.extras).toMatchObject({ chats: [], references: ['view-canvas'] });
+        });
+
+        test('a copy with a quote gets the number and keeps its quote', async () => {
+            const composer = await withFirst();
+            await composer.type('see ');
+            const quoted = 'Which port?';
+
+            await act(async () => composer.quote([quoted], 'reply'));
+            await composer.type('#Pl');
+            await composer.press('Enter');
+            await settle();
+            await act(async () => composer.view().dispatch({ selection: { anchor: composer.text().indexOf(quoted), head: composer.text().length } }));
+
+            const clipboardData = clipboardOf();
+            await composer.fire(composer.view().contentDOM, 'cut', { clipboardData });
+            const chips = JSON.parse(clipboardData.data['application/x-adecore-chips']!);
+            expect(chips.references).toEqual([{ id: 'chat-plan', name: 'Plan 2' }]);
+            await composer.fire(composer.view().contentDOM, 'paste', { clipboardData });
+            await composer.press('Enter');
+            expect(composer.sent[0]?.text).toContain('#Plan 2');
+            expect(composer.sent[0]?.extras).toMatchObject(both);
+            expect(composer.sent[0]?.extras.quotes).toHaveLength(1);
+        });
+    });
+
+    test('the send carries only the references the box draws', async () => {
+        const image = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const text = 'see #Plan [image] and @docs #Plan 2.md, not `#Sketch`';
+        const from = text.indexOf('[image]');
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text,
+            mentions: ['docs #Plan 2.md'],
+            attachments: [image],
+            imageRefs: [{ from, to: from + '[image]'.length, key: uploadKey(image) }],
+            chats: ['chat-gone'],
+            references: ['view-plan', 'view-label', 'view-two', 'view-sketch'],
+            referenceNames: {
+                'view-plan': 'Plan',
+                'view-label': 'Plan [Image #1]',
+                'view-two': 'Plan 2',
+                'view-sketch': 'Sketch',
+                'chat-gone': 'Plan 2.md'
+            }
+        });
+
+        const composer = await mount({ host: { useReferables: () => referables } });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text: 'see #Plan [Image #1] and @docs #Plan 2.md, not `#Sketch`' });
+        expect(composer.sent[0]!.extras).toMatchObject({
+            mentions: ['docs #Plan 2.md'],
+            chats: [],
+            references: ['view-plan'],
+            referenceNames: { 'view-plan': 'Plan' }
+        });
+    });
+
+    test.each([
+        ['[image]', 'a.png', 'image/png'],
+        ['[file]', 'a.pdf', 'application/pdf']
+    ])('a deleted file named like %s is not sent for the attachment behind another', async (pill, name, mime) => {
+        const attachment = { name, mime, data: 'aGVsbG8=' };
+        const from = '@notes '.length;
+
+        writeDraft(CHAT, {
+            ...EMPTY_DRAFT,
+            text: `@notes ${pill}`,
+            mentions: [`notes ${pill}`, 'notes'],
+            attachments: [attachment],
+            imageRefs: [{ from, to: from + pill.length, key: uploadKey(attachment) }]
+        });
+
+        const composer = await mount();
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]?.extras.mentions).toEqual(['notes']);
+    });
+
+    test('the send carries a file and a skill whose chip a longer name or code hides', async () => {
+        const text = 'read @Makefile (old) and `run @src/a.ts $review now`';
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] });
+
+        const composer = await mount({ skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        await settle();
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({ text, extras: { mentions: ['Makefile', 'Makefile (old)', 'src/a.ts'], skills: ['review'] } });
+    });
+
+    describe('a reference that is read late', () => {
+        let answer: (content: string) => void = () => undefined;
+        let fail: (error: Error) => void = () => undefined;
+
+        const read = () =>
+            new Promise<string>((resolve, reject) => {
+                answer = resolve;
+                fail = reject;
+            });
+
+        const tickets: Referables = { items: [{ id: 'ticket', name: 'Ticket 12', kind: 'note', group: 'views', read }], chatsOnly: false };
+        const host: Partial<ChatHost> = { useReferables: () => tickets };
+
+        test('takes the place of its name in what was typed on', async () => {
+            const composer = await mount({ host });
+            await composer.type('see #tick');
+            await composer.press('Enter');
+            await composer.type('typed on');
+            await act(async () => answer('costs $& more'));
+            expect(composer.text()).toBe('see costs $& more typed on');
+        });
+
+        test('leaves a box alone that was sent meanwhile', async () => {
+            const composer = await mount({ host });
+            await composer.type('see #tick');
+            await composer.press('Enter');
+            await composer.press('Enter');
+            expect(composer.sent).toHaveLength(1);
+            await act(async () => answer('content'));
+            expect(composer.text()).toBe('');
+        });
+
+        test('keeps its name in the text when the read fails, and says so', async () => {
+            const toasts: ChatToast[] = [];
+
+            const composer = await mount({ host: { ...host, notify: (toast) => void toasts.push(toast) } });
+            await composer.type('see #tick');
+            await composer.press('Enter');
+            await act(async () => fail(new Error('The host said no')));
+            expect(toasts).toEqual([{ kind: 'error', title: 'Could not read Ticket 12', description: 'The host said no' }]);
+            expect(composer.text()).toBe('see #Ticket 12 ');
         });
     });
 
@@ -681,7 +1218,7 @@ describe('# references', () => {
         await composer.type('# Title #1');
         expect(composer.page.host.querySelector('[role="listbox"]')).toBeNull();
         await composer.type(' #Zebra');
-        expect(composer.page.host.textContent).toContain('No view or node matches');
+        expect(composer.page.host.textContent).toContain('Nothing matches');
     });
 
     test('a host without views offers its chats behind #', async () => {
@@ -870,7 +1407,7 @@ describe('keys over an open picker', () => {
 
     describe('over the commands', () => {
         async function typed(text: string): Promise<Mounted> {
-            const composer = await mount({ info: infoOf({ slashCommands: ['deploy'] } as Partial<ChatThreadInfo>) });
+            const composer = await mount({ info: infoOf({ slashCommands: ['deploy'] }) });
             await composer.type(text);
             expect(listbox(composer)).not.toBeNull();
 
@@ -892,6 +1429,33 @@ describe('keys over an open picker', () => {
             const picked = await typed('/dep');
             await picked.press('Enter');
             expect(picked.sent.map((entry) => entry.text)).toEqual(['/deploy']);
+        });
+
+        describe('where one name starts another', () => {
+            const slashCommands = ['review', 'review-pr'];
+
+            test.each(['a click', 'Tab'])('Enter sends the command %s picked', async (how) => {
+                const composer = await mount({ info: infoOf({ slashCommands }) });
+                // The list names the composer's own commands first, so the picked one stands lower than it will once its name is written.
+                await composer.type('/');
+                const rows = [...composer.page.host.querySelectorAll('[role="option"]')];
+                const index = rows.findIndex((option) => option.querySelector('.font-mono')?.textContent === '/review');
+                expect(index).toBeGreaterThan(0);
+
+                if (how === 'Tab') {
+                    for (let i = 0; i < index; i++) {
+                        await composer.press('ArrowDown');
+                    }
+
+                    await composer.press('Tab');
+                } else {
+                    await composer.click(rows[index]!);
+                }
+
+                expect(composer.text().trim()).toBe('/review');
+                await composer.press('Enter');
+                expect(composer.sent.map((entry) => entry.text.trim())).toEqual(['/review']);
+            });
         });
 
         test('a command typed in full still runs with the list closed', async () => {
@@ -935,6 +1499,22 @@ describe('skills and commands', () => {
         const mark = { title: 'Host', path: 'M0 0h24v24H0z' };
         const ownSkills = [{ name: 'own-design', title: 'design', description: 'Design a screen', icon: mark }];
         const cliSkills = [{ name: 'design', description: '' }, ...skills] as ChatSkill[];
+
+        test('are the only ones offered where the backend runs no skills of a CLI', async () => {
+            const composer = await mount({ skills: cliSkills, capabilities: { skills: false }, host: { useSkills: () => ownSkills } });
+            await settle();
+            await composer.type('$des');
+            expect([...composer.page.host.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['designDesign a screen']);
+        });
+
+        test('are the only ones a draft from another provider still sends there, while the text stays', async () => {
+            writeDraft(CHAT, { ...EMPTY_DRAFT, text: '$review with $own-design', skills: ['review', 'own-design'] });
+            const composer = await mount({ skills: cliSkills, capabilities: { skills: false }, host: { useSkills: () => ownSkills } });
+            await settle();
+            expect(composer.page.host.querySelectorAll('.text-skill')).toHaveLength(1);
+            await composer.press('Enter');
+            expect(composer.sent[0]).toMatchObject({ text: '$review with $own-design', extras: { skills: ['own-design'] } });
+        });
 
         test('stand above a CLI skill of the same title under their own mark, found by title', async () => {
             const composer = await mount({ skills: cliSkills, host: { useSkills: () => ownSkills } });
@@ -1016,8 +1596,112 @@ describe('skills and commands', () => {
         ]);
     });
 
+    test('a command with a capital in its name is found once that letter is typed', async () => {
+        const composer = await mount({
+            skills: [{ name: 'fixIssue', description: '' }] as ChatSkill[],
+            info: infoOf({ slashCommands: ['fixIssue'] })
+        });
+        await settle();
+        await composer.type('/fixIssue');
+        await composer.press('Enter');
+        expect(composer.text()).toBe('$fixIssue ');
+        expect(composer.sent).toEqual([]);
+    });
+
+    describe("the host's own commands", () => {
+        const asked: string[] = [];
+        let answer: (text: string) => void = () => undefined;
+
+        const host: Partial<ChatHost> = {
+            useExpandingCommands: () => [
+                {
+                    name: 'tpl',
+                    hint: '',
+                    expand: (args) => {
+                        asked.push(args);
+
+                        return new Promise((resolve) => (answer = resolve));
+                    }
+                }
+            ]
+        };
+
+        beforeEach(() => {
+            asked.length = 0;
+        });
+
+        test.each([
+            ['/tp', {}, ''],
+            ['/tpl', { metaKey: true }, ''],
+            ['/tpl some args', {}, 'some args'],
+            ['/tpl one\ntwo', {}, 'one\ntwo']
+        ])('Enter on %p turns it into the prompt instead of sending it', async (text, modifiers, args) => {
+            const composer = await mount({ host });
+            await composer.type(text);
+            await composer.press('Enter', modifiers);
+            expect(asked).toEqual([args]);
+            await act(async () => answer('Expanded prompt'));
+            expect(composer.text()).toBe('Expanded prompt');
+            expect(composer.sent).toEqual([]);
+
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['Expanded prompt']);
+        });
+
+        test('a late expansion keeps what was typed after the command', async () => {
+            const composer = await mount({ host });
+            await composer.type('/tpl');
+            await composer.press('Tab');
+            await composer.type(' and more');
+            await act(async () => answer('Expanded'));
+            expect(composer.text()).toBe('Expanded and more');
+        });
+
+        test('a late expansion leaves a box alone that no longer holds the command', async () => {
+            const composer = await mount({ host });
+            await composer.type('/tpl');
+            await composer.press('Tab');
+            await act(async () => composer.view().dispatch({ changes: { from: 0, to: 4, insert: 'Other' }, userEvent: 'input.type' }));
+            await act(async () => answer('Expanded'));
+            expect(composer.text()).toBe('Other');
+        });
+
+        test('an expansion that failed says so and leaves the command as typed', async () => {
+            const toasts: ChatToast[] = [];
+
+            const expand = async (): Promise<string> => {
+                throw new Error('The host said no');
+            };
+
+            const composer = await mount({
+                host: { useExpandingCommands: () => [{ name: 'tpl', hint: '', expand }], notify: (toast) => void toasts.push(toast) }
+            });
+
+            await composer.type('/tpl');
+            await composer.press('Enter');
+            await settle();
+            expect(toasts).toEqual([{ kind: 'error', title: 'Could not fill in /tpl', description: 'The host said no' }]);
+            expect(composer.text()).toBe('/tpl');
+        });
+    });
+
+    test('a refused /compact says so', async () => {
+        const composer = await mount({
+            actions: {
+                compact: async () => {
+                    throw new Error('The machine said no');
+                }
+            }
+        });
+
+        await composer.type('/compact');
+        await composer.press('Enter');
+        await settle();
+        expect(notices(composer)).toEqual(['Could not compact context']);
+    });
+
     test('a command of the CLI goes out as text', async () => {
-        const composer = await mount({ info: infoOf({ slashCommands: ['init'] } as Partial<ChatThreadInfo>) });
+        const composer = await mount({ info: infoOf({ slashCommands: ['init'] }) });
         await composer.type('/init');
         await composer.press('Enter');
         expect(composer.sent).toEqual([{ text: '/init', extras: {} }]);
@@ -1041,7 +1725,7 @@ describe('a question card', () => {
         writeDraft(CHAT, { ...EMPTY_DRAFT, text: 'Draft words' });
 
         const composer = await mount({
-            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true } as Partial<ChatThreadInfo>),
+            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true }),
             items: [question],
             actions: { answer: async (...args: unknown[]) => void answered.push(args) }
         });
@@ -1053,9 +1737,7 @@ describe('a question card', () => {
         await composer.click(answer);
         expect(answered).toEqual([[CHAT, 'request-1', { q: 'Yes' }]]);
 
-        await act(async () =>
-            useChats.getState().reset(`${SCOPE_ID}/${CHAT}`, infoOf(), [{ ...question, state: 'answered', answers: { q: 'Yes' } } as ChatThreadItem])
-        );
+        await act(async () => useChats.getState().reset(`${SCOPE_ID}/${CHAT}`, infoOf(), [{ ...question, state: 'answered', answers: { q: 'Yes' } }]));
 
         await settle();
 
@@ -1068,16 +1750,16 @@ describe('a question card', () => {
     });
 
     test('an answer half typed is there again when the composer comes back, and gone once it was sent', async () => {
-        const open = { ...question, id: 'question-2', requestId: 'request-2', questions: [{ ...question.questions[0]!, choices: [] }] } as ChatThreadItem;
+        const open = { ...question, id: 'question-2', requestId: 'request-2', questions: [{ ...question.questions[0]!, choices: [] }] };
 
         const composer = await mount({
-            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true } as Partial<ChatThreadInfo>),
+            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true }),
             items: [open],
             actions: { answer: async () => undefined }
         });
 
         const draftOf = (): PromptDraft => composer.propsOf('PromptView')!.draft as PromptDraft;
-        const { onDraft } = composer.propsOf('PromptView') as unknown as { onDraft(draft: PromptDraft): void };
+        const { onDraft } = composer.propsOf('PromptView') as { onDraft(draft: PromptDraft): void };
         const typed: PromptDraft = { ...draftOf(), answers: { q: { choices: [], text: 'The second one', custom: true } } };
         await act(async () => onDraft(typed));
         await composer.remount();
@@ -1093,24 +1775,12 @@ describe('a question card', () => {
 describe('a draft on its way to storage', () => {
     /* Browser storage and a clock that stands still for a test; what is stored is read raw, since `readDraft` would flush. */
     const withStoredDrafts = (): (() => Record<string, { text: string }>) => {
-        const items = new Map<string, string>();
-        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
-        });
-
+        const { items, restore } = lendLocalStorage();
         jest.useFakeTimers();
 
         cleanups.push(() => {
             jest.useRealTimers();
-
-            if (own === undefined) {
-                Reflect.deleteProperty(globalThis, 'localStorage');
-            } else {
-                Object.defineProperty(globalThis, 'localStorage', own);
-            }
+            restore();
         });
 
         return () => JSON.parse([...items.values()].find((value) => value.includes('"text"')) ?? '{}');
@@ -1140,6 +1810,21 @@ describe('a draft on its way to storage', () => {
         await composer.remount();
 
         expect(stored()[CHAT]?.text).toBe('Half a thought');
+    });
+
+    test('is not written by a box that opens on it', async () => {
+        const stored = withStoredDrafts();
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text: 'Kept' });
+        const write = spyOn(localStorage, 'setItem');
+        const composer = await mount();
+        flushDrafts();
+
+        expect(write).not.toHaveBeenCalled();
+
+        await composer.type(', and more');
+        flushDrafts();
+
+        expect(stored()[CHAT]?.text).toBe('Kept, and more');
     });
 
     test('is written when the box is drawn for another chat', async () => {
@@ -1184,6 +1869,34 @@ describe('drafts and history', () => {
         expect(composer.text()).toBe('');
     });
 
+    describe('what comes in while a prompt is recalled', () => {
+        const items = [
+            { id: 'one', kind: 'user', turnId: 'turn-1', createdAt: 1, text: 'First prompt' },
+            { id: 'two', kind: 'user', turnId: 'turn-2', createdAt: 2, text: 'Old\r\nprompt' }
+        ] as ChatThreadItem[];
+
+        test('a message the host refused stays in the box after Escape', async () => {
+            let answer: (taken: boolean) => void = () => undefined;
+            const composer = await mount({ items, onSend: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+            await composer.type('message A');
+            await composer.press('Enter');
+            await composer.press('ArrowUp');
+            expect(composer.text()).toBe('Old\nprompt');
+
+            await act(async () => answer(false));
+            await settle();
+            await composer.press('Escape');
+            expect(composer.text()).toBe('message A\n\nOld\nprompt');
+        });
+
+        test('Escape still puts the box back when nothing came in, whatever line ends the prompt has', async () => {
+            const composer = await mount({ items });
+            await composer.press('ArrowUp');
+            await composer.press('Escape');
+            expect(composer.text()).toBe('');
+        });
+    });
+
     test('a prompt that is recalled goes out with the skills, chats and references it was sent with', async () => {
         const items = [
             {
@@ -1215,7 +1928,12 @@ describe('drafts and history', () => {
 
         expect(composer.sent[0]).toMatchObject({
             text: '$review look at #Design and #Plan',
-            extras: { skills: ['review'], chats: ['chat-plan'], references: ['view-design'] }
+            extras: {
+                skills: ['review'],
+                chats: ['chat-plan'],
+                references: ['view-design'],
+                referenceNames: { 'view-design': 'Design', 'chat-plan': 'Plan' }
+            }
         });
     });
 });
@@ -1262,7 +1980,7 @@ describe('the stash', () => {
         await settle();
         await composer.type('Half a thought');
 
-        const { onRestore } = composer.propsOf('ComposerPlusMenu') as unknown as { onRestore(prompt: StashedPrompt): void };
+        const { onRestore } = composer.propsOf('ComposerPlusMenu') as { onRestore(prompt: StashedPrompt): void };
 
         await act(async () =>
             onRestore({ id: 'stash-1', text: 'Then $review', mentions: [], skills: ['review'], chats: [], attachments: [], createdAt: 1, references: [] })
@@ -1275,18 +1993,11 @@ describe('the stash', () => {
 });
 
 describe('the + menu', () => {
-    async function plusRows(composer: Mounted): Promise<HTMLElement[]> {
-        const popup = composer.propsOf('ComposerPlusMenu', 'MenuPopup') as { children: ReactNode };
-        const drawn = await composer.draw(<Menu.Root>{popup.children}</Menu.Root>);
-
-        return [...drawn.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    }
-
     const labels = (rows: HTMLElement[]): string[] => rows.map((row) => row.textContent?.trim() ?? '');
 
     test('offers only the sigils this chat answers, and without a stashed prompt only the stash item, off for an empty draft', async () => {
         const composer = await mount({ capabilities: { mentions: false } });
-        const rows = await plusRows(composer);
+        const rows = await menuRows(composer, 'ComposerPlusMenu');
         // The shortcut reads as the platform writes it, ⌘S on a Mac and Ctrl+S elsewhere.
         expect(labels(rows).map((label) => label.replace(/(⌘|Ctrl\+)S$/, ''))).toEqual(['Attach files…', 'Stash this prompt', 'Commands/']);
         expect(rows[1]!.getAttribute('aria-disabled')).toBe('true');
@@ -1301,27 +2012,7 @@ describe('the + menu', () => {
         // linkedom draws no submenu outside an open menu, so the test reads what the submenu was given.
         const popup = composer.propsOf('ComposerPlusMenu', 'MenuPopup') as { children: ReactNode };
 
-        const find = (node: ReactNode, name: string): ReactElement<Record<string, unknown>> | null => {
-            for (const child of Children.toArray(node)) {
-                if (!isValidElement<Record<string, unknown>>(child)) {
-                    continue;
-                }
-
-                if (typeof child.type === 'function' && child.type.name === name) {
-                    return child;
-                }
-
-                const found = find(child.props.children as ReactNode, name);
-
-                if (found !== null) {
-                    return found;
-                }
-            }
-
-            return null;
-        };
-
-        const submenu = find(popup.children, 'StashedPrompts')!;
+        const submenu = elementNamed(popup.children, 'StashedPrompts')!;
         const stashItem = submenu.props.children as ReactElement<{ children: ReactNode }>;
         expect(submenu.props.prompts).toHaveLength(1);
         expect(Children.toArray(stashItem.props.children)).toContain('Stash this prompt');
@@ -1330,7 +2021,7 @@ describe('the + menu', () => {
     test('a picked sigil goes in at the caret, where its picker reads on', async () => {
         const composer = await mount({ host: { searchFiles: async () => [] } });
         await composer.type('Look');
-        const rows = await plusRows(composer);
+        const rows = await menuRows(composer, 'ComposerPlusMenu');
         expect(labels(rows)).toContain('Mention a file@');
         expect(rows.find((row) => row.textContent?.startsWith('Commands'))?.getAttribute('aria-disabled')).toBe('true');
         await composer.click(rows.find((row) => row.textContent?.startsWith('Mention a file'))!);
@@ -1342,7 +2033,7 @@ describe('the + menu', () => {
         cleanups.push(() => useStash.setState({ prompts: [] }));
         const composer = await mount();
         await composer.type('Keep this');
-        const rows = await plusRows(composer);
+        const rows = await menuRows(composer, 'ComposerPlusMenu');
         await composer.click(rows.find((row) => row.textContent?.startsWith('Stash this prompt'))!);
         expect(useStash.getState().prompts.map((prompt) => prompt.text)).toEqual(['Keep this']);
         expect(composer.text()).toBe('');
@@ -1379,8 +2070,7 @@ describe('continuing after a stop', () => {
 
     test('Continue sends the plain prompt once and hides while the reply is pending', async () => {
         const composer = await mount({ items: stopped });
-        const button = [...composer.page.host.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Continue')!;
-        await composer.click(button);
+        await composer.click(continueButton(composer)!);
         expect(composer.sent).toEqual([{ text: 'Continue.', extras: {} }]);
         expect(continueButton(composer)).toBeUndefined();
     });
@@ -1389,7 +2079,7 @@ describe('continuing after a stop', () => {
         [...composer.page.host.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Continue');
 
     describe('where Stop just was', () => {
-        const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true } as Partial<ChatThreadInfo>);
+        const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true });
         const STOP = 'Stop. Shift-click stops sub-agents too';
 
         async function stoppedByClick(): Promise<Mounted> {
@@ -1437,9 +2127,7 @@ describe('continuing after a stop', () => {
         expect(continueButton(composer)).toBeDefined();
     });
 
-    const UNSURE = 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.';
-    const said = (composer: Mounted): string[] =>
-        [...composer.page.host.querySelectorAll('[role="status"] > span, [role="alert"] > span')].map((line) => line.textContent ?? '');
+    const UNSURE = 'Continue may already be sent. Check the conversation before you try again.';
 
     const lost: Array<[string, Options['onSend']]> = [
         ['the host says so', async () => 'uncertain' as const],
@@ -1448,13 +2136,12 @@ describe('continuing after a stop', () => {
     ];
 
     for (const [name, onSend] of lost) {
-        // The proof of the review: the confirmation of Continue falls away, and nobody said a word.
         test(`a Continue whose answer never came says so when ${name}, and is offered again without being sent again`, async () => {
             const composer = await mount({ items: stopped, onSend });
             await composer.click(continueButton(composer)!);
             await settle();
 
-            expect(said(composer)).toEqual([UNSURE]);
+            expect(notices(composer)).toEqual([UNSURE]);
             expect(continueButton(composer)).toBeDefined();
             expect(composer.sent).toEqual([{ text: 'Continue.', extras: {} }]);
             // Nothing of it is in the box or beside it: there is no draft to bring back.
@@ -1466,7 +2153,7 @@ describe('continuing after a stop', () => {
         const refused = await mount({ items: stopped, onSend: async () => 'refused' as const });
         await refused.click(continueButton(refused)!);
         await settle();
-        expect(said(refused)).toEqual([]);
+        expect(notices(refused)).toEqual([]);
         expect(continueButton(refused)).toBeDefined();
     });
 
@@ -1474,7 +2161,7 @@ describe('continuing after a stop', () => {
         const taken = await mount({ items: stopped, onSend: async () => 'sent' as const });
         await taken.click(continueButton(taken)!);
         await settle();
-        expect(said(taken)).toEqual([]);
+        expect(notices(taken)).toEqual([]);
         expect(continueButton(taken)).toBeUndefined();
     });
 
@@ -1487,7 +2174,7 @@ describe('continuing after a stop', () => {
     });
 
     test('a request that waits on a person comes before Continue', async () => {
-        const composer = await mount({ items: stopped, info: infoOf({ status: 'needs-you' } as Partial<ChatThreadInfo>) });
+        const composer = await mount({ items: stopped, info: infoOf({ status: 'needs-you' }) });
         expect(continueButton(composer)).toBeUndefined();
     });
 
@@ -1538,7 +2225,7 @@ describe('continuing after a stop', () => {
 });
 
 describe('continuing on another account after a usage limit', () => {
-    const limited = infoOf({ status: 'error', limit: { kind: 'usage' } } as Partial<ChatThreadInfo>);
+    const limited = infoOf({ status: 'error', limit: { kind: 'usage' } });
     // The chat's own account and Home write their conversations to one folder, so Home takes the chat over and Work forks it.
     const SHARED = '/home/sam/.claude/projects';
 
@@ -1567,7 +2254,7 @@ describe('continuing on another account after a usage limit', () => {
         ]
     };
 
-    function plan(id: string, session: number, { weekly = 0.1, checkedAt = 5 } = {}): UsageLimitsProvider {
+    function plan(id: string, session: number, { weekly = 0.1, checkedAt = Date.now() } = {}): UsageLimitsProvider {
         return {
             kind: 'claude',
             account: { id, label: id },
@@ -1598,14 +2285,6 @@ describe('continuing on another account after a usage limit', () => {
 
     const continueButtons = (composer: Mounted): HTMLElement[] => [...composer.page.host.querySelectorAll<HTMLElement>('[aria-label^="Continue on"]')];
 
-    /* The rows the chevron's menu holds, drawn as the open popup would draw them. */
-    async function menuRows(composer: Mounted): Promise<HTMLElement[]> {
-        const popup = composer.propsOf('ContinueOn', 'MenuPopup') as { children: ReactNode };
-        const drawn = await composer.draw(<Menu.Root>{popup.children}</Menu.Root>);
-
-        return [...drawn.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    }
-
     test('suggests the account with the least spent, and goes on there with one click', async () => {
         const composer = await mount({ info: limited, accounts, limits: roomy });
         const suggestion = composer.byLabel('Continue on Home')!;
@@ -1617,7 +2296,7 @@ describe('continuing on another account after a usage limit', () => {
 
     test('the menu lists every account with room, least spent first with its session, and a pick goes on there', async () => {
         const composer = await mount({ info: limited, accounts, limits: roomy });
-        const rows = await menuRows(composer);
+        const rows = await menuRows(composer, 'ContinueOn');
         expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['Continue on Home', 'Continue on Work in a fork']);
         expect(rows[0]!.textContent).toStartWith('Home');
         expect(rows[0]!.textContent).toContain('20%');
@@ -1645,7 +2324,7 @@ describe('continuing on another account after a usage limit', () => {
         const long: ProviderAccounts = { ...accounts, accounts: { ...accounts.accounts, claude_home: { kind: 'claude', label: name } } };
         const composer = await mount({ info: limited, accounts: long, limits: roomy });
         const suggestion = composer.byLabel(`Continue on ${name}`)!;
-        const shown = [...suggestion.querySelectorAll('span')].find((span) => span.textContent === name);
+        const shown = [...suggestion.querySelectorAll('span')].find((span) => span.childElementCount === 0 && span.textContent === name);
         expect(shown?.classList.contains('truncate')).toBe(true);
         expect(composer.page.host.textContent).toContain('Stopped on a usage limit');
     });
@@ -1672,12 +2351,31 @@ describe('continuing on another account after a usage limit', () => {
             }
         });
 
-        const rows = await menuRows(composer);
+        const rows = await menuRows(composer, 'ContinueOn');
         await composer.click(rows[1]!);
         await settle();
         expect(notices).toEqual([{ kind: 'error', title: 'Could not continue on Work', description: 'The machine said no' }]);
         expect((composer.byLabel('Continue on Home') as HTMLButtonElement).disabled).toBe(false);
         expect((composer.byLabel('Choose another account') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    test('a refused change of Resume at reset says why', async () => {
+        const notices: ChatToast[] = [];
+
+        const composer = await mount({
+            info: limited,
+            host: { notify: (toast) => void notices.push(toast) },
+            actions: {
+                configure: async () => {
+                    throw new Error('The machine said no');
+                }
+            }
+        });
+
+        const toggle = composer.propsOf('ResumeAtResetToggle', 'Switch') as { onCheckedChange(on: boolean): void };
+        toggle.onCheckedChange(false);
+        await settle();
+        expect(notices).toEqual([{ kind: 'error', title: 'Could not change Resume at reset', description: 'The machine said no' }]);
     });
 });
 
@@ -1727,18 +2425,36 @@ describe('the queue', () => {
         status: 'running',
         running: true,
         queue: [{ id: 'queued', text: 'Later', mentions: ['src/app.ts'], createdAt: 1 }]
-    } as Partial<ChatThreadInfo>);
+    });
 
     test('Send now sends a queued message ahead of its turn', async () => {
         const composer = await mount({ info: queued });
-        await composer.click(composer.byLabel('Send now')!);
+        await composer.click(composer.byLabel('Send task 1 now')!);
         expect(composer.calls).toEqual([['sendNow', CHAT, 'queued']]);
+    });
+
+    test.each([
+        ['Send task 1 now', 'sendNow', 'not-connected', { kind: 'error', title: 'Could not send message', description: 'No link' }],
+        ['Remove task 1', 'unqueue', 'not-connected', { kind: 'error', title: 'Could not remove message', description: 'No link' }],
+        ['Remove task 1', 'unqueue', 'request-not-found', { kind: 'error', title: 'Already sent' }]
+    ])('%s says so when %s fails as %s', async (label, action, code, toast) => {
+        const toasts: unknown[] = [];
+
+        const composer = await mount({
+            info: queued,
+            actions: { [action]: async () => Promise.reject(new ChatTransportError(code, 'No link')) },
+            host: { notify: (said) => void toasts.push(said) }
+        });
+
+        await composer.click(composer.byLabel(label)!);
+        await settle();
+        expect(toasts).toEqual([toast]);
     });
 
     test('Edit takes a queued message back into the draft, above what was typed', async () => {
         const composer = await mount({ info: queued });
         await composer.type('Typed');
-        await composer.click(composer.byLabel('Edit')!);
+        await composer.click(composer.byLabel('Edit task 1')!);
         await settle();
         expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
         expect(composer.text()).toBe('Later\n\nTyped');
@@ -1754,7 +2470,7 @@ describe('the queue', () => {
                 { id: 'first', text: 'First', createdAt: 1 },
                 { id: 'second', text: 'Second', createdAt: 2 }
             ]
-        } as Partial<ChatThreadInfo>);
+        });
 
         const mountEditing = (answer: ChatQueuedMessage | null = { id: 'first', text: 'First, changed', createdAt: 1 }) => {
             const edits: unknown[][] = [];
@@ -1773,7 +2489,7 @@ describe('the queue', () => {
         test('Edit opens the message in its place and Save writes it anew there, then gives back what was typed', async () => {
             const { composer, edits } = await mountEditing();
             await composer.type('Typed');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             expect(composer.text()).toBe('First');
             expect(composer.page.host.querySelector('[data-editing]')?.textContent).toContain('First');
@@ -1792,7 +2508,7 @@ describe('the queue', () => {
         test('Escape puts back what was typed and changes nothing in the queue', async () => {
             const { composer, edits } = await mountEditing();
             await composer.type('Typed');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             await composer.press('Escape');
@@ -1803,9 +2519,44 @@ describe('the queue', () => {
             expect(composer.page.host.querySelector('[data-editing]')).toBeNull();
         });
 
+        test('a draft set from outside waits under the message that is open', async () => {
+            const { composer } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit task 1')!);
+            await settle();
+            await act(async () => setDraft(CHAT, { ...EMPTY_DRAFT, text: 'From elsewhere' }));
+            expect(composer.text()).toBe('First');
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('From elsewhere');
+        });
+
+        test.each([
+            ['Escape', []],
+            ['Enter', ['First']]
+        ])('text offered from outside joins the draft under the message that is open, and is there after %s', async (key, saved) => {
+            const { composer, edits } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit task 1')!);
+            await settle();
+            const focus = spyOn(composer.view(), 'focus');
+            await act(async () => offerDraft(CHAT, 'Offered'));
+
+            expect(composer.text()).toBe('First');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(notices(composer)).toEqual(['Added to your draft, not to this queued message.']);
+            expect(focus).not.toHaveBeenCalled();
+
+            await composer.press(key);
+            await settle();
+            expect(composer.text()).toBe('Typed\n\nOffered');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(edits.map(([, , edit]) => (edit as { text: string }).text)).toEqual(saved);
+        });
+
         test('a message that went out meanwhile keeps the new text in the draft', async () => {
             const { composer } = await mountEditing(null);
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.type(', changed');
             await composer.press('Enter');
@@ -1817,15 +2568,10 @@ describe('the queue', () => {
     });
 
     describe('and the stash', () => {
-        const emptyShelf = (): void => {
-            clearShelf();
-            cleanups.push(clearShelf);
-        };
-
         test('a queued message reaches the stash once, after it left the queue, and with what was changed in the draft', async () => {
             emptyShelf();
             const composer = await mount({ info: queued });
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.type(' today');
             await composer.press('s', { metaKey: true, code: 'KeyS' });
@@ -1838,7 +2584,7 @@ describe('the queue', () => {
             emptyShelf();
             const unqueue = async (): Promise<void> => Promise.reject(new ChatTransportError('request-not-found', 'gone'));
             const composer = await mount({ info: queued, actions: { unqueue }, host: { notify: () => undefined } });
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             expect(composer.text()).toBe('');
             await composer.press('s', { metaKey: true, code: 'KeyS' });
@@ -1848,7 +2594,7 @@ describe('the queue', () => {
 
     test('Enter on a queued message whose text was all taken away sends nothing', async () => {
         const composer = await mount({ info: queued });
-        await composer.click(composer.byLabel('Edit')!);
+        await composer.click(composer.byLabel('Edit task 1')!);
         await settle();
 
         await act(async () => {
@@ -1861,49 +2607,24 @@ describe('the queue', () => {
     });
 
     test('an image still being read when a queued message comes back stays in the draft', async () => {
-        const readers: Array<{ finish(): void }> = [];
-
-        class HeldReader {
-            result: string | null = null;
-            onload: (() => void) | null = null;
-            onerror: (() => void) | null = null;
-
-            readAsDataURL(file: File): void {
-                readers.push({
-                    finish: () => {
-                        this.result = `data:${file.type};base64,${btoa('image')}`;
-                        this.onload?.();
-                    }
-                });
-            }
-        }
-
-        const ticks = async (): Promise<void> => {
-            for (let i = 0; i < 10; i++) {
-                await Promise.resolve();
-            }
-        };
-
         let release: () => void = () => undefined;
         const unqueue = (): Promise<void> => new Promise((resolve) => (release = resolve));
         const composer = await mount({ info: queued, actions: { unqueue } });
-        const ownReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
-        Object.defineProperty(globalThis, 'FileReader', { value: HeldReader, configurable: true });
-        cleanups.push(() => void Object.defineProperty(globalThis, 'FileReader', ownReader!));
+        const readers = holdReads();
         const card = composer.page.host.querySelector('[data-takes-drop="all"]')!;
 
         await composer.fire(card, 'drop', {
             dataTransfer: { types: ['Files'], files: [new File(['image'], 'shot.png', { type: 'image/png' })], getData: () => '' }
         });
 
-        await composer.click(composer.byLabel('Edit')!);
+        await composer.click(composer.byLabel('Edit task 1')!);
 
         // Both land before the composer draws again, so the one that comes back cannot read the other from a render.
         await act(async () => {
             readers[0]!.finish();
-            await ticks();
+            await answered();
             release();
-            await ticks();
+            await answered();
         });
 
         // The picture keeps the pill it got where it was dropped, under the message that came back above it.
@@ -1925,7 +2646,8 @@ describe('the surface around the text', () => {
         return focus;
     };
 
-    const surfaceOf = (composer: Mounted): HTMLElement => composer.page.host.querySelector('.composer-input')!.parentElement!.parentElement!.parentElement!;
+    const surfaceOf = (composer: Mounted): HTMLElement =>
+        composer.page.host.querySelector('.composer-input')!.parentElement!.parentElement!.parentElement!.parentElement!;
 
     const press = async (composer: Mounted, target: Element): Promise<Event> => {
         let pressed: Event | null = null;
@@ -2140,7 +2862,7 @@ describe('the run settings pill', () => {
                 { id: 'fast', type: 'boolean', label: 'Fast', defaultValue: true },
                 { id: 'effort', type: 'select', label: 'Reasoning', defaultChoice: 'high', choices: [{ id: 'high', label: 'High' }] }
             ]
-        } as ModelInfo;
+        };
 
         const composer = await mount({ model });
         const pill = [...composer.page.host.querySelectorAll('[aria-haspopup="menu"]')].find((trigger) => trigger.textContent?.includes('Opus'))!;
@@ -2148,18 +2870,18 @@ describe('the run settings pill', () => {
     });
 
     test('a mode of a newer host reads as set on the machine', async () => {
-        const composer = await mount({ info: infoOf({ runtimeMode: 'future-mode' } as unknown as Partial<ChatThreadInfo>) });
+        const composer = await mount({ info: infoOf({ runtimeMode: 'future-mode' } as Partial<ChatThreadInfo>) });
         const pill = [...composer.page.host.querySelectorAll('[aria-haspopup="menu"]')].find((trigger) => trigger.textContent?.includes('Model'))!;
         expect(pill.textContent).toEndWith('On the machine');
     });
 
     test("the CLI's only account tints the mark in its own color, and one without a color leaves it as it is", async () => {
-        const host = { accents: { all: [{ id: 'teal', color: '#14b8a6' }], featured: [], label: (id: string) => id, current: () => '' } } as Partial<ChatHost>;
+        const host = { accents: { all: [{ id: 'teal', color: '#14b8a6' }], featured: [], label: (id: string) => id, current: () => '' } };
         const markOf = (composer: Mounted): HTMLElement | null => composer.page.host.querySelector('[aria-haspopup="menu"] span[style]');
 
-        const tinted = await mount({ host, accounts: { accounts: { claude: { kind: 'claude', color: 'teal' } }, statuses: [] } as ProviderAccounts });
+        const tinted = await mount({ host, accounts: { accounts: { claude: { kind: 'claude', color: 'teal' } }, statuses: [] } });
         expect(markOf(tinted)?.getAttribute('style')).toContain('#14b8a6');
-        const plain = await mount({ host, accounts: { accounts: { claude: { kind: 'claude' } }, statuses: [] } as ProviderAccounts });
+        const plain = await mount({ host, accounts: { accounts: { claude: { kind: 'claude' } }, statuses: [] } });
         expect(markOf(plain)).toBeNull();
     });
 });
@@ -2190,27 +2912,11 @@ describe('the context meter', () => {
     /* The Context group of the model menu, drawn on its own, and the ring in the pill. */
     async function meterOf(usage: Partial<ChatThreadInfo['usage']>) {
         const composer = await mount({
-            info: infoOf({ usage: { turns: 2, contextTokens: 0, contextWindow: 200_000, costUsd: 0, ...usage } as ChatThreadInfo['usage'] })
+            info: infoOf({ usage: { turns: 2, contextTokens: 0, contextWindow: 200_000, costUsd: 0, ...usage } })
         });
         const popup = composer.propsOf('RunSettings', 'MenuPopup') as { children: ReactNode };
 
-        const find = (node: ReactNode): ReactElement | null => {
-            for (const child of Children.toArray(node) as Array<ReactElement<{ children?: ReactNode }>>) {
-                if (typeof child.type === 'function' && child.type.name === 'ContextUsage') {
-                    return child;
-                }
-
-                const found = find(child.props?.children);
-
-                if (found !== null) {
-                    return found;
-                }
-            }
-
-            return null;
-        };
-
-        const group = await composer.draw(<Menu.Root>{find(popup.children)}</Menu.Root>);
+        const group = await composer.draw(<Menu.Root>{elementNamed(popup.children, 'ContextUsage')}</Menu.Root>);
         const ring = composer.page.host.querySelector('svg circle[stroke="currentColor"]')!;
 
         return { group, offset: Number(ring.getAttribute('stroke-dashoffset')), full: Number(ring.getAttribute('stroke-dasharray')) };
@@ -2277,9 +2983,6 @@ describe('pictures named in the text', () => {
 
     const files = (composer: Mounted): string[] => imagesOf(composer.view().state).uploads.map((file) => file.name);
     const notice = (composer: Mounted): string | null => composer.page.host.querySelector('[role="status"] > span, [role="alert"] > span')?.textContent ?? null;
-    /* Every line under the box, for when a message that waits to be put back stands beside a notice. */
-    const notices = (composer: Mounted): string[] =>
-        [...composer.page.host.querySelectorAll('[role="status"] > span, [role="alert"] > span')].map((line) => line.textContent ?? '');
     const button = (composer: Mounted, label: string): HTMLButtonElement | undefined =>
         [...composer.page.host.querySelectorAll('button')].find((entry) => entry.textContent?.startsWith(label));
 
@@ -2292,71 +2995,8 @@ describe('pictures named in the text', () => {
         return edit(composer, { changes: { from, to }, selection: { anchor: from }, userEvent: 'delete.backward' });
     };
 
-    /* File reads that wait until the test lets each one finish or fail. */
-    const holdReads = (): Array<{ finish(): void; fail(): void }> => {
-        const readers: Array<{ finish(): void; fail(): void }> = [];
-
-        class HeldReader {
-            result: string | null = null;
-            error: Error | null = null;
-            onload: (() => void) | null = null;
-            onerror: (() => void) | null = null;
-
-            readAsDataURL(file: File): void {
-                readers.push({
-                    finish: () => {
-                        this.result = `data:${file.type};base64,${btoa('image')}`;
-                        this.onload?.();
-                    },
-                    fail: () => {
-                        this.error = new Error('unreadable');
-                        this.onerror?.();
-                    }
-                });
-            }
-        }
-
-        const own = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
-        Object.defineProperty(globalThis, 'FileReader', { value: HeldReader, configurable: true });
-
-        cleanups.push(() => {
-            if (own === undefined) {
-                Reflect.deleteProperty(globalThis, 'FileReader');
-            } else {
-                Object.defineProperty(globalThis, 'FileReader', own);
-            }
-        });
-
-        return readers;
-    };
-
     /* Browser storage for the length of a test, so a draft keeps its files across a composer. */
-    const withStorage = (quota = Infinity): void => {
-        const items = new Map<string, string>();
-        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: {
-                getItem: (key: string) => items.get(key) ?? null,
-                setItem: (key: string, value: string) => {
-                    if (value.length > quota) {
-                        throw new Error('QuotaExceededError');
-                    }
-
-                    items.set(key, value);
-                }
-            }
-        });
-
-        cleanups.push(() => {
-            if (own === undefined) {
-                Reflect.deleteProperty(globalThis, 'localStorage');
-            } else {
-                Object.defineProperty(globalThis, 'localStorage', own);
-            }
-        });
-    };
+    const withStorage = (quota?: number): void => void cleanups.push(lendLocalStorage(quota).restore);
 
     describe('putting one in', () => {
         test('a pasted picture gets a pill where the caret is and a thumbnail under its number', async () => {
@@ -2391,15 +3031,13 @@ describe('pictures named in the text', () => {
 
             expect(read(composer)).toBe('{second.png 1} {first.png 2} ');
             expect(files(composer)).toEqual(['first.png', 'second.png']);
-            expect(
-                [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key] img, [draggable="true"][data-image-key] [role="img"]')].length
-            ).toBe(2);
+            expect(strip(composer)).toEqual([['1'], ['2']]);
         });
 
         test('a dropped picture goes where it was let go of in the text', async () => {
             const composer = await mount();
             await composer.type('before after');
-            composer.view().posAtCoords = (() => 7) as EditorView['posAtCoords'];
+            composer.view().posAtCoords = () => 7;
             const card = composer.page.host.querySelector('[data-takes-drop="all"]')!;
 
             await composer.fire(card, 'drop', {
@@ -2410,19 +3048,6 @@ describe('pictures named in the text', () => {
 
             await settle();
             expect(read(composer)).toBe('before {drop.png 1} after');
-        });
-
-        test('a picture from the file picker goes to the caret the editor kept, in the middle of the sentence', async () => {
-            const composer = await mount();
-            await composer.type('see  here');
-            await composer.caret(4);
-
-            await act(async () => {
-                (composer.propsOf('ComposerControls')!.onFiles as (picked: File[]) => void)([picture('picked.png')]);
-            });
-
-            await settle();
-            expect(read(composer)).toBe('see {picked.png 1} here');
         });
 
         test('a file that is no picture gets a pill where the caret is and a card under its number', async () => {
@@ -2579,7 +3204,7 @@ describe('pictures named in the text', () => {
 
             await composer.fire(composer.page.host.querySelector('[draggable="true"][data-image-key]')!, 'dragstart', { dataTransfer: transfer });
             transfer.types = [...data.keys()];
-            composer.view().posAtCoords = (() => composer.text().length) as EditorView['posAtCoords'];
+            composer.view().posAtCoords = () => composer.text().length;
             await composer.fire(composer.page.host.querySelector('[data-takes-drop="all"]')!, 'drop', { clientX: 1, clientY: 1, dataTransfer: transfer });
 
             expect(read(composer)).toBe('{a.png 1} then here {a.png 1} ');
@@ -2610,32 +3235,6 @@ describe('pictures named in the text', () => {
         });
     });
 
-    describe('the number on a thumbnail and on a card', () => {
-        test('is a square of one size in a medium weight, for a picture and a file alike, beside a count that grows', async () => {
-            const composer = await mount();
-            await paste(composer, picture('a.png'), picture('spec.pdf', 'application/pdf'));
-            await settle();
-            await composer.click(composer.byLabel('Name image 1, a.png, in the text')!);
-            await composer.click(composer.byLabel('Name file 1, spec.pdf, in the text')!);
-
-            const badges = [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key]')].map((card) =>
-                [...card.querySelectorAll('span[aria-hidden]')].map((badge) => [badge.textContent, badge.className.split(' ')] as const)
-            );
-
-            expect(badges.map((card) => card.map(([text]) => text))).toEqual([
-                ['1', '2×'],
-                ['1', '2×']
-            ]);
-
-            for (const [number, times] of badges) {
-                // One size both ways, never padding around the digit, so 1 and 10 take the same room.
-                expect(number![1]).toEqual(expect.arrayContaining(['size-4.5', 'place-items-center', 'font-medium', 'tabular-nums']));
-                expect(number![1]).not.toContain('px-1');
-                expect(times![1]).toEqual(expect.arrayContaining(['h-4.5', 'min-w-4.5', 'font-medium']));
-            }
-        });
-    });
-
     describe('two files of one name', () => {
         test('each has buttons and a picture that say which of the two they are', async () => {
             const composer = await mount();
@@ -2661,7 +3260,6 @@ describe('pictures named in the text', () => {
                 'Name file 2, offer.pdf, in the text',
                 'Remove file 2, offer.pdf'
             ]);
-            expect(new Set(labels).size).toBe(labels.length);
 
             // The number on a card is drawn for the eye alone, so what is heard says it too.
             const heard = cards.map((card) => {
@@ -2874,15 +3472,7 @@ describe('pictures named in the text', () => {
             const sent = JSON.stringify(composer.sent);
             expect(sent).not.toContain('[image]');
             expect(sent).not.toContain('[file]');
-            expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual([
-                'attachments',
-                'chats',
-                'delivery',
-                'mentions',
-                'quoteSource',
-                'references',
-                'skills'
-            ]);
+            expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual(['attachments', 'chats', 'delivery', 'mentions', 'quotes', 'references', 'skills']);
             expect(composer.sent[0]!.extras.attachments?.every((file) => Object.keys(file).sort().join() === 'data,mime,name')).toBe(true);
 
             for (const key of keys) {
@@ -2891,8 +3481,7 @@ describe('pictures named in the text', () => {
         });
 
         test('a draft put on the shelf keeps the labels a person can read', async () => {
-            clearShelf();
-            cleanups.push(clearShelf);
+            emptyShelf();
             const composer = await mount();
             await composer.type('see ');
             await paste(composer, picture('a.png'));
@@ -2918,22 +3507,30 @@ describe('pictures named in the text', () => {
             expect(strip(composer)).toEqual([['1']]);
         });
 
+        test('a draft set from outside takes the place of what the box holds, and only what is typed after it is heard', async () => {
+            const composer = await mount();
+            await composer.type('old ');
+            const heard: string[] = [];
+            const stop = listenDrafts((_, draft) => heard.push(draft.text));
+            await act(async () => setDraft(CHAT, { ...EMPTY_DRAFT, text: 'From elsewhere' }));
+            await settle();
+
+            expect(composer.text()).toBe('From elsewhere');
+            expect(readDraft(CHAT).text).toBe('From elsewhere');
+            expect(heard).toEqual([]);
+
+            await composer.type('!');
+            stop();
+            expect(heard).toEqual([composer.text()]);
+        });
+
         test('a stashed prompt put back names nothing, and the picture the draft held keeps its pill', async () => {
             const composer = await mount();
             await paste(composer, picture('a.png'));
             await settle();
 
             await act(async () => {
-                (composer.propsOf('ComposerControls')!.onRestore as (prompt: StashedPrompt) => void)({
-                    id: 'stash-1',
-                    text: 'Earlier: [Image #1]',
-                    mentions: [],
-                    skills: [],
-                    chats: [],
-                    attachments: [],
-                    createdAt: 1,
-                    references: []
-                });
+                (composer.propsOf('ComposerControls')!.onRestore as (prompt: StashedPrompt) => void)(stashed('Earlier: [Image #1]'));
             });
 
             expect(read(composer)).toBe('{a.png 1}\n\nEarlier: [Image #1]');
@@ -2969,7 +3566,7 @@ describe('pictures named in the text', () => {
                 const asked: string[] = [];
 
                 const attachments = {
-                    useUrl: () => null,
+                    useUrl: () => ({ url: null, failure: null }),
                     read: async (_scope: string, _chat: string, id: string) => {
                         asked.push(id);
 
@@ -2991,7 +3588,10 @@ describe('pictures named in the text', () => {
             });
 
             test('reads its labels as words when its files cannot be read back, and Escape puts the box back', async () => {
-                const attachments = { useUrl: () => null, read: async () => Promise.reject(new Error('gone')) } as unknown as ChatHost['attachments'];
+                const attachments = {
+                    useUrl: () => ({ url: null, failure: null }),
+                    read: async () => Promise.reject(new Error('gone'))
+                } as unknown as ChatHost['attachments'];
                 const composer = await mount({ items, host: { attachments } });
                 await composer.press('ArrowUp');
                 await settle();
@@ -3007,7 +3607,7 @@ describe('pictures named in the text', () => {
                 let release = (): void => undefined;
 
                 const attachments = {
-                    useUrl: () => null,
+                    useUrl: () => ({ url: null, failure: null }),
                     read: () => new Promise<Blob>((resolve) => (release = () => resolve(new Blob(['bytes']))))
                 } as unknown as ChatHost['attachments'];
 
@@ -3051,7 +3651,7 @@ describe('pictures named in the text', () => {
         });
 
         test('a file storage has no room for stays while the page lives, and the box says it ends with the page', async () => {
-            const kept = 'There is no room to keep this file with your draft. It is gone once you reload or close this window.';
+            const kept = 'No room to save this file. You lose it when you reload or close this window.';
             withStorage(400);
             const composer = await mount();
             const big = new File(['x'.repeat(600)], 'big.png', { type: 'image/png' });
@@ -3083,13 +3683,16 @@ describe('pictures named in the text', () => {
                 }
             ];
 
-            const queued = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue } as Partial<ChatThreadInfo>);
-            const attachments = { useUrl: () => null, read: async () => new Blob(['text'], { type: 'text/plain' }) } as unknown as ChatHost['attachments'];
+            const queued = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue });
+            const attachments = {
+                useUrl: () => ({ url: null, failure: null }),
+                read: async () => new Blob(['text'], { type: 'text/plain' })
+            } as unknown as ChatHost['attachments'];
             const composer = await mount({ info: queued, host: { attachments } });
 
             // Round one came from another send; each round here takes the message back and sends it on.
             for (const round of [1, 2]) {
-                await composer.click(composer.byLabel('Edit')!);
+                await composer.click(composer.byLabel('Edit task 1')!);
                 await settle();
                 expect(composer.text()).toBe('    [File #2]');
                 expect(pillsOf(composer.view().state)).toEqual([]);
@@ -3116,16 +3719,19 @@ describe('pictures named in the text', () => {
                         createdAt: 1
                     }
                 ]
-            } as Partial<ChatThreadInfo>);
+            });
 
-            const attachments = { useUrl: () => null, read: async () => new Blob(['image'], { type: 'image/png' }) } as unknown as ChatHost['attachments'];
+            const attachments = {
+                useUrl: () => ({ url: null, failure: null }),
+                read: async () => new Blob(['image'], { type: 'image/png' })
+            } as unknown as ChatHost['attachments'];
             const composer = await mount({ info: queued, host: { attachments } });
             await composer.type('then ');
             await paste(composer, picture('typed.png'));
             await settle();
             expect(read(composer)).toBe('then {typed.png 1} ');
 
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             expect(read(composer)).toBe('first {queued.png 1}\n\nthen {typed.png 2} ');
@@ -3152,7 +3758,7 @@ describe('pictures named in the text', () => {
                         createdAt: 1
                     }
                 ]
-            } as Partial<ChatThreadInfo>);
+            });
 
             const edits: unknown[][] = [];
             const editQueued = async (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
@@ -3161,14 +3767,17 @@ describe('pictures named in the text', () => {
                 return { id: 'queued', text: 'saved', createdAt: 1 };
             };
 
-            const attachments = { useUrl: () => null, read: async () => new Blob(['image'], { type: 'image/png' }) } as unknown as ChatHost['attachments'];
+            const attachments = {
+                useUrl: () => ({ url: null, failure: null }),
+                read: async () => new Blob(['image'], { type: 'image/png' })
+            } as unknown as ChatHost['attachments'];
             const composer = await mount({
                 info: queued,
                 actions: { editQueued },
                 host: { attachments, useCanEditQueued: () => true, notify: () => undefined }
             });
             await composer.type('typed before');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             expect(read(composer)).toBe('see {two.png 1} before {one.png 2}');
@@ -3296,10 +3905,9 @@ describe('pictures named in the text', () => {
         });
     });
 
-    /* A queue with one message that waits, on a machine that changes a queued message where it stands. */
     describe('a send whose answer never came', () => {
-        const MAYBE_SENT = 'The answer never came, so this message may have been sent. Check the conversation before you put it back.';
-        const MAYBE_QUEUED = 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.';
+        const MAYBE_SENT = 'This message may already be sent. Check the conversation before you put it back.';
+        const MAYBE_QUEUED = 'This message may still be in the queue. Check the queue before you put it back.';
 
         const lost: Array<[string, Options['onSend']]> = [
             ['the host says so', async () => 'uncertain' as const],
@@ -3368,13 +3976,13 @@ describe('pictures named in the text', () => {
             status: 'running',
             running: true,
             queue: [{ id: 'queued', text: 'Later [Image #1]', createdAt: 1 }]
-        } as Partial<ChatThreadInfo>);
+        });
 
         test('a message taken out of the queue without an answer is kept beside the box, since the machine may have let go of it', async () => {
             const unqueue = (): Promise<void> => Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer came'));
             const composer = await mount({ info: queuedInfo, actions: { unqueue }, host: { notify: () => undefined } });
             await composer.type('Typed');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             expect(composer.text()).toBe('Typed');
@@ -3389,7 +3997,7 @@ describe('pictures named in the text', () => {
             const said: ChatToast[] = [];
             const unqueue = (): Promise<void> => Promise.reject(new ChatTransportError('forbidden', 'Not yours'));
             const composer = await mount({ info: queuedInfo, actions: { unqueue }, host: { notify: (toast) => void said.push(toast) } });
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             expect(composer.text()).toBe('');
@@ -3402,7 +4010,7 @@ describe('pictures named in the text', () => {
             const toasts: ChatToast[] = [];
             const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
             await composer.type('before');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await composer.type(' changed');
@@ -3414,7 +4022,7 @@ describe('pictures named in the text', () => {
             expect(composer.text()).toBe('before');
             expect(notices(composer)).toEqual([MAYBE_QUEUED]);
             expect(composer.sent).toHaveLength(0);
-            // The proof of the review: nothing says the change could not be saved while this line says it may have been.
+            // No toast says the change could not be saved while this line says it may have been.
             expect(toasts).toEqual([]);
 
             await composer.click(button(composer, 'Put back')!);
@@ -3429,7 +4037,7 @@ describe('pictures named in the text', () => {
             const toasts: ChatToast[] = [];
             const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
             await composer.type('before');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await composer.type(' changed');
@@ -3443,7 +4051,14 @@ describe('pictures named in the text', () => {
         });
     });
 
-    const editingInPlace = (answer: ChatQueuedMessage | null | Error, text = 'OTHER') => {
+    /* A queue with one message that waits, on a machine that changes a queued message where it stands. */
+    const editableQueue = (editQueued: (...args: unknown[]) => Promise<ChatQueuedMessage | null>): Options => ({
+        info: infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue: [{ id: 'queued', text: 'OTHER', createdAt: 1 }] }),
+        actions: { editQueued },
+        host: { useCanEditQueued: () => true, notify: () => undefined }
+    });
+
+    const editingInPlace = (answer: ChatQueuedMessage | null | Error) => {
         const edits: unknown[][] = [];
 
         const editQueued = async (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
@@ -3456,14 +4071,7 @@ describe('pictures named in the text', () => {
             return answer;
         };
 
-        const info = infoOf({
-            activeTurnId: 'turn-1',
-            status: 'running',
-            running: true,
-            queue: [{ id: 'queued', text, createdAt: 1 }]
-        } as Partial<ChatThreadInfo>);
-
-        return { edits, options: { info, actions: { editQueued }, host: { useCanEditQueued: () => true, notify: () => undefined } } as Options };
+        return { edits, options: editableQueue(editQueued) };
     };
 
     /* Sends whose answer the test gives, each in the order it was sent. */
@@ -3544,8 +4152,7 @@ describe('pictures named in the text', () => {
         });
 
         test('does not send the draft that was started after the first was put on the shelf', async () => {
-            clearShelf();
-            cleanups.push(clearShelf);
+            emptyShelf();
             const readers = holdReads();
             const composer = await mount();
             await composer.type('first draft ');
@@ -3589,11 +4196,6 @@ describe('pictures named in the text', () => {
     });
 
     describe('a file that is still being read for a draft the box no longer holds', () => {
-        const emptyShelf = (): void => {
-            clearShelf();
-            cleanups.push(clearShelf);
-        };
-
         test('does not hold up or call off the send of the next draft', async () => {
             emptyShelf();
             const readers = holdReads();
@@ -3643,7 +4245,7 @@ describe('pictures named in the text', () => {
             const { options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
             const composer = await mount(options);
             await paste(composer, ...Array.from({ length: 8 }, (_, i) => picture(`old-${i}.png`)));
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await paste(composer, picture('new.png'));
@@ -3653,7 +4255,7 @@ describe('pictures named in the text', () => {
             await settle();
 
             expect(read(composer)).toBe('OTHER {new.png 1} ');
-            expect(notice(composer)).toBe('8 files that were still being read were not added: the box holds another message now');
+            expect(notice(composer)).toBe('8 files were not added, because the box has another message now');
         });
 
         test('a paste that was taken back does not hold up the next one', async () => {
@@ -3671,26 +4273,13 @@ describe('pictures named in the text', () => {
     });
 
     /* A queued message on a machine that changes it where it stands, whose answer to a save the test gives. */
-    const savingInPlace = (text = 'OTHER') => {
-        const edits: unknown[][] = [];
+    const savingInPlace = () => {
         const answers: Array<{ saved(message: ChatQueuedMessage | null): void; failed(): void }> = [];
 
-        const editQueued = (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
-            edits.push(args);
+        const editQueued = (): Promise<ChatQueuedMessage | null> =>
+            new Promise((resolve, reject) => void answers.push({ saved: resolve, failed: () => reject(new ChatTransportError('not-connected', 'offline')) }));
 
-            return new Promise(
-                (resolve, reject) => void answers.push({ saved: resolve, failed: () => reject(new ChatTransportError('not-connected', 'offline')) })
-            );
-        };
-
-        const info = infoOf({
-            activeTurnId: 'turn-1',
-            status: 'running',
-            running: true,
-            queue: [{ id: 'queued', text, createdAt: 1 }]
-        } as Partial<ChatThreadInfo>);
-
-        return { edits, answers, options: { info, actions: { editQueued }, host: { useCanEditQueued: () => true, notify: () => undefined } } as Options };
+        return { answers, options: editableQueue(editQueued) };
     };
 
     const stashed = (text: string): StashedPrompt => ({
@@ -3742,7 +4331,7 @@ describe('pictures named in the text', () => {
             const { answers, options } = savingInPlace();
             const composer = await mount(options);
             await composer.type('UNSENT SECRET');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.press('Enter');
             await settle();
@@ -3774,7 +4363,7 @@ describe('pictures named in the text', () => {
             const composer = await mount({ ...options, onSend: sends.onSend });
             await composer.type('SECRET');
             await composer.press('Enter');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             await act(async () => sends.answers[0]!(false));
@@ -3802,7 +4391,7 @@ describe('pictures named in the text', () => {
             const composer = await mount({ ...options, onSend: sends.onSend });
             await composer.type('SECRET');
             await composer.press('Enter');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await act(async () => sends.answers[0]!(false));
             await settle();
@@ -3822,7 +4411,7 @@ describe('pictures named in the text', () => {
             await composer.type('SECRET');
             await composer.press('Enter');
             await composer.remount();
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             await act(async () => sends.answers[0]!(false));
@@ -3866,7 +4455,7 @@ describe('pictures named in the text', () => {
             const { answers, options } = savingInPlace();
             const composer = await mount(options);
             await composer.type('typed before');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await composer.type(' changed');
@@ -3890,11 +4479,11 @@ describe('pictures named in the text', () => {
                 status: 'running',
                 running: true,
                 queue: [{ id: 'queued', text: 'Later', createdAt: 1 }]
-            } as Partial<ChatThreadInfo>);
+            });
 
             const composer = await mount({ info, actions: { unqueue } });
             await composer.type('Typed');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.remount();
             expect(composer.text()).toBe('Typed');
@@ -3988,7 +4577,7 @@ describe('pictures named in the text', () => {
             const { options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
             const composer = await mount(options);
             await paste(composer, picture('late.png'));
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             expect(composer.text()).toBe('OTHER');
 
@@ -3997,7 +4586,7 @@ describe('pictures named in the text', () => {
 
             expect(composer.text()).toBe('OTHER');
             expect(files(composer)).toEqual([]);
-            expect(notice(composer)).toBe('A file that was still being read was not added: the box holds another message now');
+            expect(notice(composer)).toBe('A file was not added, because the box has another message now');
         });
 
         test('does not land in another chat the same composer was drawn for, and neither does the draft', async () => {
@@ -4202,7 +4791,7 @@ describe('pictures named in the text', () => {
             const eight = Array.from({ length: 8 }, (_, i) => picture(`before-${i}.png`));
             await paste(composer, ...eight);
             await settle();
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await paste(composer, picture('new.png'));
@@ -4216,7 +4805,7 @@ describe('pictures named in the text', () => {
             expect(edits).toHaveLength(1);
             expect(files(composer)).toEqual(eight.map((file) => file.name));
             expect(strays(composer)).toBe(0);
-            expect(notices(composer)).toEqual(['This message waits here: its files do not fit beside the ones in the box.']);
+            expect(notices(composer)).toEqual(['This message waits here, because its files do not fit with the ones in the box.']);
 
             await composer.press('Enter');
             expect(composer.sent).toHaveLength(1);
@@ -4229,13 +4818,6 @@ describe('pictures named in the text', () => {
             expect(files(composer)).toEqual(['new.png']);
         });
     });
-
-    /* Lets the answer to a send reach whoever waits for it, without letting the composer draw. */
-    const answered = async (): Promise<void> => {
-        for (let turn = 0; turn < 5; turn += 1) {
-            await Promise.resolve();
-        }
-    };
 
     /* Fires a key at the editor without letting the composer draw first. */
     const key = (composer: Mounted, name: string): void => {
@@ -4252,7 +4834,7 @@ describe('pictures named in the text', () => {
             await composer.type('SECRET');
             await composer.press('Enter');
             await composer.type('ORIGINAL DRAFT');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await act(async () => sends.answers[0]!(false));
             await settle();
@@ -4331,7 +4913,7 @@ describe('pictures named in the text', () => {
             const { answers, options } = savingInPlace();
             const composer = await mount(options);
             await composer.type('typed before');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             // Enter and the unmount in one step: the composer never drew the box it emptied.
@@ -4536,7 +5118,7 @@ describe('pictures named in the text', () => {
             await composer.type('SECRET');
             await composer.press('Enter');
             await composer.type('BEFORE');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await act(async () => sends.answers[0]!(false));
             await settle();
@@ -4576,7 +5158,7 @@ describe('pictures named in the text', () => {
             let can = true;
             const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can } });
             await composer.type('BEFORE');
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await composer.type(' changed ');
@@ -4609,14 +5191,14 @@ describe('pictures named in the text', () => {
             const { edits, options } = editingInPlace({ id: 'queued', text: 'saved', createdAt: 1 });
             let can = true;
             const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can } });
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.caret(composer.text().length);
             await composer.type(' changed');
 
             can = false;
             await composer.visibility(true);
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
 
             expect(composer.text()).toBe('OTHER changed');
@@ -4631,7 +5213,7 @@ describe('pictures named in the text', () => {
             const reads: Array<() => void> = [];
 
             const attachments = {
-                useUrl: () => null,
+                useUrl: () => ({ url: null, failure: null }),
                 read: () => new Promise<Blob>((resolve) => void reads.push(() => resolve(new Blob(['image'], { type: 'image/png' }))))
             } as unknown as ChatHost['attachments'];
 
@@ -4648,7 +5230,7 @@ describe('pictures named in the text', () => {
                     },
                     { id: 'new', text: 'NEW', createdAt: 2 }
                 ]
-            } as Partial<ChatThreadInfo>);
+            });
 
             const composer = await mount({
                 info,
@@ -4656,7 +5238,7 @@ describe('pictures named in the text', () => {
                 host: { attachments, useCanEditQueued: () => true, notify: () => undefined }
             });
 
-            const editOf = (index: number): Element => [...composer.page.host.querySelectorAll('[aria-label="Edit"]')][index]!;
+            const editOf = (index: number): Element => [...composer.page.host.querySelectorAll('[aria-label^="Edit task"]')][index]!;
             await composer.type('MINE');
             await composer.click(editOf(0));
             await composer.remount();
@@ -4734,11 +5316,11 @@ describe('pictures named in the text', () => {
         test('leaves nothing to put back, also when another one was opened before the machine answered', async () => {
             const { answers, options } = savingInPlace();
             const composer = await mount(options);
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             await composer.press('Enter');
             await settle();
-            await composer.click(composer.byLabel('Edit')!);
+            await composer.click(composer.byLabel('Edit task 1')!);
             await settle();
             expect(composer.text()).toBe('OTHER');
 
@@ -4761,16 +5343,7 @@ describe('pictures named in the text', () => {
             expect(composer.text()).toBe('[image] ');
 
             await act(async () => {
-                (composer.propsOf('ComposerControls')!.onRestore as (prompt: StashedPrompt) => void)({
-                    id: 'stash-1',
-                    text: '[image] typed',
-                    mentions: [],
-                    skills: [],
-                    chats: [],
-                    attachments: [],
-                    createdAt: 1,
-                    references: []
-                });
+                (composer.propsOf('ComposerControls')!.onRestore as (prompt: StashedPrompt) => void)(stashed('[image] typed'));
             });
 
             expect(read(composer)).toBe('{a.png 1}\n\n[image] typed');

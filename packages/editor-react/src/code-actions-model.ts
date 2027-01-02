@@ -28,26 +28,14 @@ function inGroupOrder(entries: readonly ActionEntry[], order: readonly ActionGro
 }
 
 /* The kinds nest by dots: `refactor.extract.function` is an extraction and `source.organizeImports` a source action. */
+export function isKindOf(kind: string | undefined, parent: string): boolean {
+    return kind === parent || kind?.startsWith(`${parent}.`) === true;
+}
+
 export function groupOf(kind: string | undefined): ActionGroup {
-    if (kind === 'quickfix' || kind?.startsWith('quickfix.')) {
-        return 'quickfix';
-    }
+    const refactoring = (['extract', 'inline', 'move', 'rewrite'] as const).find((group) => isKindOf(kind, `refactor.${group}`));
 
-    for (const group of ['extract', 'inline', 'move', 'rewrite'] as const) {
-        if (kind === `refactor.${group}` || kind?.startsWith(`refactor.${group}.`)) {
-            return group;
-        }
-    }
-
-    if (kind === 'refactor' || kind?.startsWith('refactor.')) {
-        return 'refactor';
-    }
-
-    if (kind === 'source' || kind?.startsWith('source.')) {
-        return 'source';
-    }
-
-    return 'other';
+    return refactoring ?? (['quickfix', 'refactor', 'source'] as const).find((group) => isKindOf(kind, group)) ?? 'other';
 }
 
 /*
@@ -63,9 +51,12 @@ export function actionsOf(result: readonly (CodeAction | Command)[] | null, orde
     return inGroupOrder(entries, order);
 }
 
-/* Entries from several requests as one list: the same order as a single answer, and an id of its own for each row. Two actions with a title and kind alike are one. */
+/*
+ * Entries from several requests as one list: the same order as a single answer, and an id of its own for each row. Two
+ * actions with a title, a kind and an edit alike are one; the same fix of two problems on a line has an edit for each.
+ */
 export function mergeEntries(lists: readonly (readonly ActionEntry[])[]): ActionEntry[] {
-    const unique = uniqueBy(lists.flat(), (entry) => `${entry.action.kind ?? ''}\0${entry.action.title}`);
+    const unique = uniqueBy(lists.flat(), ({ action }) => JSON.stringify([action.kind, action.title, action.edit]));
 
     return inGroupOrder(unique, ACTION_GROUPS).map((entry, index) => ({ ...entry, id: String(index) }));
 }
@@ -111,7 +102,7 @@ function linesOf(text: string): string[] {
 }
 
 /* Null when the edit changes nothing. A file it creates is counted under `creates` and not as another file; moves and deletes are counted apart. */
-export function previewOf(text: string, edit: WorkspaceEdit, uri: string): EditPreview | null {
+export function previewOf(text: string, edit: WorkspaceEdit, uri: string): Required<EditPreview> | null {
     const entries = textEntriesOf(edit);
     const operations = resourceOperationsOf(edit);
 

@@ -1,4 +1,5 @@
 import { errorCode } from '../transport';
+import { createComposerRegistry } from './composer-registry';
 
 /* `alternate` sends with the delivery a running turn does not get by default; `and-new` also opens a new chat once it went. */
 export type ComposerSend = 'default' | 'alternate' | 'and-new';
@@ -7,21 +8,15 @@ export type ComposerSend = 'default' | 'alternate' | 'and-new';
  * A command outside the composer, such as a menu row, sends what a composer on screen holds the way its
  * keys do. Keyed with the scope's `keyOf`, the way the app's shortcuts name the chat that has the focus.
  */
-const senders = new Map<string, (how: ComposerSend) => void>();
+const senders = createComposerRegistry<(how: ComposerSend) => void>();
 
 export function registerComposerSender(key: string, send: (how: ComposerSend) => void): () => void {
-    senders.set(key, send);
-
-    return () => {
-        if (senders.get(key) === send) {
-            senders.delete(key);
-        }
-    };
+    return senders.register(key, send);
 }
 
 /* False when that chat has no composer on screen. An empty or unsendable draft sends nothing, as with the keys. */
 export function sendFromComposer(key: string, how: ComposerSend = 'default'): boolean {
-    const send = senders.get(key);
+    const send = senders.latest(key);
 
     if (send === undefined) {
         return false;
@@ -59,9 +54,8 @@ const UNANSWERED = new Set(['disconnected', 'timeout', 'bad-reply']);
 
 /*
  * The outcome of a request that failed, read from the code every transport puts on a refusal. A link
- * that was down never carried the request, and a host that answers with a code refused it. A request
- * that went out without an answer anyone read, or a failure that says nothing about itself, leaves it
- * open whether the host acted on the request.
+ * that was down never carried the request, so its code counts as refused too. A failure without a code
+ * says nothing about the host, so it is uncertain.
  */
 export function failedSendOutcome(error: unknown): Exclude<ChatSendOutcome, 'sent'> {
     const code = errorCode(error);

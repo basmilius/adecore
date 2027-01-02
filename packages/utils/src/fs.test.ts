@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as crypto from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { entryExists, fileExists, isBusyRename, isTempName, removeFile, replaceSync, tempNameFor, writeAtomic, writeAtomicSync } from './fs.ts';
@@ -71,6 +71,41 @@ describe('writeAtomic', () => {
         const target = join(dir, 'icon.png');
         await writeAtomic(target, new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 0o600, { durable: true });
         expect([...(await readFile(target))]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    });
+});
+
+/* A folder nobody may list takes a file, but cannot be opened to flush it. Root may open anything. */
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a durable write into a folder that cannot be flushed', () => {
+    let target: string;
+
+    beforeEach(async () => {
+        target = join(dir, 'state.json');
+        await writeFile(target, 'old');
+        await chmod(dir, 0o300);
+    });
+
+    afterEach(() => chmod(dir, 0o700));
+
+    test('rejects, although the new file is in place', async () => {
+        await expect(writeAtomic(target, 'new', 0o600, { durable: true })).rejects.toHaveProperty('code');
+        expect(await readFile(target, 'utf8')).toBe('new');
+    });
+
+    test('tells onUnflushed instead when the caller passes it', async () => {
+        const errors: unknown[] = [];
+
+        await writeAtomic(target, 'new', 0o600, { durable: true, onUnflushed: (error) => errors.push(error) });
+        expect(errors).toEqual([expect.objectContaining({ code: 'EACCES' })]);
+        expect(await readFile(target, 'utf8')).toBe('new');
+    });
+
+    test('still rejects when the file was never replaced', async () => {
+        const errors: unknown[] = [];
+        await chmod(dir, 0o500);
+
+        await expect(writeAtomic(target, 'new', 0o600, { durable: true, onUnflushed: (error) => errors.push(error) })).rejects.toHaveProperty('code');
+        expect(errors).toEqual([]);
+        expect(await readFile(target, 'utf8')).toBe('old');
     });
 });
 

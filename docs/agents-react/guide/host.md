@@ -51,27 +51,32 @@ export function Workspace() {
 | `ReadImage`                        | Nothing under a tool that read an image            | A component that draws the image at `path`.                                                            |
 | `MarkdownImage`                    | An image in a reply loads its target as written    | A component that draws the image at `path`, a file a reply names, absolute or under the chat's cwd.    |
 | `ModelView`                        | A model shows as a row with its name and caption   | A component that draws the 3D model of a [Model](/intelligent-ui/components/content#model) block from `UiModelViewProps`. |
-| `intelligentUi`                    | Choices stay closed, live values and links stay as first read | `sendChoice`, `query`, `link`, `openLink`, `diff`, `openUrl` and `subscribe` for [Intelligent UI](/intelligent-ui/getting-started#draw-the-blocks) blocks. |
+| `intelligentUi`                    | Choices stay closed, live values and links stay as first read | `sendChoice`, `query`, `link`, `openLink`, `diff`, `openUrl`, `useProjects` and `subscribe` for [Intelligent UI](/intelligent-ui/getting-started#draw-the-blocks) blocks. |
 | `fileLinks`                        | Paths in a reply stay text                         | `target(text, cwd, scopeId)` finds a `FileRef`; `open(cwd, ref, scopeId)` opens it.                   |
+| `useCommitLink(hash, cwd, scopeId)` | A commit hash in a reply stays code              | The `CommitLink` (`{ subject, open() }`) of the commit a hash in inline code names, or `null` while you do not know or have it. |
 | `code`                             | Light, `github-light` and `github-dark`            | `useMode()` for light or dark, `useThemes()` for the Shiki themes, `custom` for your own themes. Optional `syntaxWorker()`, `highlighter()` and `editor()`, see [Diff syntax worker](#diff-syntax-worker). |
 | `useStreaming()`                   | `words`                                            | How a reply appears while it streams: `words`, `blocks` or `whole`.                                    |
 | `useSendDelivery()` | `queue` | What Send does while a turn runs: `queue` waits for the turn to end, `steer` hands the message to the running turn. Option or Alt picks the other one. |
 | `useHidesToolCalls(scopeId, chatId)` | `false`                                          | Leave tool lines out of a thread and a subagent's work. Generated images and the turn's duration stay. |
 | `commandLooks`                     | Every shell call reads as itself                   | Programs of your own drawn as tools of their own in a thread. See [Programs as tools](/agents-react/chat/timeline#programs-as-tools). |
 | `toolLooks`                        | Every MCP call reads as its CLI names it           | MCP servers of your own whose tools are drawn as tools of their own. See [MCP servers as tools](/agents-react/chat/timeline#mcp-servers-as-tools). |
+| `renderToolCall(tool, chatId)`     | Nothing                                            | Under the line of a tool call, open or closed. See [Under tool calls](#under-tool-calls).              |
+| `renderToolGroup(tools, chatId)`   | Nothing                                            | Under a closed group of calls and a folded turn, with the calls that line hides.                       |
+| `toolGroupLine(tools, running)`    | The thread's own count, such as "4 files, 2 commands" | The line of a group of calls in your words, as `{ text, detail? }`; `null` keeps the thread's own. |
 | `useTimelineFind(options)`         | No find in a thread                                | Find in a thread: you get the rows and refs, you hand back a `TimelineFind` with the bar to draw.      |
 | `dictation`                        | `PlainTextarea`, no dictation button               | A `Textarea` for written answers, and an editor extension plus a control for the composer.             |
 | `prompts`                          | No prompts of your own                             | Approvals or questions of your own beside a chat's. See [Prompts](/agents-react/chat/prompts#prompts-of-your-own). |
 | `useReferableChats()`              | No chats in the `#` picker                         | Other chats a message may point at, as `{ id, title }`.                                                |
-| `useReferables(scopeId, chatId)`   | The chats of `useReferableChats`                   | What a message may point at with `#`, as `Referables`: `items` of `Referable` (`id`, `name`, a `ReferableKind`, `detail?`, `group` of `canvas` or `views`) and `chatsOnly`. A reply draws a chip for a link to an id, `[Name](#id)`, under the name it has now, and for `#Name` written exactly. Of several with that name it takes the one a person last pointed at before the reply; without one the name stays text. |
+| `useReferables(scopeId, chatId)`   | The chats of `useReferableChats`                   | What a message may point at with `#`, as `Referables`: `items` of `Referable` (`id`, `name`, a `ReferableKind`, `detail?`, `group` of `canvas`, `views` or `output`) and `chatsOnly`. Something an agent made, such as a report, is an `artifact` in the group `output`, which the menu lists last under a heading of its own. A reply draws a chip for a link to an id, `[Name](#id)`, under the name it has now, and for `#Name` written exactly. Of several with that name it takes the one a person last pointed at before the reply; without one the name stays text. |
 | `ReferenceIcon`                    | The mark of the reference's kind (`REFERENCE_ICONS`) | A component that draws the mark of a `#` reference from `ReferenceIconProps` (`id`, `kind`, `size`, `className?`), such as an icon a person picked. The composer draws it outside the provider, so it reads no context. |
 | `outsideReference(scopeId, id)`    | The chip reads as gone                             | What a chip's id still stands for when it is no `Referable`, such as a sender from outside, as an `OutsideReference`: an `icon` and an `open` callback, or `null` to open nothing. The chip keeps the name its message gave. |
 | `openLogin(scopeId, kind, accountId, name)` | No log in button                          | Runs a CLI's own login somewhere a command can run, such as a terminal. Providers, the plan limits and the note about a login that no longer works offer it. |
 | `useLoginBlocked(scopeId)`         | Login is always possible                           | Why a login cannot start right now, or `null`.                                                         |
-| `useCanReorderAccounts(scopeId)`   | The host keeps the order                           | Whether the host answers `accounts.reorder`, which shows the drag handles in Providers.                |
+| `useCanReorderAccounts(scopeId)`   | The host keeps the order                           | Whether the host answers `accounts.reorder`, which lets a person drag accounts in Providers.           |
 | `useCanShareAccountConfig(scopeId)` | No switch to share the default account's setup    | Whether the host answers `accounts.shareConfig`, which shows the switch on an extra account of a CLI in `sharedConfigKinds`. Left out, the switch stays hidden. |
 | `useAccountRule(scopeId, chatId)`  | Every account that is on is offered                | Per CLI, the account a chat's project starts on and the accounts it never offers.                      |
 | `useCanEditQueued(scopeId, chatId)` | Edit takes a queued message back into the draft   | Whether the chat's host answers `chat.editQueued`, so Edit changes a queued message where it stands and the composer saves it there. |
+| `useCanOrderQueue(scopeId, chatId)` | The task list offers no order and no pause       | Whether the chat's host answers `chat.moveQueued` and `chat.stopQueue`, so a person can reorder the waiting tasks and pause them. |
 | `runProviderCommand(scopeId, kind, command)` | Install page offers Copy only     | Runs an install or sign-in command where a person sees it, such as a terminal on the scope's machine. |
 | `useMachinePlatform(scopeId)`      | The system of the page                             | `darwin`, `linux` or `win32` of the scope's machine, whose install command the install page shows first. |
 | `providerKeyNote(variable)`        | Nothing                                            | A sentence after an environment key the install page asks for. `null` adds none.                      |
@@ -110,14 +115,14 @@ Some fields take a type of their own:
 - `dictation` holds a `Textarea` that takes the props of a `textarea` plus a `buttonClassName`, and a composer control with `ComposerDictationProps`: the editor, the row it sits in and whether it is disabled.
 - `useChatPlace` returns a `ChatPlace`, `{ title, go() }`.
 - `tasks` returns a `SubagentTask` per row: its status, when it started and settled, and `paused` while it waits out a limit.
-- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the words under the task.
+- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the model after the task's name.
 - `useThreadCards` returns `ThreadCard`s, and `useReplyAuthor` a `ReplyAuthor`.
 - `accents` lists choices as `{ id, color }`.
 - `ComposerHeaderSlot` gets `ComposerHeaderSlotProps`, `SubagentSlot` gets `SubagentSlotProps`, and `BackgroundCommandSlot` gets `BackgroundCommandSlotProps` (`{ chatId, task }`).
 
 ## Actions
 
-The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. Without the optional `backgroundOutput`, the rows of background commands open nothing. Without the optional `editQueued`, or while `useCanEditQueued` says no, Edit on a queued message takes it out of the queue and into the draft; with it, the composer edits the message where it stands and saves a `QueuedEdit`, keeping its place in the queue. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
+The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. Without the optional `backgroundOutput`, the rows of background commands open nothing. Without the optional `editQueued`, or while `useCanEditQueued` says no, Edit on a queued message takes it out of the queue and into the draft; with it, the composer edits the message where it stands and saves a `QueuedEdit`, keeping its place in the queue. Without the optional `moveQueued` and `stopQueue`, or while `useCanOrderQueue` says no, the task list offers no order and no pause. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
 
 Your own set serves every scope under its provider and gets only chat ids, so it has to know which scope each chat is on. Send the same requests the transport would, and keep the `code` of a refusal.
 
@@ -164,6 +169,28 @@ function useBranchStatus(scopeId: string, chatId: string): readonly ComposerStat
 
 const CHAT_HOST: Partial<ChatHost> = { useComposerStatus: useBranchStatus };
 ```
+
+## Under tool calls
+
+`renderToolCall` and `renderToolGroup` draw in the thread without a click, such as the pictures a tool returned. `renderToolCall` draws right under the line of a call, above what the call opens to, and gets the `ChatToolItem` and the id of the chat. Closing a group or folding a turn takes the lines of its calls away, so `renderToolGroup` draws under that line instead, with exactly the calls it hides. Once a person opens it, each call draws its own again. Both also run in a subagent's conversation, with the id of the chat it belongs to.
+
+`toolGroupLine` words the line of a group, with a quiet `detail` after the text. `running` is true while one of the calls runs. The thread then leaves out the words of the running call, since your line says what happens.
+
+```tsx
+import type { ChatHost } from '@adecore/agents-react';
+
+const CHAT_HOST: Partial<ChatHost> = {
+    renderToolCall: (tool) => <Previews className="my-1 ml-6" tools={[tool]} />,
+    renderToolGroup: (tools) => <Previews className="my-1 ml-6" tools={tools} />,
+    toolGroupLine: (tools, running) =>
+        tools.every(isSketchTool) ? { text: running ? 'Sketching' : 'Made a sketch', detail: `${tools.length} steps` } : null
+};
+```
+
+- Return `null` for a call you have nothing for. What you draw spans the width of the row, so indent it yourself to line it up with the words.
+- None of the three may call a hook. Return a component that does.
+- A `WorkGroupRow` you draw yourself calls `renderToolGroup` only when it gets a `chatId`.
+- A chat that hides its tool calls draws none of this. A run drawn by a `runCard` is up to its card.
 
 ## Visuals
 

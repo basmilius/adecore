@@ -1,0 +1,27 @@
+{
+  "request": { "id": "r5", "method": "structures", "params": { "session": "s2", "schema": "shop" } },
+  "response": {
+    "id": "r5",
+    "ok": true,
+    "result": {
+      "structures": [
+        {
+          "schema": "shop",
+          "name": "orders",
+          "kind": "table",
+          "columns": [
+            { "name": "id", "type": "bigint(20)", "kind": "integer", "nullable": false, "defaultValue": null, "autoIncrement": true, "generated": false, "comment": null },
+            { "name": "total", "type": "decimal(10,2)", "kind": "decimal", "nullable": false, "defaultValue": "0.00", "autoIncrement": false, "generated": false, "comment": null }
+          ],
+          "primaryKey": ["id"],
+          "rowKey": ["id"],
+          "indexes": [{ "name": "PRIMARY", "columns": ["id"], "unique": true, "primary": true }],
+          "foreignKeys": [],
+          "checks": [{ "name": "orders_total", "expression": "`total` >= 0" }],
+          "triggers": [{ "name": "orders_audit", "timing": "BEFORE", "event": "DELETE" }],
+          "ddl": null
+        }
+      ]
+    }
+  }
+}

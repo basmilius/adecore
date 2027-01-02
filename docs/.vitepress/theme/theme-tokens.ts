@@ -134,6 +134,13 @@ function readThemeBlock(declarations: [string, string][], utilities: Map<string,
     }
 }
 
+/* An alias (`var(--accent)`) is of the kind of the token it points at. */
+function kindIn(tokens: Map<string, string>, value: string): TokenKind {
+    const alias = tokens.get(/^var\(--([\w-]+)\)$/.exec(value)?.[1] ?? '');
+
+    return alias === undefined ? kindOf(value) : kindIn(tokens, alias);
+}
+
 export function readThemeTokens(css: string): ThemeTokens {
     const blocks = blocksOf(css.replace(/\/\*[\s\S]*?\*\//g, ''));
     const light = new Map<string, string>();
@@ -158,7 +165,7 @@ export function readThemeTokens(css: string): ThemeTokens {
     const themed = [...light].map(([name, value]): ThemeToken => ({
         name,
         group: groupOf(name, GROUPS),
-        kind: kindOf(value),
+        kind: kindIn(light, value),
         light: value,
         dark: dark.get(name) ?? null,
         utility: utilities.get(name) ?? null

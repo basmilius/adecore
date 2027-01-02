@@ -86,6 +86,11 @@ export class UiBudget {
         }
     }
 
+    /* Whether this much more still fits, for work that has another way out than failing. */
+    fits(nodes: number, steps: number, iterations = 0): boolean {
+        return this.nodes + nodes <= this.limits.nodes && this.steps + steps <= this.limits.steps && this.iterations + iterations <= this.limits.iterations;
+    }
+
     depth(depth: number): void {
         this.step();
 

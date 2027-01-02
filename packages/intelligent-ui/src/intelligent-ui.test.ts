@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { UiBudget } from './budget.ts';
-import { UI_CATALOG, UI_CATALOG_VERSION, UI_GROUPS, uiCatalogText } from './catalog.ts';
+import { UI_ANNOUNCED, UI_CATALOG, UI_CATALOG_VERSION, UI_GROUPS, uiCatalogText } from './catalog.ts';
 import { compileUi, compileUiBlock, uiHasFence, uiMayReferenceHost } from './compiler.ts';
 import { copyUiValue, evaluateUiExpression, parseUiExpression, sameUiValue } from './expression.ts';
 import { UiBlockSchema, UiNodeSchema } from './protocol.ts';
 import { evaluateUiBlock, UiState } from './runtime.ts';
-import { uiCompactCatalog, uiFallbackText, uiGroupDescription, uiGroupReference, uiReferenceText, uiSessionNote } from './text.ts';
+import { uiCompactCatalog, uiFallbackText, uiGroupReference, uiReferenceText, uiSessionNote } from './text.ts';
 
 function expression(source: string, variables = {}): unknown {
     return evaluateUiExpression(parseUiExpression(source), variables);
@@ -71,6 +71,21 @@ describe('bounded expressions', () => {
         expect(() => expression('1 / 0')).toThrow();
         expect(() => expression('@Set($value, 1)', { $value: 0 })).toThrow();
         expect(() => expression('@Query("tasks", {})')).toThrow();
+    });
+
+    test('a string that holds a bracket or an operator is never read as that symbol', () => {
+        expect(expression('@Join(["a", "b"], ")")')).toBe('a)b');
+        expect(expression('@Count(")")')).toBe(1);
+        expect(expression('["a", "]"]')).toEqual(['a', ']']);
+        expect(expression('{"}": 1}')).toEqual({ '}': 1 });
+        expect(() => expression('1 "+" 2')).toThrow('Unexpected token');
+        expect(() => expression('[1 "," 2]')).toThrow('Expected ]');
+    });
+
+    test('a join costs what it writes, not its whole text again per item', () => {
+        const items = Array(300).fill('x'.repeat(48));
+        expect(expression('@Join($items)', { $items: items })).toBe(items.join(', '));
+        expect(() => expression('@Join($items)', { $items: Array(400).fill('x'.repeat(48)) })).toThrow('string budget');
     });
 
     test('budgets count helper work and bound strings, depth and time', () => {
@@ -139,7 +154,6 @@ describe('streaming compiler', () => {
             expect(compiled.fallback).not.toBe('');
         }
 
-        expect(Object.keys(UI_CATALOG)).toHaveLength(63);
         expect(uiCatalogText()).toContain('Image(attachment?, generated?: latest, alt?)');
         expect(uiCatalogText()).toContain('Button(action, disabled?: boolean)');
         expect(uiCatalogText()).toContain('Model(attachment, alt?)');
@@ -159,6 +173,11 @@ describe('streaming compiler', () => {
                 }
             }
         }
+    });
+
+    test('ends a node at the end of a source that stops on a backslash in a string', () => {
+        const source = '<Summary tone=x"\\';
+        expect(block(source).nodes[0].end).toBe(source.length);
     });
 
     test('preserves spaces between expressions, tags and inline links', () => {
@@ -187,8 +206,8 @@ describe('streaming compiler', () => {
         expect(uiMayReferenceHost('<Summary>Plain</Summary>')).toBe(false);
         expect(uiMayReferenceHost('$rows = @Query("rows", {})')).toBe(true);
         expect(uiMayReferenceHost('<Diff path="a.ts"/>')).toBe(true);
+        expect(uiMayReferenceHost('<Sources><Source title="Mail" node="mail:1"/></Sources>')).toBe(true);
         expect(uiMayReferenceHost('<Nodes/>')).toBe(false);
-        expect(uiMayReferenceHost('<Map><Place lat={52} lon={5}>Utrecht</Place></Map>')).toBe(false);
     });
 
     test('reads only the fence language the host names', () => {
@@ -338,6 +357,42 @@ describe('local state and evaluation', () => {
         expect(evaluateUiBlock(tampered).nodes[0].error).toBe('refused_binding');
     });
 
+    test('an Each over state costs its rows once, not once for every expression inside it', () => {
+        const rows = Array.from({ length: 100 }, (_, i) => ({ name: `row ${i}`, passed: i, failed: false }));
+        const compiled = block(`$rows = ${JSON.stringify(rows)}\n<Table rows={$rows}/><Each items={$rows} as="row"><Tag>{row.name}</Tag></Each>`);
+        const evaluated = evaluateUiBlock(compiled);
+        expect([...compiled.diagnostics, ...evaluated.diagnostics]).toEqual([]);
+        expect(evaluated.nodes).toHaveLength(101);
+        expect(evaluated.nodes[100].children[0].props.text).toBe('row 99');
+    });
+
+    test('a list drawn again and again counts against the budget every time', () => {
+        const rows = JSON.stringify(Array(100).fill('x'));
+        const evaluated = evaluateUiBlock(block(`$rows = ${rows}\n<Each items={$rows} as="row"><Checklist value={$rows}/></Each>`));
+        expect(evaluated.nodes[0].error).toBe('budget_exceeded');
+    });
+
+    test('an Each cannot name its item after a prototype key', () => {
+        expect(evaluateUiBlock(block('<Each items={[1]} as="constructor"><Tag>x</Tag></Each>')).nodes[0].error).toBe('refused_access');
+    });
+
+    test('an option or a Button value the state can never hold is reported, and picking it changes nothing', () => {
+        for (const [source, value, held] of [
+            ['$p = null\n<Segmented value={$p}><Option value="a">A</Option><Option value="b">B</Option></Segmented>', 'a', null],
+            ['$p = "1"\n<Select value={$p}><Option value="1">One</Option><Show when={true}><Option value={2}>Two</Option></Show></Select>', 2, '1']
+        ] as const) {
+            const compiled = block(source);
+            expect(compiled.diagnostics.map((item) => [item.code, item.severity])).toEqual([['unsettable_value', 'warning']]);
+            const state = new UiState(compiled);
+            evaluateUiBlock(compiled, state).nodes[0].bindings.value.onValueChange(value);
+            expect(state.scope().$p).toBe(held);
+        }
+
+        const button = block('$p = null\n<Button action={@Set($p, "a")}>A</Button>');
+        expect(button.diagnostics.map((item) => item.message)).toEqual(['$p starts as null and keeps that type, so it can never become "a".']);
+        expect(block('$p = "a"\n<Radio value={$p}><Option value="b">B</Option></Radio><Button action={@Set($p, "c")}>C</Button>').diagnostics).toEqual([]);
+    });
+
     test('resolves Show and Each and bounds repeated output before allocation', () => {
         const compiled = block(
             '$rows = [{name: "Core"}, {name: "Client"}]\n<Show when={false}><Summary>Hidden</Summary></Show><Each items={$rows} as="row"><Summary>{row.name}</Summary></Each>'
@@ -429,13 +484,13 @@ describe('open wire and agent text', () => {
         const names = uiSessionNote({ catalog: 'names' });
         expect(names).toContain('(text: words between the tags)');
         expect(names).toContain('Event at (text: title)');
-        expect(names).toContain('Place lat={number} lon={number} (text: name)');
         expect(names).toContain('Stat label value={number}');
         expect(names).toContain('Switch value={boolean} (text: label)');
         expect(names).toContain('TextField value (text: label)');
         expect(names).toContain('Option value (text: label)');
 
-        for (const [name, entry] of Object.entries(UI_CATALOG)) {
+        for (const name of UI_ANNOUNCED) {
+            const entry = UI_CATALOG[name];
             const line = names.split('\n').find((candidate) => candidate.startsWith(`${entry.group}: `))!;
             const own = new RegExp(`(?:: |, )${name}( [^,(]*)?(?: \\(text: \\w+\\))?(?:,|$)`).exec(line);
             expect(own, name).not.toBeNull();
@@ -458,50 +513,16 @@ describe('open wire and agent text', () => {
         expect(uiReferenceText()).toContain(data);
     });
 
-    test('tells an agent to give coordinates unless the host looks addresses up', () => {
-        const coordinates = uiGroupDescription('places');
-        expect(coordinates.rules).toBe('Give lat and lon in decimal degrees for every Place. Never a tile or map URL. The host chooses the map.');
-        expect(coordinates.components.find((component) => component.name === 'Place')).toEqual({
-            name: 'Place',
-            description: 'One place by lat and lon. Children are the name.',
-            props: ['lat?: number', 'lon?: number', 'detail?', 'value?: scalar']
-        });
-
-        const addresses = uiGroupDescription('places', 'addresses');
-        expect(addresses.rules).toBe(
-            'Give lat and lon in decimal degrees, or an address the host looks up. Never a tile or map URL. The host chooses the map.'
-        );
-        expect(addresses.components.find((component) => component.name === 'Place')?.props).toEqual([
-            'lat?: number',
-            'lon?: number',
-            'address?',
-            'detail?',
-            'value?: scalar'
-        ]);
-        expect(uiGroupReference('places', 'addresses')).toContain('Place: One place by lat and lon, or by an address the host looks up');
-        expect(uiSessionNote({ catalog: 'names', places: 'addresses' })).toContain('Place lat={number} lon={number}|address (text: name)');
-        expect(uiSessionNote({ places: 'addresses' })).toContain('Place: lat?:number,lon?:number,address?,detail?,value?:scalar');
-        expect(uiCatalogText('addresses')).toContain(
-            'Place(lat?: number, lon?: number, address?, detail?, value?: scalar): One place by lat and lon, or by an address'
-        );
-
-        for (const text of [uiSessionNote(), uiSessionNote({ catalog: 'names' }), uiReferenceText(), uiCatalogText()]) {
-            expect(text).not.toContain('address');
-        }
-
-        expect(uiReferenceText({ places: 'addresses' })).toContain(addresses.rules);
-    });
-
     test('compiles and evaluates every example the catalog carries', () => {
         const examples = Object.entries(UI_CATALOG).flatMap(([name, entry]) => ('example' in entry ? [[name, entry.example] as const] : []));
         expect(examples.length).toBeGreaterThan(0);
 
         for (const [name, example] of examples) {
-            const compiled = compileUiBlock(example, { id: `example-${name}`, final: true, now: () => 0 });
+            const compiled = compileUiBlock(example, { id: `example-${name}`, final: true });
             expect(compiled.diagnostics, name).toEqual([]);
             expect(compiled.nodes[0]?.type, name).toBe(name);
 
-            const evaluated = evaluateUiBlock(compiled, undefined, { milliseconds: Number.MAX_SAFE_INTEGER });
+            const evaluated = evaluateUiBlock(compiled);
             expect(evaluated.diagnostics, name).toEqual([]);
             expect(evaluated.nodes[0]?.error, name).toBeUndefined();
         }

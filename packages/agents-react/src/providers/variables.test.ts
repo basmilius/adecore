@@ -23,12 +23,12 @@ describe('the variables of an account', () => {
 
     test('a name has to be a variable name, and only once', () => {
         const [proxy] = draftsOf(env);
-        expect(variablesProblem([{ ...emptyDraft(false), value: 'x' }])).toBe('Every variable needs a name.');
+        expect(variablesProblem([{ ...emptyDraft(), value: 'x' }])).toBe('Every variable needs a name.');
         expect(variablesProblem([{ ...proxy!, name: '1PROXY' }])).toBe('1PROXY is not a variable name.');
         expect(variablesProblem([proxy!, { ...proxy!, key: 'again' }])).toBe('HTTPS_PROXY is set twice.');
     });
 
     test('an added row is a change', () => {
-        expect(variablesChanged([...draftsOf(env), emptyDraft(false)], env)).toBe(true);
+        expect(variablesChanged([...draftsOf(env), emptyDraft()], env)).toBe(true);
     });
 });

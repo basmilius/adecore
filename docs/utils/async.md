@@ -1,7 +1,7 @@
 # Async
 
 ```ts
-import { KeyedSerializer, Serializer, SingleFlight, wait, withTimeout } from '@adecore/utils/async';
+import { KeyedSerializer, mapLimited, Serializer, SingleFlight, wait, withTimeout } from '@adecore/utils/async';
 ```
 
 Helpers for time and for the order of async work. They run in a page and in Node.
@@ -43,6 +43,16 @@ function scheduleRetry(timer: Timer, retry: () => void): () => void {
 
 const cancel = scheduleRetry(unrefTimeout, reconnect);
 ```
+
+## A few at a time
+
+`mapLimited(items, limit, work)` runs `work` over a list with at most `limit` calls at once, and returns the results in the order of the list. `limit` is at least 1.
+
+```ts
+const files = await mapLimited(paths, 8, (path) => readFile(path, 'utf8'));
+```
+
+The promise rejects with the first failure. Work that runs at that moment is not stopped, and items that wait may still start. Catch inside `work` when one failure should not lose the other results.
 
 ## One at a time
 

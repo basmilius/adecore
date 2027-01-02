@@ -39,6 +39,17 @@ describe('replacing lines with a row of the host', () => {
         editor.dispose();
     });
 
+    test('names a row it keeps by the label it was last given', () => {
+        const { editor, host } = setup({ text: TEXT });
+        const [replacement] = replacing();
+        editor.setReplacements?.([replacement!]);
+        const block = host.querySelector('.se-replacement')!;
+        editor.setReplacements?.([{ ...replacement!, label: 'Other documentation' }]);
+        expect(host.querySelector('.se-replacement')).toBe(block);
+        expect(block.getAttribute('aria-label')).toBe('Other documentation');
+        editor.dispose();
+    });
+
     test('puts the lines after the row right under it', () => {
         const { editor } = setup({ text: TEXT });
         const lineHeight = editor.getLineHeight(0);

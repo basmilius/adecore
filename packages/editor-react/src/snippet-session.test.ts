@@ -10,7 +10,7 @@ import { ProjectLanguage } from './project-language.ts';
 import { signatureViewOf } from './signature-model.ts';
 import { SnippetFeature } from './snippet-session.ts';
 import { parseSnippet, tabOrder } from './snippet.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const cleanup: (() => void)[] = [];
 
@@ -23,13 +23,18 @@ afterEach(() => {
 /* A choice list these tests never look at. */
 const UNSEEN_CHOICES = { pick: { open: () => undefined, close: () => undefined } };
 
-/* What an editor's language hands its snippets without a project: its keys through the key dispatcher, and its popups. */
+/* What an editor's language hands its snippets: its project, its keys through the key dispatcher, and its popups. */
 function hostOf(editor: Editor) {
+    const project = new ProjectLanguage(new FakeLanguageService());
     const keys = new KeyDispatcher();
-    cleanup.push(editor.onKeyDown((event) => keys.dispatch(event)));
+    cleanup.push(
+        () => project.dispose(),
+        editor.onKeyDown((event) => keys.dispatch(event))
+    );
 
     return {
         editor,
+        project,
         popups: new Popups(),
         onKey: (handler: EditorKeyHandler, priority = 0) => keys.add(handler, priority),
         onDispose: (dispose: () => void) => void cleanup.push(dispose)
@@ -214,11 +219,17 @@ async function completion(text: string, source: string, imports = false, insertT
 
     await language.document.ready;
 
-    return { ...mounted, language, timers, service };
+    const requestCompletion = async (): Promise<void> => {
+        language.completion.invoke();
+        timers.advance(1);
+        await settle();
+    };
+
+    return { ...mounted, language, timers, service, requestCompletion };
 }
 
 test('completion puts mirrors at every caret, after imports and earlier insertions', async () => {
-    const { editor, language, timers, type, press } = await completion('fo; fo\nfo', 'for (${1:i} of $1)$0', true);
+    const { editor, language, requestCompletion, type, press } = await completion('fo; fo\nfo', 'for (${1:i} of $1)$0', true);
 
     editor.setSelections(
         [2, 6]
@@ -226,9 +237,7 @@ test('completion puts mirrors at every caret, after imports and earlier insertio
             .concat([{ start: { line: 1, character: 2 }, end: { line: 1, character: 2 } }])
     );
 
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
     await language.completion.accept(false);
 
     expect(editor.getText()).toBe('import x;\nfor (i of i); for (i of i)\nfor (i of i)');
@@ -334,11 +343,9 @@ test('Tab after replacing a parent in touching instances follows the primary ins
 });
 
 test('Escape closes the signature card before ending a snippet', async () => {
-    const { editor, language, timers, press } = await completion('fo', 'for (${1:item})$0');
+    const { editor, language, requestCompletion, press } = await completion('fo', 'for (${1:item})$0');
     editor.setCaret({ line: 0, character: 2 });
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
     await language.completion.accept(false);
 
     language.popups.slot('signature').set({ anchor: { line: 0, character: 4 }, model: signatureViewOf({ signatures: [{ label: 'f(x)' }] })! });
@@ -354,12 +361,10 @@ test('Escape closes the signature card before ending a snippet', async () => {
 });
 
 test('a refused completion edit does not start a snippet on unchanged text', async () => {
-    const { editor, language, timers } = await completion('fo', 'for (${1:item})$0');
+    const { editor, language, requestCompletion } = await completion('fo', 'for (${1:item})$0');
     editor.setCaret({ line: 0, character: 2 });
     editor.setReadOnly(true);
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
     await language.completion.accept(false);
 
     expect(editor.getText()).toBe('fo');
@@ -367,16 +372,14 @@ test('a refused completion edit does not start a snippet on unchanged text', asy
 });
 
 test('completion renders line variables and indentation independently at each caret', async () => {
-    const { editor, language, timers, type, press } = await completion('  fo\n\tfo', '${1:$TM_LINE_NUMBER} $1\n${2:$CURSOR_NUMBER}$0', true, 2);
+    const { editor, language, requestCompletion, type, press } = await completion('  fo\n\tfo', '${1:$TM_LINE_NUMBER} $1\n${2:$CURSOR_NUMBER}$0', true, 2);
 
     editor.setSelections([
         { start: { line: 0, character: 4 }, end: { line: 0, character: 4 } },
         { start: { line: 1, character: 3 }, end: { line: 1, character: 3 } }
     ]);
 
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
     await language.completion.accept(false);
 
     expect(editor.getText()).toBe('import x;\n  1 1\n  1\n\t2 2\n\t2');
@@ -432,7 +435,7 @@ test('only edits in a parents own child grow that parents left edge', () => {
 
 for (const defaults of [false, true]) {
     test(`mirrored completion preserves newText from ${defaults ? 'list defaults' : 'textEdit'}`, async () => {
-        const { editor, language, timers, service, type } = await completion('fo\nfo', 'unused');
+        const { editor, language, requestCompletion, service, type } = await completion('fo\nfo', 'unused');
         const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 2 } };
         const source = 'for (${1:item} of $1)$0';
 
@@ -443,9 +446,7 @@ for (const defaults of [false, true]) {
         );
 
         editor.setSelections([0, 1].map((line) => ({ start: { line, character: 2 }, end: { line, character: 2 } })));
-        language.completion.invoke();
-        timers.advance(1);
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await requestCompletion();
         await language.completion.accept(false);
 
         expect(editor.getText()).toBe('for (item of item)\nfor (item of item)');
@@ -457,12 +458,10 @@ for (const defaults of [false, true]) {
 }
 
 test('Tab aligns unknown names even when a host resolves one at only one caret', async () => {
-    const { editor, language, timers, type } = await completion('fo\nfo', '$FOO $BAR $0');
+    const { editor, language, requestCompletion, type } = await completion('fo\nfo', '$FOO $BAR $0');
     language.project.host.resolveSnippetVariable = (name, context) => (name === 'FOO' && context.cursorIndex === 1 ? 'supplied' : undefined);
     editor.setSelections([0, 1].map((line) => ({ start: { line, character: 2 }, end: { line, character: 2 } })));
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
     await language.completion.accept(false);
 
     expect(editor.getText()).toBe('FOO BAR \nsupplied BAR ');
@@ -503,9 +502,7 @@ async function completeWithin(mounted: Awaited<ReturnType<typeof languageSnippet
         }
     ]);
 
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await mounted.requestCompletion();
 }
 
 test('choosing a value edits all mirrors and retains the active field', async () => {
@@ -701,9 +698,7 @@ test('an accept resolving after Tab does not insert into the new field', async (
     );
 
     mounted.service.respond('textDocument/completion', () => [{ label: 'foo', insertText: '${1:a}.${2:b}', insertTextFormat: 2 }, { label: 'food' }]);
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
 
     expect(mounted.language.completion.isOpen).toBe(true);
 
@@ -773,13 +768,11 @@ test('range limits apply across instances before creating session positions', as
 });
 
 test('a group exceeding the render budget leaves every caret unchanged and reports refusal', async () => {
-    const { editor, language, timers } = await completion('fo\nfo', '${1:a} '.repeat(600));
+    const { editor, language, requestCompletion } = await completion('fo\nfo', '${1:a} '.repeat(600));
     const notices: string[] = [];
     language.project.host.notify = (notice) => notices.push(notice.title);
     editor.setSelections([0, 1].map((line) => ({ start: { line, character: 2 }, end: { line, character: 2 } })));
-    language.completion.invoke();
-    timers.advance(1);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await requestCompletion();
 
     expect(editor.getText()).toBe('fo\nfo');
     expect(notices).toEqual(['Too large to insert']);
@@ -794,14 +787,12 @@ test('commit characters retain outer stops and land at every mirrored completion
         { label: 'food', commitCharacters: [';'] }
     ]);
 
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
 
     expect(mounted.language.completion.isOpen).toBe(true);
 
     mounted.press(';');
-    await new Promise<void>((done) => setImmediate(done));
+    await settle();
 
     expect(mounted.editor.getText()).toBe('foo; foo; tail\nfoo; foo; tail');
     expect(mounted.language.snippets.isActive).toBe(true);
@@ -850,9 +841,7 @@ test('a resolved item retains inherited snippet fields when the server omits the
     }));
 
     mounted.service.respond('completionItem/resolve', () => ({ label: 'foo', detail: 'resolved' }));
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
 
     expect(mounted.editor.getText()).toBe('foo(x)');
     expect(mounted.editor.textInRange(mounted.editor.getSelection())).toBe('x');
@@ -869,9 +858,7 @@ test('a single server with invalid range defaults still supplies a usable snippe
         items: [{ label: 'foo', insertText: 'foo(${1:x})$0' }, { label: 'food' }]
     }));
 
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
 
     expect(mounted.language.completion.isOpen).toBe(true);
 
@@ -899,9 +886,7 @@ test('an aborted incomplete refresh cannot close its newer refresh', async () =>
     });
 
     mounted.editor.setCaret({ line: 0, character: 1 });
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
     mounted.type('o');
     mounted.timers.advance(151);
     mounted.type('r');
@@ -911,12 +896,12 @@ test('an aborted incomplete refresh cannot close its newer refresh', async () =>
     expect(replies).toHaveLength(2);
 
     replies[1]!();
-    await new Promise<void>((done) => setImmediate(done));
+    await settle();
 
     expect(mounted.language.completion.isOpen).toBe(true);
 
     replies[0]!();
-    await new Promise<void>((done) => setImmediate(done));
+    await settle();
 
     expect(mounted.language.completion.isOpen).toBe(true);
 });
@@ -924,9 +909,7 @@ test('an aborted incomplete refresh cannot close its newer refresh', async () =>
 test('replacing an indented parent removes its trailing empty child', async () => {
     const mounted = await completion('  fo', '${1:foo\n$2}', false, 2);
     mounted.editor.setCaret({ line: 0, character: 4 });
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
 
     expect(mounted.editor.textInRange(mounted.editor.getSelection())).toBe('foo\n  ');
 
@@ -952,9 +935,7 @@ test('explicit multiline completion edits keep fields and the edit-start indenta
         { label: 'food' }
     ]);
 
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
     await mounted.language.completion.accept(false);
 
     expect(mounted.editor.getText()).toBe('  first\n  second');
@@ -964,9 +945,7 @@ test('explicit multiline completion edits keep fields and the edit-start indenta
 test('a touching parent does not consume the next occurrences indentation', async () => {
     const mounted = await completion('  fo', '${1:${2}a\n}$1', false, 2);
     mounted.editor.setCaret({ line: 0, character: 4 });
-    mounted.language.completion.invoke();
-    mounted.timers.advance(1);
-    await new Promise<void>((done) => setImmediate(done));
+    await mounted.requestCompletion();
     await mounted.language.completion.accept(false);
 
     expect(mounted.editor.textInRange(mounted.editor.getSelection())).toBe('a\n');

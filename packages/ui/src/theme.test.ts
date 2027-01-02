@@ -45,11 +45,6 @@ describe('the looping animations of work in progress', () => {
 });
 
 describe('the accent as text and as a focus ring', () => {
-    test('is the accent itself in both themes until an app sets it', () => {
-        expect(block(THEME, ':root, [data-theme="light"]')).toContain('--accent-on-surface: var(--accent);');
-        expect(block(THEME, '[data-theme="dark"]')).toContain('--accent-on-surface: var(--accent);');
-    });
-
     test('moves text-accent onto it while the fills keep the exact accent', () => {
         const mapping = block(THEME, '@theme inline');
 

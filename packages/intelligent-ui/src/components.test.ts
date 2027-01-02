@@ -1,15 +1,6 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { UI_CATALOG } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
+import { describe, expect, test } from 'bun:test';
+import { block } from './block.fixture.test.ts';
 import { evaluateUiBlock, resolveUiChoice, UiState } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'chat:item:block', final, limits: { milliseconds: 5000 } });
-}
 
 /* The codes of the diagnostics and the first error among a block's nodes, depth first. */
 function problems(source: string): { diagnostics: string[]; errors: string[] } {
@@ -94,7 +85,6 @@ describe('Timeline and Event', () => {
         expect(renamed.props).toEqual({ at: '14:30', tone: 'info' });
         expect(renamed.fallback).toBe('14:30 Rolled back (info)\n');
         expect(plain.props).toEqual({ at: '14:02' });
-        expect(problems('<Timeline><Event time="14:30">One</Event></Timeline>')).toEqual({ diagnostics: ['renamed_prop'], errors: [] });
     });
 
     test('reads a time that an expression gives, and checks it as an at', () => {
@@ -146,10 +136,6 @@ describe('Timeline and Event', () => {
 
     test('keeps the warning off an event that is still being written', () => {
         expect(block('<Timeline><Event at="soon">One', false).diagnostics).toEqual([]);
-    });
-
-    test('names the accepted forms of at in the catalog', () => {
-        expect(UI_CATALOG.Event.description).toContain('HH:MM[:SS], YYYY-MM-DD, or YYYY-MM-DDTHH:MM[:SS] with an optional Z or ±HH:MM');
     });
 
     test('an event stands only in a timeline, which holds only events', () => {
@@ -224,12 +210,6 @@ describe('Model', () => {
         expect(block('<Model attachment="m1" alt="Bracket">The printed bracket</Model>').fallback).toBe('[Model: Bracket] The printed bracket');
         expect(block('<Model attachment="m1"/>').fallback).toBe('[Model: m1]');
     });
-
-    test('is listed with its required attachment and its caption', () => {
-        expect(UI_CATALOG.Model.group).toBe('content');
-        expect(UI_CATALOG.Model.needs).toBe('attachment');
-        expect(UI_CATALOG.Model.text).toBe('caption');
-    });
 });
 
 describe('TextField and Select', () => {
@@ -243,7 +223,6 @@ describe('TextField and Select', () => {
         expect(compiled.diagnostics).toEqual([]);
         expect(compiled.nodes[0].bindings).toEqual({ value: '$name' });
         expect(compiled.nodes[1].bindings).toEqual({ value: '$kind' });
-        expect(UI_CATALOG.Option.parent).toEqual(['Segmented', 'Select', 'Radio']);
         expect(block('<Segmented value="a"><Option value="a">A</Option></Segmented>').diagnostics).toEqual([]);
         expect(problems('<Option value="a">A</Option>').errors).toEqual(['Option:invalid_parent']);
         expect(problems('<Tabs><Tab title="x"><Option value="a">A</Option></Tab></Tabs>').errors).toContain('Option:invalid_parent');
@@ -279,7 +258,6 @@ describe('TextField and Select', () => {
         const choice = evaluateUiBlock(compiled).nodes[2].children[0];
         expect(resolveUiChoice(compiled, choice.id, { $kind: 'idea' }).context).toBe('Report idea from Ada');
         expect(() => resolveUiChoice(compiled, choice.id, { $kind: 'question' })).toThrow('outside the visible control');
-        expect(() => resolveUiChoice(compiled, choice.id, { $kind: 'idea' })).not.toThrow();
     });
 
     test('falls back to the label and the options, never the typed value', () => {
@@ -301,89 +279,5 @@ describe('TextField and Select', () => {
         expect(compiled.diagnostics).toEqual([]);
         const select = evaluateUiBlock(compiled).nodes[1];
         expect(select.children.filter((child) => child.type === '$text').map((child) => child.props.text)).toEqual(['Kind of report']);
-    });
-});
-
-describe('Map and Place', () => {
-    const places = (count: number) => Array.from({ length: count }, (_, i) => `<Place lat={52} lon={5}>Stop ${i}</Place>`).join('');
-
-    const UTRECHT =
-        '$picked = ""\n<Summary>Three stops in Utrecht</Summary>' +
-        '<Map value={$picked}><Place lat={52.0907} lon={5.1214} value="dom" detail="Climb the tower">Domtoren</Place>' +
-        '<Place address="Oudegracht 245, Utrecht" value="gracht">Oudegracht</Place>' +
-        '<Place lat={52.0894} lon={5.1103} address="Utrecht Centraal">Station</Place></Map>' +
-        '<Choices><Choice context={"Plan around " + $picked}>Plan</Choice></Choices>';
-
-    test('compiles a map of both forms without diagnostics and binds its value', () => {
-        const compiled = block(UTRECHT);
-        expect(compiled.diagnostics).toEqual([]);
-        expect(compiled.nodes[1].bindings).toEqual({ value: '$picked' });
-        const map = evaluateUiBlock(compiled).nodes[1];
-        expect(map.children.map((child) => child.type)).toEqual(['Place', 'Place', 'Place']);
-        expect(map.children[1].props).toEqual({ address: 'Oudegracht 245, Utrecht', value: 'gracht' });
-    });
-
-    test('a place needs lat with lon, or an address', () => {
-        expect(problems('<Map><Place lat={52}>Half</Place></Map>').errors).toEqual(['Place:invalid_props']);
-        expect(problems('<Map><Place lon={5}>Half</Place></Map>').errors).toEqual(['Place:invalid_props']);
-        expect(problems('<Map><Place detail="Nowhere">Nothing</Place></Map>').errors).toEqual(['Place:invalid_props']);
-        expect(problems('<Map><Place lat={0} lon={0}>Null Island</Place></Map>')).toEqual({ diagnostics: [], errors: [] });
-        expect(problems('<Map><Place lat={90} lon={-180}>Edge</Place></Map>').errors).toEqual([]);
-        expect(problems('<Map><Place lat={91} lon={5}>Past the pole</Place></Map>').errors).toEqual(['Place:invalid_props']);
-        expect(problems('<Map><Place lat={52} lon={181}>Past the line</Place></Map>').errors).toEqual(['Place:invalid_props']);
-        expect(problems(`<Map><Place address="${'x'.repeat(513)}">Long</Place></Map>`).errors).toEqual(['Place:invalid_props']);
-    });
-
-    test('a map holds one to 50 places, counting what an Each or a Show will draw', () => {
-        expect(problems(`<Map>${places(50)}</Map>`)).toEqual({ diagnostics: [], errors: [] });
-        expect(problems(`<Map>${places(51)}</Map>`).errors).toEqual(['Map:invalid_props']);
-        expect(problems('<Map></Map>').errors).toEqual(['Map:invalid_props']);
-        expect(block('<Map>', false).nodes[0].error).toBeUndefined();
-        const each = '$rows = [{name: "Dom"}]\n<Map><Each items={$rows} as="row"><Place address="Domplein 1, Utrecht">{row.name}</Place></Each></Map>';
-        expect(problems(each)).toEqual({ diagnostics: [], errors: [] });
-    });
-
-    test('a place stands only in a map, which holds only places, and no prop takes a map address', () => {
-        expect(problems('<Place lat={52} lon={5}>Alone</Place>').errors).toEqual(['Place:invalid_parent']);
-        expect(problems('<Map><Place lat={52} lon={5}>One</Place><Tag>x</Tag></Map>').errors).toEqual(['Tag:invalid_child']);
-        expect(problems('<Map tiles="https://tiles.example/{z}/{x}/{y}"><Place lat={52} lon={5}>One</Place></Map>').diagnostics).toEqual(['refused_prop']);
-    });
-
-    test('one bad place fails alone and shows as text', () => {
-        const compiled = block('<Map><Place lat={52} lon={5}>Good</Place><Place lat={200} lon={5}>Bad</Place></Map>');
-        expect(compiled.diagnostics.map((item) => item.code)).toEqual(['invalid_props']);
-        const [good, bad] = compiled.nodes[0].children;
-        expect(good.error).toBeUndefined();
-        expect(bad.error).toBe('invalid_props');
-        expect(compiled.nodes[0].error).toBeUndefined();
-    });
-
-    test('falls back to a numbered list with the coordinates, the address and the detail', () => {
-        expect(block(UTRECHT).fallback).toBe(
-            'Three stops in Utrecht\n' +
-                '1. Domtoren (52.0907, 5.1214): Climb the tower\n' +
-                '2. Oudegracht, Oudegracht 245, Utrecht\n' +
-                '3. Station (52.0894, 5.1103), Utrecht Centraal\n' +
-                'Plan\n' +
-                'Plan around'
-        );
-        expect(block('<Map><Place lat={1} lon={2}>First\nline</Place></Map>').fallback).toBe('1. First line (1, 2)');
-        const failed = block('<Map><Place lat={1} lon={2}>One</Place><Place lat={200} lon={2}>Bad</Place><Place lat={3} lon={4}>Two</Place></Map>');
-        expect(failed.fallback).toBe('1. One (1, 2)\nBad (200, 2)\n2. Two (3, 4)');
-
-        const each = block(
-            '$names = ["A 1", "B 2"]\n<Map><Place lat={1} lon={2}>First</Place><Each items={$names} as="n"><Place address={n}>{n}</Place></Each></Map>'
-        );
-
-        expect(each.fallback).toContain('1. First (1, 2)');
-        expect(each.fallback).toContain('2. ');
-    });
-
-    test('a Choice carries the picked place only when a place offers its value', () => {
-        const compiled = block(UTRECHT);
-        const choice = evaluateUiBlock(compiled).nodes[2].children[0];
-        expect(resolveUiChoice(compiled, choice.id, { $picked: 'dom' }).context).toBe('Plan around dom');
-        expect(resolveUiChoice(compiled, choice.id, { $picked: '' }).context).toBe('Plan around ');
-        expect(() => resolveUiChoice(compiled, choice.id, { $picked: 'elsewhere' })).toThrow('outside the visible control');
     });
 });

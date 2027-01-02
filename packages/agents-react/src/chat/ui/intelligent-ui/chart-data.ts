@@ -1,4 +1,4 @@
-import type { UiProps } from '@adecore/intelligent-ui';
+import { parseUiEventTime, type UiProps } from '@adecore/intelligent-ui';
 
 /* The catalog promises up to six series, one per chart color. */
 export const UI_CHART_SERIES = 6;
@@ -80,11 +80,11 @@ export function uiChartRange(min: number, max: number): { low: number; high: num
 }
 
 /*
- * The series a chart can draw: every key besides `label` with a finite number in some row, the
- * first six of them. A value that is missing or no finite number is a gap. Null when there is no
- * row or no series, or when the numbers are too large to scale, which draws the fallback.
+ * The series a chart can draw: every key besides `label` with a finite number in some row, the first six of them.
+ * The range reaches `target`, so its line is always in the plot. Null when there is nothing to draw or the
+ * numbers are too large to scale, which draws the fallback.
  */
-export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind): UiChartData | null {
+export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind, target = 0): UiChartData | null {
     const rows = data.slice(0, UI_CHART_ROWS);
     const keys = numericKeys(rows);
 
@@ -101,8 +101,8 @@ export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind): Ui
             ? labels.map((_, index) => series.reduce((sum, { values }) => sum + (values[index] ?? 0), 0))
             : series.flatMap(({ values }) => values.filter((value) => value !== null));
 
-    const min = Math.min(0, ...extents);
-    const max = Math.max(0, ...extents);
+    const min = Math.min(0, target, ...extents);
+    const max = Math.max(0, target, ...extents);
 
     if (uiChartRange(min, max) === null) {
         return null;
@@ -165,4 +165,68 @@ export function niceCeiling(value: number): number {
     const step = [1, 2, 2.5, 5, 10].find((factor) => factor * power >= value) ?? 10;
 
     return step * power;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/* When a category starts on the reader's clock, for a label that is an hour, a time of today or a date; null for any other. */
+function startOf(label: string, now: Date): number | null {
+    const moment = parseUiEventTime(/^\d{1,2}$/.test(label) && Number(label) < 24 ? `${label.padStart(2, '0')}:00` : label);
+
+    if (moment === null) {
+        return null;
+    }
+
+    const { date } = moment;
+
+    if (!moment.written) {
+        return date.getTime();
+    }
+
+    const [year, month, day] =
+        moment.kind === 'time' ? [now.getFullYear(), now.getMonth(), now.getDate()] : [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()];
+
+    return new Date(year, month, day, date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()).getTime();
+}
+
+/* The category this moment falls in: the last one that started, while the one after it would not have. Null outside the chart. */
+export function uiChartNow(labels: readonly string[], now: number): number | null {
+    const starts = labels.map((label) => startOf(label, new Date(now)));
+
+    if (starts.length === 0 || starts.some((start, index) => start === null || (index > 0 && start <= starts[index - 1]!))) {
+        return null;
+    }
+
+    const at = starts.findLastIndex((start) => start! <= now);
+    const step = starts.length > 1 ? starts.at(-1)! - starts.at(-2)! : DAY_MS;
+
+    return at === -1 || (at === starts.length - 1 && now >= starts[at]! + step) ? null : at;
+}
+
+/* A label up to this wide is written whole, on fewer bars where it takes more room; a longer one is cut. */
+const WHOLE_LABEL = 72;
+const CUT_LABEL = 56;
+const COLUMNS_UP_TO = 12;
+const COLUMN_BAND = 36;
+
+/* Which categories have room for their label under the plot, and how much of it. */
+export function uiChartLabels(labels: readonly string[], width: number, character: number): { every: number; room: number; cut: boolean } {
+    if (width <= 0) {
+        return { every: labels.length, room: 0, cut: false };
+    }
+
+    const band = width / labels.length;
+    const longest = Math.max(...labels.map((label) => uiChartTextWidth(label, character))) + 8;
+    const every = Math.max(1, Math.ceil((longest <= WHOLE_LABEL ? longest : CUT_LABEL) / band));
+    const room = band * every;
+
+    return { every, room, cut: longest > room };
+}
+
+/* Whether a stacked chart has room for its rows as columns, each with its total over it and its whole label under it. */
+export function uiChartColumnsFit(chart: UiChartData, width: number, character: number): boolean {
+    const rows = chart.labels.length;
+    const { every, cut } = uiChartLabels(chart.labels, width, character);
+
+    return width > 0 && rows > 1 && rows <= COLUMNS_UP_TO && width / rows >= COLUMN_BAND && every === 1 && !cut;
 }

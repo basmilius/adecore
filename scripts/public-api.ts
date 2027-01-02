@@ -91,14 +91,14 @@ export async function describePublicApi({ url, entries, assets = [], compounds =
 
         if (compounds.length > 0) {
             test('the compound components have these parts', () => {
-                const root = modules['.']!;
+                const root = modules['.'];
                 expect(Object.fromEntries(compounds.map((name) => [name, Object.keys(root[name] as object).sort()]))).toMatchSnapshot();
             });
         }
 
         test('every value an entry names is there at run time', () => {
             for (const [entry, file] of Object.entries(entries)) {
-                const module = modules[entry]!;
+                const module = modules[entry];
                 const values = namesIn(pathOf(file)).filter((name) => !name.startsWith('type '));
                 expect({ entry, missing: values.filter((name) => module[name] === undefined) }).toEqual({ entry, missing: [] });
             }

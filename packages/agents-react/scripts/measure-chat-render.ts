@@ -1,6 +1,6 @@
 /*
- * What `Timeline` and `Composer` render in five chat workloads, on the real components, stores, editor
- * and highlighter. Layout, frames and timers are stand-ins the script steps by hand, so every count is
+ * What the chat components render in the workloads below, on the real components, stores, editor and
+ * highlighter. Layout, frames and timers are stand-ins the script steps by hand, so every count is
  * the same on each run; the timings move with the machine.
  *
  * It prints a report to compare by hand, holds no threshold, takes flags and needs a DOM before React
@@ -292,10 +292,8 @@ function installLayoutShims(layout: LayoutModel, clock: ManualClock): () => void
     };
 }
 
-function round(value: number, digits = 3): number {
-    const factor = 10 ** digits;
-
-    return Math.round(value * factor) / factor;
+function round(value: number): number {
+    return Math.round(value * 1000) / 1000;
 }
 
 function percentile(values: readonly number[], ratio: number): number {
@@ -345,7 +343,7 @@ const BENCH_PROVIDER: ProviderInfo = {
     defaultModel: 'claude-sonnet-4-6',
     capabilities: CAPABILITIES,
     resumeCommand: 'claude --resume {id}'
-} as ProviderInfo;
+};
 
 function createScope(): ChatScope {
     return {
@@ -379,8 +377,9 @@ function createThreadInfo(activeTurnId: string | null, turns: number): ChatThrea
         activeTurnId,
         slashCommands: [],
         usage: { turns, contextTokens: 64_200, contextWindow: 200_000, costUsd: 0.42 },
-        background: []
-    } as unknown as ChatThreadInfo;
+        background: [],
+        createdAt: 0
+    };
 }
 
 function makeRichReply(turn: number): string {
@@ -478,7 +477,7 @@ interface LongThreadFixture {
 }
 
 /* The last 12 turns hold every kind of row, as those are the ones the thread draws at its end. */
-function buildLongThread(turnCount = 150): LongThreadFixture {
+function buildLongThread(turnCount: number): LongThreadFixture {
     const items: ChatThreadItem[] = [];
     let clock = 1_700_000_000_000;
 
@@ -601,7 +600,7 @@ function buildLongThread(turnCount = 150): LongThreadFixture {
     return { turns: turnCount, items };
 }
 
-function buildStreamingDeltas(deltaCount = 100): { fullText: string; deltas: string[] } {
+function buildStreamingDeltas(deltaCount: number): { fullText: string; deltas: string[] } {
     const sections = [
         '## Streaming Pipeline Analysis\n\n',
         'We traced the live token path from the transport sink through store updates, block splitting, markdown parsing, and incremental syntax highlighting. Each layer isolates unchanged history so latency stays bounded even in long threads.\n\n',
@@ -900,81 +899,54 @@ function buildUnifiedDiff400(): {
 
     // 10 hunks totaling 400 diff lines (2 file headers + 10 hunk headers + 388 body lines).
     const hunkCount = 10;
-    let oldLineNo = 1;
-    let newLineNo = 1;
 
     for (let hunk = 0; hunk < hunkCount; hunk++) {
         for (let gap = 0; gap < 8; gap++) {
             const line = `// Section ${hunk} shared context line ${gap}`;
             oldLines.push(line);
             newLines.push(line);
-            oldLineNo += 1;
-            newLineNo += 1;
         }
 
-        const hunkOldStart = oldLineNo;
-        const hunkNewStart = newLineNo;
+        // Every step below adds one line to both sides, so both have the same line numbers and counts.
+        const linesBefore = oldLines.length;
         const body: string[] = [];
-        let oldCount = 0;
-        let newCount = 0;
+
+        const replaced = (before: string, after: string): void => {
+            oldLines.push(before);
+            newLines.push(after);
+            body.push(`-${before}`, `+${after}`);
+        };
+
+        const shared = (line: string): void => {
+            oldLines.push(line);
+            newLines.push(line);
+            body.push(` ${line}`);
+        };
 
         for (let step = 0; step < 3; step++) {
-            const ctx = `export function stage${hunk}_${step}(rows: readonly number[], limit: number): number {`;
-            oldLines.push(ctx);
-            newLines.push(ctx);
-            body.push(` ${ctx}`);
-            oldCount += 1;
-            newCount += 1;
-            oldLineNo += 1;
-            newLineNo += 1;
+            shared(`export function stage${hunk}_${step}(rows: readonly number[], limit: number): number {`);
 
             for (let inner = 0; inner < 4; inner++) {
-                const removed = `    const legacyValue${inner} = rows.filter((entry) => entry > ${inner}).reduce((sum, entry) => sum + entry, 0);`;
-                const added = `    const indexedValue${inner} = sumAboveThreshold(rows, ${inner}, limit);`;
-                oldLines.push(removed);
-                newLines.push(added);
-                body.push(`-${removed}`);
-                body.push(`+${added}`);
-                oldCount += 1;
-                newCount += 1;
-                oldLineNo += 1;
-                newLineNo += 1;
+                replaced(
+                    `    const legacyValue${inner} = rows.filter((entry) => entry > ${inner}).reduce((sum, entry) => sum + entry, 0);`,
+                    `    const indexedValue${inner} = sumAboveThreshold(rows, ${inner}, limit);`
+                );
             }
 
-            const addedExtra = `    return Math.min(limit, indexedValue0 + indexedValue1 + indexedValue2 + indexedValue3);`;
-            const removedExtra = `    return Math.min(limit, legacyValue0 + legacyValue1 + legacyValue2 + legacyValue3);`;
-            oldLines.push(removedExtra);
-            newLines.push(addedExtra);
-            body.push(`-${removedExtra}`);
-            body.push(`+${addedExtra}`);
-            oldCount += 1;
-            newCount += 1;
-            oldLineNo += 1;
-            newLineNo += 1;
+            replaced(
+                '    return Math.min(limit, legacyValue0 + legacyValue1 + legacyValue2 + legacyValue3);',
+                '    return Math.min(limit, indexedValue0 + indexedValue1 + indexedValue2 + indexedValue3);'
+            );
 
-            const close = '}';
-            oldLines.push(close);
-            newLines.push(close);
-            body.push(` ${close}`);
-            oldCount += 1;
-            newCount += 1;
-            oldLineNo += 1;
-            newLineNo += 1;
+            shared('}');
 
             if (step < 2 || hunk < 8) {
-                const blank = `// End of stage ${hunk}_${step}`;
-                oldLines.push(blank);
-                newLines.push(blank);
-                body.push(` ${blank}`);
-                oldCount += 1;
-                newCount += 1;
-                oldLineNo += 1;
-                newLineNo += 1;
+                shared(`// End of stage ${hunk}_${step}`);
             }
         }
 
-        patchLines.push(`@@ -${hunkOldStart},${oldCount} +${hunkNewStart},${newCount} @@`);
-        patchLines.push(...body);
+        const range = `${linesBefore + 1},${oldLines.length - linesBefore}`;
+        patchLines.push(`@@ -${range} +${range} @@`, ...body);
     }
 
     const diff = `${patchLines.join('\n')}\n`;
@@ -1738,7 +1710,7 @@ async function measureComposer(sharedShiki: Highlighter, fixture: LongThreadFixt
 
         // The parent renders again as it does in an app: on the chat's state, here its usage, which no row draws.
         for (let step = 1; step <= PARENT_RENDERS; step++) {
-            await act(async () => useChats.getState().status(CHAT_KEY, { ...info, usage: { ...info.usage, contextTokens: 64_200 + step } } as ChatThreadInfo));
+            await act(async () => useChats.getState().status(CHAT_KEY, { ...info, usage: { ...info.usage, contextTokens: 64_200 + step } }));
         }
 
         const parent = scene.rendersOf(COMPOSER_TREE);

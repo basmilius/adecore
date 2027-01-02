@@ -1,55 +1,69 @@
-import type { ChatCheckpointDiff, ChatCheckpointFile, ChatFileChange, ChatToolItem } from '@adecore/agent-contracts';
-import { Button, copyText, Icon, LazyBoundary, MiddleTruncate, ScrollArea, Spinner, lazyNamed, useTickingText } from '@adecore/ui';
-import { formatClockDuration, formatElapsedShort, formatTokens } from '@adecore/ui/format';
+import type { ChatThinkingItem, ChatToolItem } from '@adecore/agent-contracts';
+import { copyText, ErrorBoundary, Icon, MiddleTruncate, ScrollArea, Spinner } from '@adecore/ui';
 import clsx from 'clsx';
 import i18next from 'i18next';
-import { ChevronRight, FileDiff, SquareTerminal, UnfoldVertical, X } from 'lucide-react';
-import { Fragment, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { Brain, Hand, SquareTerminal } from 'lucide-react';
+import { Fragment, useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChatThreadTurn } from '../../../chat-sink';
-import { useChatHost, type CommandLook, type ToolLook } from '../../../host/host';
+import { useChatHost } from '../../../host/host';
 import { useCommandNames } from '../../../host/host-hooks';
 import { type Look } from '../../../host/timeline-row';
-import type { BaseMoved } from '../../../host/timeline-row';
-import { ChatScopeContext, useChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
 import { useAwaitsApproval, useCurrentItem } from '../../../state/chats';
 import { useChatActions } from '../../actions';
-import { formatBytes } from '../../attachments';
 import { lookKey, lookRunOf, type LookRun } from '../../logic/command-looks';
+import { splitThought } from '../../logic/thought';
 import { threadMenuActions, type ThreadMenuAction } from '../../logic/thread-menu-actions';
+import { toolEntry } from '../../logic/tool-catalog';
 import {
+    changedLines,
     exitCodeOf,
     fileChanges,
     hasOutput,
     hasToolBody,
     liveOutput,
+    mcpToolOf,
     readImagePath,
+    runsInBackground,
     shellCommand,
     toolCallLines,
     toolFailed,
+    toolLine,
     toolResultText,
     toolStartedAt,
     toolSummary,
     toolSummaryIsPath,
-    unifiedChanges,
-    type FileChange
+    unifiedChanges
 } from '../../logic/tools';
-import { useTimelineFlash } from '../../timeline-flash';
 import { AnsiOutput } from '../AnsiOutput';
-import { DiffStack, ReviewStackView } from '../diff/DiffStack';
+import { DiffStack } from '../diff/DiffStack';
 import { reviewEntries, type ReviewEntry } from '../diff/review-plan';
-import { useReviewStack } from '../diff/use-review-stack';
-import { useOpenForFind } from '../find-reveal';
-import { ROW_GUTTER, toolIcon } from '../icons';
+import { FindRevealContext, useOpenForFind } from '../find-reveal';
+import { toolIcon } from '../icons';
+import { Markdown } from '../Markdown';
 import { ReferenceLookupContext } from '../reference-lookup';
-import { RowTime } from '../RowTime';
 import { ShellCommand, type NamedWord } from '../ShellCommand';
 import { useReferenceLookupIn } from '../thread-references';
-
-// A checkpoint opens its renderer only when a file is expanded.
-const UnifiedDiff = lazyNamed(() => import('../UnifiedDiff'), 'default');
+import { Elapsed } from '../WorkflowAgentLine';
+import { LineCounts } from './ChangedFilesRow';
+import { Line } from './Line';
+import { LINE_BODY, LINE_CHILDREN, LINE_OUTPUT, LINE_QUIET, LINE_SIDE } from './line-look';
+import { useWhole, wholeMenu, type Whole } from './use-whole';
+import { WholeBar } from './WholeBar';
 
 const OUTPUT_LIMIT = 4000;
+
+// The word a call opens with: the brand or the server of its tool, or what kind of call it is.
+const LINE_LEAD = 'shrink-0 font-medium text-text';
+
+// A path, a command or an input on a line: the words of the tool, not of the person.
+const LINE_CODE = 'min-w-0 truncate font-mono text-code-sm group-hover/line:text-text';
+const CODE_SETTLED = 'text-text-muted dark:text-text-muted/80';
+const CODE_LIVE = 'text-text-muted';
+
+// Transparent rather than gone, so a screen reader still reads them, and out of reach of a tap that cannot see them.
+const HIDDEN_ARGUMENTS =
+    'pointer-events-none opacity-0 transition-opacity group-hover/line:pointer-events-auto group-hover/line:opacity-100 group-focus-visible/line:pointer-events-auto group-focus-visible/line:opacity-100 group-has-focus-visible/line:pointer-events-auto group-has-focus-visible/line:opacity-100';
 
 function clipNotice(text: string): string {
     return text.length > OUTPUT_LIMIT ? `\n${i18next.t('agent-chat:work.moreCharacters', { count: text.length - OUTPUT_LIMIT })}` : '';
@@ -59,31 +73,11 @@ function clip(text: string): string {
     return text.slice(0, OUTPUT_LIMIT) + clipNotice(text);
 }
 
-const BRAND = 'font-semibold';
-
-function withBrand(text: string, brands: readonly string[]): ReactNode {
-    for (const brand of brands) {
-        const at = brand === '' ? -1 : text.indexOf(brand);
-
-        if (at !== -1) {
-            return (
-                <>
-                    {text.slice(0, at)}
-                    <span className={BRAND}>{brand}</span>
-                    {text.slice(at + brand.length)}
-                </>
-            );
-        }
-    }
-
-    return text;
-}
-
 function hasNames(look: Look): look is Look & Required<Pick<Look, 'useNames'>> {
     return look.useNames !== undefined;
 }
 
-/* The detail of a look's run, with the words its host names drawn as those names. */
+/* The detail of a look's run after its lead, with the words its host names drawn as those names. */
 function NamedLookDetail({ run, chatId, look }: { run: LookRun; chatId: string; look: Required<Pick<Look, 'useNames'>> }) {
     const scope = useContext(ChatScopeContext);
     const nameOf = useCommandNames(look, scope?.id ?? '', chatId);
@@ -92,12 +86,12 @@ function NamedLookDetail({ run, chatId, look }: { run: LookRun; chatId: string; 
     const names = run.words.flatMap((word): NamedWord[] => {
         const name = nameOf(word.text, word.option);
 
-        return name === null ? [] : [{ start: word.start, end: word.end, word: word.text, name }];
+        return name === null ? [] : [{ start: word.start - run.leadEnd, end: word.end - run.leadEnd, word: word.text, name }];
     });
 
     return (
         <ReferenceLookupContext value={lookup}>
-            <ShellCommand command={run.detail} code={run.code} names={names} plain={!run.shell} />
+            <ShellCommand command={run.detail.slice(run.leadEnd)} names={names} plain />
         </ReferenceLookupContext>
     );
 }
@@ -106,7 +100,7 @@ function LookDetail({ run, chatId }: { run: LookRun; chatId: string }) {
     const { look } = run;
 
     if (!hasNames(look)) {
-        return <ShellCommand command={run.detail} code={run.code} plain={!run.shell} />;
+        return run.detail.slice(run.leadEnd);
     }
 
     // Keyed by the look, so a row whose command turns into another look's starts its hooks again.
@@ -128,202 +122,84 @@ function LookTags({ run }: { run: LookRun }) {
     );
 }
 
-/*
- * The line of a call, a subagent or a group. Without `onToggle` it has nothing to open: no chevron, and
- * not a button. `time` shows at the right edge while the line is hovered or focused.
- */
-export function ToggleLine({
-    icon,
-    label,
-    brand,
-    detail,
-    command,
-    look,
-    path,
-    open = false,
-    onToggle,
-    failed,
-    live,
-    trailing,
-    time,
-    className
-}: {
-    icon: ReactNode;
-    label: ReactNode;
-    /* Drawn in semibold before the label. */
-    brand?: string;
-    detail?: string;
-    /* Draws `detail` as a shell command, in the colors of the code theme. */
-    command?: boolean;
-    /* A call read as a look's tool, whose detail and tags take the place of `detail`. */
-    look?: { run: LookRun; chatId: string };
-    /* `detail` is the path of a file, cut in the middle so its name stays in sight. */
-    path?: boolean;
-    open?: boolean;
-    onToggle?(): void;
-    /* Marks the line with a cross in the error tone; the label and the detail keep their own. */
-    failed?: boolean;
-    live?: boolean;
-    trailing?: ReactNode;
-    time?: number;
-    className?: string;
-}) {
-    const { t } = useTranslation('agent-chat');
-    const classes = clsx(
-        // Fix the width so long commands reach the truncation inside the negative margins.
-        'group/line -mx-1 mb-0.5 flex h-7 w-[calc(100%+8px)] items-center gap-2 rounded-md px-1 text-left text-xs text-text-muted',
-        onToggle !== undefined && 'hover:bg-surface-hover',
-        className
-    );
+/* What a tool was called with, shown while the line is hovered or focused, and while the find bar is on a hit, which may be in here. */
+function CallArguments({ live, children }: { live: boolean; children: ReactNode }) {
+    const finding = useContext(FindRevealContext) !== null;
 
-    const content = (
+    return <span className={clsx(LINE_CODE, 'shrink-9999', live ? CODE_LIVE : CODE_SETTLED, !finding && HIDDEN_ARGUMENTS)}>{children}</span>;
+}
+
+/* The words of a call read as a look's tool: its brand and label, and what it was run on. */
+function LookWords({ run, chatId, live }: { run: LookRun; chatId: string; live: boolean }) {
+    const { brand } = run.look;
+
+    return (
         <>
-            <span className={clsx(ROW_GUTTER, live && 'text-accent')}>{icon}</span>
-            {/* The label is sans and the detail mono, so only a shared baseline puts them on one line. */}
-            <span className="flex min-w-0 items-baseline gap-2">
-                <span className={clsx('shrink-0', live && 'chat-live-text')}>
-                    {brand !== undefined && <span className={BRAND}>{brand}</span>}
-                    {brand !== undefined && label !== '' && ' '}
-                    {label}
-                </span>
-                {look !== undefined ? (
-                    <>
-                        {look.run.detail !== '' && (
-                            <span data-find-field="summary" className="min-w-0 truncate font-mono text-code text-text-faint">
-                                <LookDetail run={look.run} chatId={look.chatId} />
-                            </span>
-                        )}
-                        <LookTags run={look.run} />
-                    </>
-                ) : (
-                    detail && (
-                        <span data-find-field="summary" className="min-w-0 truncate font-mono text-code text-text-faint">
-                            {command ? <ShellCommand command={detail} /> : path ? <MiddleTruncate text={detail} /> : detail}
-                        </span>
-                    )
-                )}
+            <span className={clsx('shrink-0', live && 'text-text')}>
+                {brand !== undefined && <span className={LINE_LEAD}>{brand}</span>}
+                {brand !== undefined && run.label !== '' && ' '}
+                {brand === undefined ? <span className={LINE_LEAD}>{run.label}</span> : run.label}
             </span>
-            <span className="grow" />
-            {trailing}
-            {time !== undefined && <RowTime at={time} />}
-            {failed && (
-                <span className="shrink-0 text-status-error">
-                    <Icon icon={X} size={12} />
-                    <span className="sr-only">{t('work.failed')}</span>
+            {run.detail !== '' && run.shell && (
+                <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}>
+                    <LookDetail run={run} chatId={chatId} />
                 </span>
             )}
-            {onToggle !== undefined && (
-                <Icon icon={ChevronRight} size={12} className={clsx('shrink-0 text-text-faint transition-transform', open && 'rotate-90')} />
+            {run.detail !== '' && !run.shell && (
+                // One field over the lead and the arguments, so a find counts in the detail as a host reads it.
+                <span data-find-field="summary" className={clsx('flex min-w-0 items-baseline gap-2', run.leadEnd > 0 && '-ml-1')}>
+                    {run.leadEnd > 0 && <span className={clsx('min-w-0 truncate', live && 'text-text')}>{run.detail.slice(0, run.leadEnd)}</span>}
+                    {run.detail.length > run.leadEnd && (
+                        <CallArguments live={live}>
+                            <LookDetail run={run} chatId={chatId} />
+                        </CallArguments>
+                    )}
+                </span>
             )}
+            <LookTags run={run} />
         </>
     );
-
-    if (onToggle === undefined) {
-        return <div className={classes}>{content}</div>;
-    }
-
-    return (
-        <button className={classes} onClick={onToggle} aria-expanded={open}>
-            {content}
-        </button>
-    );
 }
 
-/* The diff renderers load lazily, so a diff waits on them under a line that says so. */
-function DiffSuspense({ children }: { children: ReactNode }) {
+interface CallWordsProps {
+    tool: ChatToolItem;
+    /* Takes the place of what the call was given. */
+    detail?: string | undefined;
+    label?: string | undefined;
+    live: boolean;
+}
+
+/*
+ * The words of any other call. A known tool opens with the word of its kind, whatever its CLI calls it; an MCP tool is named
+ * after its server and shows its arguments on hover, and any other tool keeps its name.
+ */
+function CallWords({ tool, detail, label, live }: CallWordsProps) {
     const { t } = useTranslation('agent-chat');
-
-    return <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>{children}</LazyBoundary>;
-}
-
-function ChangedFileLine({
-    path,
-    open,
-    onToggle,
-    trailing,
-    children
-}: {
-    path: string;
-    open: boolean;
-    onToggle(): void;
-    trailing: ReactNode;
-    children: ReactNode;
-}) {
-    return (
-        <div className="border-t border-border">
-            <button
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-text-muted hover:bg-surface-hover"
-                data-file-path={path}
-                onClick={onToggle}
-            >
-                <Icon icon={ChevronRight} size={12} className={clsx('shrink-0 text-text-faint transition-transform', open && 'rotate-90')} />
-                <MiddleTruncate text={path} className="font-mono text-text" />
-                <span className="grow" />
-                {trailing}
-            </button>
-            {open && <div className="border-t border-border">{children}</div>}
-        </div>
-    );
-}
-
-type WholeState<T> = { status: 'idle' } | { status: 'loading' } | { status: 'loaded'; value: T } | { status: 'failed' };
-
-interface Whole<T> {
-    state: WholeState<T>;
-    /* Null where nothing can load it. */
-    load: (() => void) | null;
-}
-
-/* The whole of what the thread keeps only the beginning of, loaded once a person asks; a failure can be tried again. */
-function useWhole<T>(fetch: (() => Promise<T>) | null): Whole<T> {
-    const [state, setState] = useState<WholeState<T>>({ status: 'idle' });
-
-    if (fetch === null) {
-        return { state, load: null };
-    }
-
-    const load = (): void => {
-        setState({ status: 'loading' });
-
-        fetch().then(
-            (value) => setState({ status: 'loaded', value }),
-            () => setState({ status: 'failed' })
-        );
-    };
-
-    return { state, load };
-}
-
-/* The rest of a beginning as the thread's menu offers it, on the beginning itself and on the line under it. */
-function wholeMenu<T>({ state, load }: Whole<T>, label: string): ThreadMenuAction[] {
-    if (load === null || state.status === 'loaded') {
-        return [];
-    }
-
-    return [{ id: 'work.whole', group: 'view', label, icon: UnfoldVertical, disabled: state.status === 'loading', run: load }];
-}
-
-/* The line under a beginning that offers the rest: its size when known, and a retry after a failure. */
-function WholeBar<T>({ whole, label, failedLabel, bytes }: { whole: Whole<T>; label: string; failedLabel: string; bytes?: number | undefined }) {
-    const { t } = useTranslation('agent-chat');
-    const { state, load } = whole;
-
-    if (load === null || state.status === 'loaded') {
-        return null;
-    }
-
-    const failed = state.status === 'failed';
-    const loading = state.status === 'loading';
+    const line = detail ?? (toolLine(tool.name, tool.input) || (tool.progress?.description ?? ''));
+    const mcp = label === undefined ? mcpToolOf(tool.name) : null;
+    const word = toolEntry(tool.name)?.word;
+    const name = label ?? mcp?.server ?? (word === undefined ? tool.name : t(`work.tools.${word}`));
+    const said = label !== undefined || (runsInBackground(tool) && line !== shellCommand(tool.name, tool.input));
+    const isPath = detail === undefined && toolSummaryIsPath(tool.name, tool.input);
 
     return (
-        <div ref={threadMenuActions(wholeMenu(whole, label))} className="flex items-center gap-2 py-1.5 font-sans text-xs text-text-faint">
-            {failed && <span className="text-status-error">{failedLabel}</span>}
-            {!failed && bytes !== undefined && <span>{t('work.wholeSize', { size: formatBytes(bytes) })}</span>}
-            <Button size="xs" variant="secondary" disabled={loading} onClick={load}>
-                {loading && <Spinner size={12} />}
-                {failed ? t('work.retry') : label}
-            </Button>
-        </div>
+        <>
+            <span className={LINE_LEAD}>{name}</span>
+            {mcp !== null && <span className={clsx('shrink-0', live && 'text-text')}>{mcp.tool}</span>}
+            {line !== '' && mcp !== null && (
+                <span data-find-field="summary" className="flex min-w-0">
+                    <CallArguments live={live}>{line}</CallArguments>
+                </span>
+            )}
+            {line !== '' && mcp === null && (
+                <span
+                    data-find-field="summary"
+                    className={said ? clsx('min-w-0 truncate', live && 'text-text') : clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}
+                >
+                    {isPath ? <MiddleTruncate text={line} /> : line}
+                </span>
+            )}
+        </>
     );
 }
 
@@ -331,17 +207,18 @@ function WholeBar<T>({ whole, label, failedLabel, bytes }: { whole: Whole<T>; la
 function useToolText(tool: ChatToolItem, chatId: string | undefined): { text: string | null; whole: Whole<string | null> } {
     const { toolOutput } = useChatActions();
     const stored = tool.outputRef !== undefined;
+    const beginning = toolResultText(tool.output);
     let fetch: (() => Promise<string | null>) | null = null;
 
     if (stored && chatId !== undefined && toolOutput !== undefined) {
         fetch = () => toolOutput(chatId, tool.id);
-    } else if (!stored && (tool.output?.length ?? 0) > OUTPUT_LIMIT) {
+    } else if (!stored && (beginning?.length ?? 0) > OUTPUT_LIMIT) {
         fetch = () => Promise.resolve(tool.output);
     }
 
     const whole = useWhole(fetch);
 
-    return { text: toolResultText(whole.state.status === 'loaded' ? whole.state.value : tool.output), whole };
+    return { text: whole.state.status === 'loaded' ? toolResultText(whole.state.value) : beginning, whole };
 }
 
 /* An output clipped while it is the beginning and whole once loaded. A beginning the host keeps the rest of counts no characters it cannot see. */
@@ -357,7 +234,7 @@ function DiffBody({ tool, entries, patched, chatId }: { tool: ChatToolItem; entr
     const { text, whole } = useToolText(tool, chatId);
 
     return (
-        <div className="mt-1.5 mb-2 ml-6 overflow-hidden rounded-md border border-border bg-surface-raised">
+        <div className={clsx(LINE_BODY, 'overflow-hidden rounded-lg bg-surface-sunken')}>
             <DiffStack entries={entries} />
             {hasOutput(text) && !patched && (
                 <div className="border-t border-border px-3 py-2">
@@ -432,9 +309,13 @@ function OwnToolBody({ tool, chatId }: { tool: ChatToolItem; chatId?: string | u
     }
 
     const lines = toolCallLines(tool.name, tool.input);
+    const summary = toolSummary(tool.name, tool.input);
+    // What the agent called its command, where the line above shows the command itself.
+    const about = lines.command !== null && summary !== '' && summary !== toolLine(tool.name, tool.input) ? summary : null;
 
     return (
-        <div className="mt-0.5 mb-2 ml-6 flex flex-col gap-1.5 font-mono text-code select-text">
+        <div className={clsx(LINE_BODY, LINE_OUTPUT, 'flex flex-col gap-1.5 select-text')}>
+            {about !== null && <p className="font-sans text-xs text-text-muted">{about}</p>}
             {lines.command !== null && (
                 <ScrollArea render={<pre />} className="max-h-64" viewportClassName="whitespace-pre-wrap wrap-anywhere text-text">
                     <ShellCommand command={lines.command.slice(0, OUTPUT_LIMIT)} />
@@ -472,114 +353,196 @@ function useCopyCommand(command: string | null): ThreadMenuAction | null {
     return { id: 'work.copyCommand', group: 'copy', label: t('backgroundCommand.copy'), icon: SquareTerminal, run: () => copyText(command) };
 }
 
-/*
- * One settled tool call: a line, and what it was asked and answered behind it. An image the call
- * looked at is drawn under the line. `icon`, `label` and `failed` let a row that knows the call better name it.
- */
-export function WorkRow({
-    tool,
-    chatId,
-    nested,
-    detail,
-    icon,
-    label,
-    failed
-}: {
+/* How a settled call went, at the end of its line: only what is not the ordinary outcome, and the lines an edit changed. */
+function CallOutcome({ tool, failed }: { tool: ChatToolItem; failed: boolean }) {
+    const { t } = useTranslation('agent-chat');
+
+    if (failed) {
+        const { code } = exitCodeOf(toolResultText(tool.output) ?? '');
+
+        return <span className="shrink-0 text-status-error">{code === null ? t('work.failed') : t('work.exit', { code: String(code) })}</span>;
+    }
+
+    if (tool.stopped === true) {
+        return <span className={LINE_SIDE}>{t('work.interrupted')}</span>;
+    }
+
+    if (runsInBackground(tool)) {
+        return <span className={LINE_SIDE}>{t('rows.subagent.background')}</span>;
+    }
+
+    const lines = tool.state === 'done' ? changedLines(tool) : null;
+
+    return lines === null ? null : <LineCounts {...lines} />;
+}
+
+/* Whether a call is open, kept by the thread, so it survives the call joining a group or settling. */
+interface CallFold {
+    open: boolean;
+    onToggle(): void;
+}
+
+/* The fold of a call: the thread's where it keeps one, and otherwise the row's own. */
+function useCallFold(fold: CallFold | undefined): [open: boolean, setOpen: (open: boolean) => void] {
+    const [own, setOwn] = useState(false);
+
+    if (fold === undefined) {
+        return [own, setOwn];
+    }
+
+    return [
+        fold.open,
+        (next) => {
+            if (next !== fold.open) {
+                fold.onToggle();
+            }
+        }
+    ];
+}
+
+/* Something the host draws with every line, behind a boundary, so one that throws leaves the thread standing. */
+function HostPart({ resetKey, children }: { resetKey: unknown; children: ReactNode }) {
+    const { t } = useTranslation('agent-chat');
+
+    return (
+        <ErrorBoundary label={t('timeline.cardFailed')} resetKeys={[resetKey]} compact className="relative rounded-lg">
+            {children}
+        </ErrorBoundary>
+    );
+}
+
+/* Its own component, so a host that throws is caught by the boundary around it. */
+function HostToolCallBody({ tool, chatId }: { tool: ChatToolItem; chatId: string | undefined }) {
+    return useChatHost().renderToolCall?.(tool, chatId) ?? null;
+}
+
+/* What the host draws under the line of a call, open or closed. */
+function HostToolCall({ tool, chatId }: { tool: ChatToolItem; chatId: string | undefined }) {
+    const { renderToolCall } = useChatHost();
+
+    if (renderToolCall === undefined) {
+        return null;
+    }
+
+    return (
+        <HostPart resetKey={tool}>
+            <HostToolCallBody tool={tool} chatId={chatId} />
+        </HostPart>
+    );
+}
+
+function HostToolGroupBody({ tools, chatId }: { tools: readonly ChatToolItem[]; chatId: string }) {
+    return useChatHost().renderToolGroup?.(tools, chatId) ?? null;
+}
+
+/* What the host draws under a line that hides these calls: a closed group or a folded turn. */
+export function HostToolGroup({ tools, chatId }: { tools: readonly ChatToolItem[]; chatId: string }) {
+    const { renderToolGroup } = useChatHost();
+
+    if (renderToolGroup === undefined || tools.length === 0) {
+        return null;
+    }
+
+    return (
+        <HostPart resetKey={tools}>
+            <HostToolGroupBody tools={tools} chatId={chatId} />
+        </HostPart>
+    );
+}
+
+interface WorkRowProps {
     tool: ChatToolItem;
+    fold?: CallFold;
     /* The chat the call is in, which names the words of a look's run. */
     chatId?: string;
+    /* Listed under the line of the group it belongs to. */
     nested?: boolean;
     detail?: string;
     icon?: ReactNode;
     label?: string;
     failed?: boolean;
-}) {
-    const host = useChatHost();
-    const [open, setOpen] = useState(false);
+}
+
+/*
+ * One settled tool call: a line, and what it was asked and answered behind it. An image the call
+ * looked at is drawn under the line. `icon`, `label` and `failed` let a row that knows the call better name it.
+ */
+export function WorkRow({ tool, fold, chatId, nested, detail, icon, label, failed = toolFailed(tool) }: WorkRowProps) {
+    const { commandLooks, toolLooks, ReadImage } = useChatHost();
+    const [open, setOpen] = useCallFold(fold);
     const image = tool.state === 'done' ? readImagePath(tool.name, tool.input) : null;
-    const { ReadImage } = host;
     useOpenForFind(tool.id, 'output', setOpen);
-    const summary = detail ?? toolSummary(tool.name, tool.input);
     const opens = hasToolBody(tool);
-    const shell = shellCommand(tool.name, tool.input);
-    const run = detail === undefined && icon === undefined && label === undefined ? lookRunOf(tool, host.commandLooks, host.toolLooks) : null;
-    const copyCommand = useCopyCommand(shell);
+    const run = detail === undefined && icon === undefined && label === undefined ? lookRunOf(tool, commandLooks, toolLooks) : null;
+    const copyCommand = useCopyCommand(shellCommand(tool.name, tool.input));
 
     return (
-        <div ref={threadMenuActions([copyCommand])} data-find-item={tool.id} className={nested ? 'ml-6' : undefined}>
-            <ToggleLine
+        <div ref={threadMenuActions([copyCommand])} data-find-item={tool.id} className={nested ? LINE_CHILDREN : undefined}>
+            <Line
                 icon={run === null ? (icon ?? toolIcon(tool.name)) : <run.look.Mark size={12} />}
-                label={run === null ? (label ?? tool.name) : run.label}
-                brand={run?.look.brand}
-                detail={summary}
-                look={run === null ? undefined : { run, chatId: chatId ?? '' }}
-                command={detail === undefined && summary === shell}
-                path={detail === undefined && toolSummaryIsPath(tool.name, tool.input)}
-                open={open && opens}
-                onToggle={opens ? () => setOpen((o) => !o) : undefined}
-                failed={failed ?? toolFailed(tool)}
+                tone={failed ? 'failed' : undefined}
+                side={<CallOutcome tool={tool} failed={failed} />}
                 time={tool.createdAt}
-            />
-            {image !== null && ReadImage !== null && <ReadImage path={image} />}
+                open={open && opens}
+                onToggle={opens ? () => setOpen(!open) : undefined}
+            >
+                {run === null ? (
+                    <CallWords tool={tool} detail={detail} label={label} live={false} />
+                ) : (
+                    <LookWords run={run} chatId={chatId ?? ''} live={false} />
+                )}
+            </Line>
+            {image !== null && ReadImage !== null && (
+                <div className={LINE_BODY}>
+                    <ReadImage path={image} />
+                </div>
+            )}
+            <HostToolCall tool={tool} chatId={chatId} />
             {open && opens && <ToolBody tool={tool} chatId={chatId} />}
         </div>
     );
 }
 
-/* "running for 12s" next to a live call. */
-export function RunningFor({ startedAt }: { startedAt: number }) {
-    const { t } = useTranslation('agent-chat');
-    const ref = useTickingText(() => t('work.runningFor', { elapsed: formatElapsedShort(Date.now() - startedAt) }));
-
-    return <span ref={ref} className="shrink-0 text-xs text-text-faint tabular-nums" />;
-}
-
-function callIcon(tool: ChatToolItem, commandLooks: readonly CommandLook[] | undefined, toolLooks: readonly ToolLook[] | undefined): ReactNode {
-    const run = lookRunOf(tool, commandLooks, toolLooks);
-
-    return run === null ? toolIcon(tool.name) : <run.look.Mark size={12} />;
-}
-
-/* A call still running: its timer on the line, and for a provider that streams output, the last lines under it. */
-export function WorkLiveRow({ chatId, tool: derived }: { chatId: string; tool: ChatToolItem }) {
-    const [open, setOpen] = useState(false);
+/*
+ * A call still running: its time counts on the line, and what it prints stands under it once a person opens it, so a line
+ * never grows by itself. One that waits for a permission says so, since the request itself stands at the composer.
+ */
+export function WorkLiveRow({ chatId, tool: derived, nested, fold }: { chatId: string; tool: ChatToolItem; nested?: boolean; fold?: CallFold }) {
+    const [chosen, setChosen] = useCallFold(fold);
     const tool = useCurrentItem(chatId, derived);
     const tail = liveOutput(tool);
-    const summary = toolSummary(tool.name, tool.input);
-    const opens = hasToolBody(tool);
     const { commandLooks, toolLooks } = useChatHost();
     const run = lookRunOf(tool, commandLooks, toolLooks);
-    const awaiting = useAwaitsApproval(chatId, tool.toolUseId);
+    const awaiting = useAwaitsApproval(chatId, [tool]);
     const { t } = useTranslation('agent-chat');
     const copyCommand = useCopyCommand(shellCommand(tool.name, tool.input));
+    const opens = hasToolBody(tool) || tail !== null;
+    const open = opens && chosen;
 
     return (
-        <div ref={threadMenuActions([copyCommand])}>
-            <ToggleLine
-                icon={run === null ? toolIcon(tool.name) : <run.look.Mark size={12} />}
-                label={run === null ? tool.name : run.label}
-                brand={run?.look.brand}
-                look={run === null ? undefined : { run, chatId }}
-                detail={summary || tool.progress?.description || ''}
-                command={summary !== '' && summary === shellCommand(tool.name, tool.input)}
-                path={summary !== '' && toolSummaryIsPath(tool.name, tool.input)}
-                open={open && opens}
-                onToggle={opens ? () => setOpen((o) => !o) : undefined}
-                trailing={
+        <div ref={threadMenuActions([copyCommand])} className={nested ? LINE_CHILDREN : undefined}>
+            <Line
+                icon={awaiting ? <Icon icon={Hand} size={12} /> : <Spinner size={12} className="text-status-running" />}
+                tone={awaiting ? 'waiting' : undefined}
+                side={
                     awaiting ? (
-                        <span className="shrink-0 text-xs text-text-faint">{t('work.awaitingApproval')}</span>
+                        <span className="shrink-0 text-status-needs-you">{t('work.awaitingApproval')}</span>
                     ) : (
-                        <RunningFor startedAt={toolStartedAt(tool)} />
+                        <Elapsed startedAt={toolStartedAt(tool)} />
                     )
                 }
-                live
-            />
-            {open && opens && <ToolBody tool={tool} chatId={chatId} />}
-            {tail !== null && !open && (
+                open={open}
+                onToggle={opens ? () => setChosen(!open) : undefined}
+            >
+                {run === null ? <CallWords tool={tool} live /> : <LookWords run={run} chatId={chatId} live />}
+            </Line>
+            <HostToolCall tool={tool} chatId={chatId} />
+            {open && hasToolBody(tool) && <ToolBody tool={tool} chatId={chatId} />}
+            {open && tail !== null && (
                 <ScrollArea
                     render={<pre />}
-                    className="mt-1.5 mb-2 ml-6 max-h-48 rounded-md border border-border bg-surface-raised"
-                    viewportClassName="px-3 py-2 font-mono text-code whitespace-pre-wrap text-chat-output select-text"
+                    className={clsx(LINE_BODY, LINE_OUTPUT, 'max-h-48')}
+                    viewportClassName="whitespace-pre-wrap text-chat-output select-text"
                 >
                     <AnsiOutput text={tail} tailLines={12} />
                 </ScrollArea>
@@ -588,393 +551,103 @@ export function WorkLiveRow({ chatId, tool: derived }: { chatId: string; tool: C
     );
 }
 
-/* A run of tool calls as one line ("Read 4 files"); opening it lists every call. A run of one look wears its mark and its brand. */
-export function WorkGroupRow({
-    tools,
-    summary,
-    look,
-    expanded,
-    onToggle
-}: {
+/* What a run is at: the words of its one running call, or how many run side by side. */
+function RunningWords({ running, chatId }: { running: readonly ChatToolItem[]; chatId: string | undefined }) {
+    const { t } = useTranslation('agent-chat');
+    const { commandLooks, toolLooks } = useChatHost();
+    const [tool] = running;
+
+    if (tool === undefined) {
+        return null;
+    }
+
+    if (running.length > 1) {
+        return <span className={clsx(LINE_QUIET, 'tabular-nums')}>{t('group.running', { count: running.length })}</span>;
+    }
+
+    const run = lookRunOf(tool, commandLooks, toolLooks);
+
+    return (
+        <span className={clsx(LINE_QUIET, 'flex items-baseline gap-2')}>
+            {run === null ? <CallWords tool={tool} live={false} /> : <LookWords run={run} chatId={chatId ?? ''} live={false} />}
+        </span>
+    );
+}
+
+interface WorkGroupRowProps {
+    /* The chat the calls are in, which knows whether one waits for a permission. */
+    chatId?: string;
+    /* In the order they were made, a running one included. */
     tools: ChatToolItem[];
     summary: string;
-    look?: Look;
+    look?: Look | undefined;
+    /* What the model thought before these calls, which titles them. */
+    thought?: ChatThinkingItem | undefined;
     expanded: boolean;
     onToggle(): void;
-}) {
+}
+
+/* A run of calls as one line, "4 files, 2 searches"; opening it lists every call. While a call runs the line says which and for how long, in the same place. */
+export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, onToggle }: WorkGroupRowProps) {
     const { t } = useTranslation('agent-chat');
-    const { commandLooks, toolLooks } = useChatHost();
-    const running = tools.filter((tool) => tool.state === 'running').length;
+    const { toolGroupLine } = useChatHost();
     const failed = tools.filter(toolFailed).length;
-    const latest = tools.findLast((tool) => tool.state === 'running');
+    const running = tools.filter((tool) => tool.state === 'running');
+    const awaiting = useAwaitsApproval(chatId, running);
+    const reasoning = thought === undefined ? null : splitThought(thought.text);
+    const line = toolGroupLine?.(tools, running.length > 0) ?? null;
+    const words = line?.text ?? summary;
+    // The counts of the thread are short enough to stand whole beside other words; those of a host may be a sentence.
+    const fit = line === null ? 'shrink-0' : 'min-w-0 truncate';
+    let icon = reasoning !== null ? <Icon icon={Brain} size={12} /> : look === undefined ? toolIcon(tools[0]!.name) : <look.Mark size={12} />;
+
+    if (awaiting) {
+        icon = <Icon icon={Hand} size={12} />;
+    } else if (running.length > 0) {
+        icon = <Spinner size={12} className="text-status-running" />;
+    }
 
     return (
-        <div>
-            <ToggleLine
-                icon={
-                    latest !== undefined ? callIcon(latest, commandLooks, toolLooks) : look === undefined ? toolIcon(tools[0]!.name) : <look.Mark size={12} />
+        <div data-find-item={thought?.id}>
+            <Line
+                icon={icon}
+                tone={awaiting ? 'waiting' : undefined}
+                side={
+                    <>
+                        {failed > 0 && <span className="shrink-0 text-status-error tabular-nums">{t('group.failed', { count: failed })}</span>}
+                        {awaiting ? (
+                            <span className="shrink-0 text-status-needs-you">{t('work.awaitingApproval')}</span>
+                        ) : (
+                            running.length > 0 && <Elapsed startedAt={Math.min(...running.map(toolStartedAt))} />
+                        )}
+                    </>
                 }
-                label={
-                    <span className="tabular-nums">
-                        {running > 0 ? t('group.toolCalls', { count: tools.length }) : look?.brand === undefined ? summary : withBrand(summary, [look.brand])}
-                        {failed > 0 && <span className="text-status-error">{` · ${t('group.failed', { count: failed })}`}</span>}
-                    </span>
-                }
+                time={thought?.createdAt ?? tools[0]!.createdAt}
                 open={expanded}
                 onToggle={onToggle}
-                live={latest !== undefined}
-                trailing={running > 0 && <span className="shrink-0 text-text-faint tabular-nums">{t('group.running', { count: running })}</span>}
-                time={tools[0]!.createdAt}
-            />
-        </div>
-    );
-}
-
-/*
- * A settled turn folded behind how long it took and what it did. A line and not a button, like the
- * tool lines it hides; the work reads fainter than the time so the eye lands on the time first.
- */
-export function TurnFoldRow({
-    turn,
-    label,
-    work,
-    expanded,
-    expandable,
-    onToggle
-}: {
-    turn: ChatThreadTurn;
-    label: string;
-    work: readonly string[];
-    expanded: boolean;
-    /* False when the fold hides nothing a person may see, so it stays a label. */
-    expandable: boolean;
-    onToggle(): void;
-}) {
-    const { commandLooks = [], toolLooks = [] } = useChatHost();
-    const brands = [...commandLooks, ...toolLooks].flatMap(({ brand }) => (brand === undefined ? [] : [brand]));
-    const className = clsx(
-        'group group/line -mx-1 mb-2 flex h-7 w-[calc(100%+8px)] min-w-0 items-center gap-2 rounded-md px-1 text-left text-xs text-text-muted',
-        expandable && 'hover:bg-surface-hover',
-        turn.state === 'error' && 'text-status-error'
-    );
-
-    const content = (
-        <>
-            <span className={ROW_GUTTER}>
-                {expandable && <Icon icon={ChevronRight} size={12} className={clsx('transition-transform', expanded && 'rotate-90')} />}
-            </span>
-            <span className={clsx('shrink-0', expandable && 'group-hover:text-text')}>{label}</span>
-            {work.length > 0 && (
-                <span className="min-w-0 truncate text-text-faint">
-                    {work.map((part, index) => (
-                        <Fragment key={index}>
-                            {' · '}
-                            {withBrand(part, brands)}
-                        </Fragment>
-                    ))}
-                </span>
-            )}
-            <span className="grow" />
-            <RowTime at={turn.createdAt} />
-        </>
-    );
-
-    if (!expandable) {
-        return <div className={className}>{content}</div>;
-    }
-
-    return (
-        <button className={className} aria-expanded={expanded} onClick={onToggle}>
-            {content}
-        </button>
-    );
-}
-
-function omittedLabel(reason: 'binary' | 'too-large'): string {
-    return reason === 'binary' ? i18next.t('agent-chat:work.omitted.binary') : i18next.t('agent-chat:work.omitted.tooLarge');
-}
-
-/* One file of a turn's checkpoint diff: its patch, the reason there is none, or the offer of the whole diff where the thread held this one back. */
-function CheckpointFileBody({ file, whole }: { file: ChatCheckpointFile; whole: Whole<ChatCheckpointDiff | null> | null }) {
-    const { t } = useTranslation('agent-chat');
-
-    if (file.omitted) {
-        return <div className="px-3 py-2 text-xs text-text-faint">{omittedLabel(file.omitted)}</div>;
-    }
-
-    if (whole !== null && file.diff === '') {
-        return (
-            <div className="px-3">
-                <WholeBar whole={whole} label={t('work.showFullDiff')} failedLabel={t('work.fullDiffFailed')} />
-            </div>
-        );
-    }
-
-    return (
-        <DiffSuspense>
-            <UnifiedDiff change={file} />
-        </DiffSuspense>
-    );
-}
-
-/* The frame of a changed files card: a header that folds the list of files away. */
-function ChangedFilesCard({
-    count,
-    truncated,
-    added,
-    deleted,
-    revealNonce = 0,
-    baseMoved,
-    children
-}: {
-    count: number;
-    truncated?: boolean;
-    /* Set when the branch moved during the turn: the count is then what changed in the folder, not only the agent's work. */
-    baseMoved?: BaseMoved | undefined;
-    added?: number;
-    deleted?: number;
-    /* A jump from outside the chat that asked for this card; each new one opens it. */
-    revealNonce?: number;
-    children: ReactNode;
-}) {
-    const { t } = useTranslation('agent-chat');
-    const [expanded, setExpanded] = useState(false);
-    // A jump opens the card, also one that mounted it by scrolling it on screen; the flash is gone by the next visit.
-    const [seenReveal, setSeenReveal] = useState(0);
-
-    if (revealNonce > 0 && revealNonce !== seenReveal) {
-        setSeenReveal(revealNonce);
-        setExpanded(true);
-    }
-
-    return (
-        <div className="mb-3 overflow-hidden rounded-lg border border-border bg-surface-raised">
-            <button
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-text-muted hover:bg-surface-hover"
-                aria-expanded={expanded}
-                onClick={() => setExpanded((value) => !value)}
             >
-                <Icon icon={FileDiff} size={12} className="shrink-0" />
-                <span className="shrink-0 font-medium text-text">
-                    {baseMoved === undefined ? t('work.changedFiles', { count }) : t('work.folderChanges', { count })}
-                </span>
-                {truncated && <span className="min-w-0 truncate text-text-faint">{t('work.andMore')}</span>}
-                <span className="grow" />
-                {added !== undefined && <span className="text-chat-added tabular-nums">+{added}</span>}
-                {deleted !== undefined && <span className="text-chat-removed tabular-nums">-{deleted}</span>}
-                <Icon icon={ChevronRight} size={12} className={clsx('shrink-0 text-text-faint transition-transform', expanded && 'rotate-90')} />
-            </button>
-            {baseMoved !== undefined && (
-                <div className="pr-3 pb-2 pl-8 text-xs text-text-faint">
-                    {t('work.baseMoved', { from: baseMoved.from.slice(0, 7), to: baseMoved.to.slice(0, 7) })}
+                {reasoning === null ? (
+                    <span className={clsx('tabular-nums', running.length > 0 ? fit : 'min-w-0 truncate')}>{words}</span>
+                ) : (
+                    <>
+                        <span data-find-field="text" className={clsx('min-w-0', expanded ? 'font-medium wrap-anywhere text-text' : 'truncate')}>
+                            {reasoning.title}
+                        </span>
+                        <span className={clsx(LINE_QUIET, 'tabular-nums', line === null && 'shrink-0')}>{words}</span>
+                    </>
+                )}
+                {line?.detail !== undefined && <span className={clsx(LINE_QUIET, 'tabular-nums')}>{line.detail}</span>}
+                {/* Opened, the running call has a line of its own, and a title would change its length with every command. */}
+                {!expanded && reasoning === null && line === null && <RunningWords running={running} chatId={chatId} />}
+            </Line>
+            {expanded && reasoning !== null && reasoning.body !== '' && (
+                <div className={LINE_CHILDREN}>
+                    <div data-find-field="text" className="pb-1 text-xs text-text-muted select-text">
+                        <Markdown text={reasoning.body} muted />
+                    </div>
                 </div>
             )}
-            {expanded && children}
-        </div>
-    );
-}
-
-/*
- * The files a settled turn changed, as a card; each file opens its diff in place. The host's
- * checkpoint diff comes first (the working tree against the tree the turn started from), then the
- * unified diffs the CLI reported, then the before and after of its own edits. A turn that has a
- * checkpoint but no stored diff asks the host for one, which is also how a running turn gets it.
- * A diff the thread keeps only the first files of (`heldBack`) asks for the whole when a person does.
- */
-export function ChangedFilesRow({
-    tools,
-    diff,
-    checkpoint,
-    baseMoved,
-    chatId,
-    turnId,
-    heldBack = false
-}: {
-    tools: ChatToolItem[];
-    diff: ChatCheckpointDiff | null;
-    checkpoint: boolean;
-    baseMoved?: BaseMoved | undefined;
-    chatId: string;
-    turnId: string;
-    heldBack?: boolean;
-}) {
-    const [open, setOpen] = useState<Record<string, boolean>>({});
-    const [fetched, setFetched] = useState<ChatCheckpointDiff | null>(null);
-    const actions = useChatActions();
-    const whole = useWhole(heldBack ? () => actions.turnDiff(chatId, turnId) : null);
-    const loaded = whole.state.status === 'loaded' ? whole.state.value : null;
-
-    useEffect(() => {
-        if (diff !== null || !checkpoint) {
-            return;
-        }
-
-        let alive = true;
-
-        void actions
-            .turnDiff(chatId, turnId)
-            .then((answer) => {
-                if (alive) {
-                    setFetched(answer);
-                }
-            })
-            .catch(() => undefined);
-
-        return () => {
-            alive = false;
-        };
-    }, [actions, chatId, turnId, diff, checkpoint]);
-
-    const checkpointDiff = loaded ?? diff ?? fetched;
-    const { keyOf } = useChatScope();
-    const flash = useTimelineFlash((s) => s.target);
-    const revealNonce = flash !== null && flash.opens && flash.key === keyOf(chatId) && flash.rowId === `files-${turnId}` ? flash.nonce : 0;
-
-    if (checkpointDiff !== null && checkpointDiff.files.length > 0) {
-        const files = checkpointDiff.files;
-
-        return (
-            <ChangedFilesCard
-                revealNonce={revealNonce}
-                baseMoved={baseMoved}
-                count={files.length}
-                truncated={checkpointDiff.truncated}
-                added={files.reduce((sum, file) => sum + file.added, 0)}
-                deleted={files.reduce((sum, file) => sum + file.deleted, 0)}
-            >
-                {files.map((file) => (
-                    <ChangedFileLine
-                        key={file.path}
-                        path={file.path}
-                        open={open[file.path] === true}
-                        onToggle={() => setOpen((o) => ({ ...o, [file.path]: !o[file.path] }))}
-                        trailing={
-                            <>
-                                <span className="text-chat-added tabular-nums">+{file.added}</span>
-                                <span className="text-chat-removed tabular-nums">-{file.deleted}</span>
-                            </>
-                        }
-                    >
-                        <CheckpointFileBody file={file} whole={loaded === null && heldBack ? whole : null} />
-                    </ChangedFileLine>
-                ))}
-            </ChangedFilesCard>
-        );
-    }
-
-    return <ProviderChangedFiles tools={tools} open={open} setOpen={setOpen} revealNonce={revealNonce} />;
-}
-
-interface FileReviews {
-    readonly path: string;
-    readonly count: number;
-    readonly reviews: readonly ReviewEntry[];
-}
-
-function ProviderReviewFiles({
-    reviews,
-    open,
-    setOpen
-}: {
-    reviews: readonly FileReviews[];
-    open: Record<string, boolean>;
-    setOpen: Dispatch<SetStateAction<Record<string, boolean>>>;
-}) {
-    const { t } = useTranslation('agent-chat');
-    const stack = useReviewStack(reviews.filter(({ path }) => open[path] === true).flatMap(({ reviews }) => reviews));
-
-    return reviews.map(({ path, count, reviews }) => (
-        <ChangedFileLine
-            key={path}
-            path={path}
-            open={open[path] === true}
-            onToggle={() => setOpen((previous) => ({ ...previous, [path]: !previous[path] }))}
-            trailing={<span className="text-text-faint">{t('work.edits', { count })}</span>}
-        >
-            <ReviewStackView entries={reviews} stack={stack} />
-        </ChangedFileLine>
-    ));
-}
-
-/* The fallback card, built from what the CLI itself reported about its edits. */
-function ProviderChangedFiles({
-    tools,
-    open,
-    setOpen,
-    revealNonce
-}: {
-    tools: ChatToolItem[];
-    open: Record<string, boolean>;
-    revealNonce: number;
-    setOpen: Dispatch<SetStateAction<Record<string, boolean>>>;
-}) {
-    const byPath = new Map<string, { edits: FileChange[]; patches: ChatFileChange[] }>();
-
-    const entryFor = (path: string) => {
-        const existing = byPath.get(path);
-
-        if (existing) {
-            return existing;
-        }
-
-        const created = { edits: [] as FileChange[], patches: [] as ChatFileChange[] };
-        byPath.set(path, created);
-
-        return created;
-    };
-
-    for (const tool of tools) {
-        const patches = unifiedChanges(tool);
-
-        if (patches.length > 0) {
-            for (const patch of patches) {
-                entryFor(patch.path).patches.push(patch);
-            }
-
-            continue;
-        }
-
-        for (const change of fileChanges(tool.name, tool.input)) {
-            entryFor(change.path || tool.id).edits.push(change);
-        }
-    }
-
-    const reviews = [...byPath].map(([path, entry]) => ({
-        path,
-        count: entry.patches.length + entry.edits.length,
-        reviews: reviewEntries(entry.patches, entry.edits)
-    }));
-
-    return (
-        <ChangedFilesCard count={byPath.size} revealNonce={revealNonce}>
-            <ProviderReviewFiles reviews={reviews} open={open} setOpen={setOpen} />
-        </ChangedFilesCard>
-    );
-}
-
-interface WorkingRowProps {
-    startedAt: number;
-    tool?: ChatToolItem;
-    /* What the CLI estimates the thinking under way took so far; absent while the model does not think. */
-    thinkingTokens?: number;
-}
-
-/* "Working for 00:14", under the mark of the call running last; between calls, a spinner. While the model thinks it says how far that got. */
-export function WorkingRow({ startedAt, tool, thinkingTokens }: WorkingRowProps) {
-    const { t } = useTranslation('agent-chat');
-    const { commandLooks, toolLooks } = useChatHost();
-    const ref = useTickingText(() => formatClockDuration(Date.now() - startedAt));
-
-    return (
-        <div className="-mx-1 mb-0.5 flex h-7 items-center gap-2 px-1 text-xs text-text-muted">
-            <span className={clsx(ROW_GUTTER, tool === undefined ? 'text-status-running' : 'text-accent')}>
-                {tool === undefined ? <Spinner size={12} /> : callIcon(tool, commandLooks, toolLooks)}
-            </span>
-            <span className="chat-live-text shrink-0">{t('work.workingFor')}</span>
-            <span ref={ref} className="shrink-0 tabular-nums" />
-            {thinkingTokens !== undefined && (
-                <span className="min-w-0 truncate tabular-nums">· {t('work.thinkingTokens', { tokens: formatTokens(thinkingTokens) })}</span>
-            )}
+            {!expanded && chatId !== undefined && <HostToolGroup tools={tools} chatId={chatId} />}
         </div>
     );
 }

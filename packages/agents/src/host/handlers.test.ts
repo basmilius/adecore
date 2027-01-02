@@ -70,7 +70,7 @@ describe('the handlers of a host', () => {
         await handlers['chat.send']({ chatId: 'chat-1', text: 'hello', delivery: 'queue' }, 'client-1');
 
         expect(calls).toEqual([
-            ['send', 'chat-1', 'hello', { delivery: 'queue', mentions: undefined, skills: undefined, chats: undefined, quoteSource: undefined }, undefined]
+            ['send', 'chat-1', 'hello', { delivery: 'queue', mentions: undefined, skills: undefined, chats: undefined, quotes: undefined }, undefined]
         ]);
     });
 
@@ -81,6 +81,18 @@ describe('the handlers of a host', () => {
         expect(await handlers['chat.editQueued'](payload, 'client-1')).toEqual({ message: 'editQueued result' } as never);
         expect(calls).toEqual([['editQueued', 'chat-1', 'm1', 'changed', { mentions: ['notes.md'] }, undefined]]);
         expect(AGENT_REQUEST_SCHEMAS['chat.editQueued'].payload.safeParse({ chatId: 'chat-1', messageId: 'm1', text: '  ' }).success).toBe(false);
+    });
+
+    test('hand on how a sent and a queued message spell their references', async () => {
+        const { calls, handlers } = chatsRig();
+        const picks = { references: ['view-plan'], referenceNames: { 'view-plan': 'Plan 2' } };
+        await handlers['chat.send']({ chatId: 'chat-1', text: 'see #Plan 2', ...picks }, 'client-1');
+        await handlers['chat.editQueued']({ chatId: 'chat-1', messageId: 'm1', text: 'see #Plan 2', ...picks }, 'client-1');
+
+        expect(calls).toMatchObject([
+            ['send', 'chat-1', 'see #Plan 2', picks, undefined, undefined],
+            ['editQueued', 'chat-1', 'm1', 'see #Plan 2', picks, undefined]
+        ]);
     });
 
     test('list the providers and wrap what a list answers', async () => {

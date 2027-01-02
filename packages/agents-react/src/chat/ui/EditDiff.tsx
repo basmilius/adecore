@@ -18,9 +18,10 @@ export default function EditDiff({ change, allowEditor = true, maxHeight }: { ch
     const legacyMode = !allowEditor || loadEngine === undefined;
     const legacyAllowed = legacyMode && legacyDiffBudget(change.before, change.after);
     const omitted = <DiffOmitted path={change.path} />;
+    const unavailable = <DiffUnavailable path={change.path} />;
 
     const fallback = legacyAllowed ? (
-        <DiffFallbackBoundary fallback={omitted} resetKeys={[change.path, change.before, change.after]}>
+        <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.before, change.after]}>
             <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
                 <LegacyEditDiff change={change} maxHeight={maxHeight} />
             </LazyBoundary>
@@ -37,12 +38,10 @@ export default function EditDiff({ change, allowEditor = true, maxHeight }: { ch
         return fallback;
     }
 
-    const unavailable = <DiffUnavailable path={change.path} />;
-
     return (
         <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.before, change.after, loadEngine]}>
             <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
-                <EditorEditDiff change={change} loadEngine={loadEngine!} fallback={unavailable} maxHeight={maxHeight} sourceChecked />
+                <EditorEditDiff change={change} loadEngine={loadEngine} fallback={unavailable} maxHeight={maxHeight} />
             </LazyBoundary>
         </DiffFallbackBoundary>
     );

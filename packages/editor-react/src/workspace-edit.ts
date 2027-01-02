@@ -63,16 +63,6 @@ export function textEntriesOf(edit: WorkspaceEdit): Map<string, TextEdit[][]> {
     return entries;
 }
 
-/* The text edits of an edit per document, as the entries a document has in it; null when it deletes a file. */
-export function entriesOf(edit: WorkspaceEdit): Map<string, TextEdit[][]> | null {
-    return (edit.documentChanges ?? []).some((change) => 'kind' in change && change.kind === 'delete') ? null : textEntriesOf(edit);
-}
-
-/* The files an edit moves, which a preview of lines cannot show. */
-export function renamesOf(edit: WorkspaceEdit): RenameFile[] {
-    return (edit.documentChanges ?? []).filter((change): change is RenameFile => 'kind' in change && change.kind === 'rename');
-}
-
 /* Every file an edit makes, moves or deletes, in the order it says. */
 export function resourceOperationsOf(edit: WorkspaceEdit): ResourceOperationView[] {
     const operations: ResourceOperationView[] = [];
@@ -257,19 +247,20 @@ function problemWith(steps: readonly WorkspaceEditStep[], host: WorkspaceEditHos
 /*
  * Applies an LSP workspace edit step by step, after planning it against every text (`planWorkspaceOperations`)
  * so one that does not fit changes nothing. What the host supports follows `host.files`: moves need `rename`,
- * makes need `create` and deletes need `delete`. Just before the first step runs, every open editor must still
- * hold the text and version the plan was made from, and a delete must not lose unsaved work. Each text step
- * and each delete checks that again right before it runs, since the steps before it are awaited.
+ * makes need `create` and deletes need `delete`.
  *
- * A file an editor holds takes its edits as one undo step per step of the edit; any other file gets an unsaved
- * draft, since nothing is written to disk on a server's word alone, unless the edit also moves files: then it
- * is one change, saved and moved through the machine. A create or a move over a file that is there is refused,
- * unless it says `overwrite` and `files.supportsOverwrite` is set. Then it is refused only when the target, or
- * anything under a folder target, has unsaved work, checked again right before the step runs. `overwrite` wins
- * over `ignoreIfExists`, as the protocol says. A created file that an editor still holds shows its new text.
- * The steps run in order and a step that no longer fits stops the edit there, with the steps before it applied
- * and nothing rolled back. A folder that only exists because an earlier move in the same edit made it is
- * looked for where it was and refused.
+ * The open editors must still hold the text and version the plan was made from, and a delete must not lose
+ * unsaved work. Each text step and each delete checks that again right before it runs, since the steps before
+ * it are awaited. A step that no longer fits stops the edit there, and nothing is rolled back.
+ *
+ * A file an editor holds takes its edits as one undo step per step of the edit. Any other file gets an unsaved
+ * draft, since nothing is written to disk on a server's word alone, unless the edit also moves files: then the
+ * last of its text steps saves it. A text step on a file that a later step deletes or replaces is left out.
+ *
+ * A create or a move over a file that is there needs `overwrite`, which wins over `ignoreIfExists` as the
+ * protocol says, and `files.supportsOverwrite`. It is still refused when the target, or anything under a folder
+ * target, has unsaved work. A folder that only exists because an earlier move in the same edit made it is looked
+ * for where it was and refused.
  */
 export async function applyWorkspaceEdit(edit: WorkspaceEdit, host: WorkspaceEditHost): Promise<ApplyWorkspaceEditResult> {
     const reads: Reads = { open: new Map(), disks: new Map() };
@@ -332,12 +323,14 @@ export async function applyWorkspaceEdit(edit: WorkspaceEdit, host: WorkspaceEdi
 
     const running: Running = { ahead: [], reads, saving: steps.some((step) => step.kind === 'rename'), staged: [], touched: new Set() };
 
+    let reason: string | null = null;
+
     for (const [index, step] of steps.entries()) {
         running.ahead = steps.slice(index + 1);
-        const reason = await run(step, host, running);
+        reason = await run(step, host, running);
 
         if (reason !== null) {
-            return refused(reason);
+            break;
         }
     }
 
@@ -345,7 +338,7 @@ export async function applyWorkspaceEdit(edit: WorkspaceEdit, host: WorkspaceEdi
         files?.stage(running.staged);
     }
 
-    return { applied: true };
+    return reason === null ? { applied: true } : refused(reason);
 }
 
 interface Running {
@@ -403,7 +396,7 @@ async function run(step: WorkspaceEditStep, host: WorkspaceEditHost, running: Ru
         return files.delete!(path, { recursive: step.recursive });
     }
 
-    if (step.after === step.before) {
+    if (step.after === step.before || discardedAhead(step.uri, running.ahead)) {
         return null;
     }
 
@@ -450,9 +443,28 @@ function editOpen(step: PlannedTextStep, host: WorkspaceEditHost, running: Runni
     return editor.applyEdits(step.edits.map(contentChangeOf)) ? null : `${step.uri} is read only`;
 }
 
-/* Whether a later step deletes the file or a folder around it, so a draft or a save of it would only bring it back. */
-function deletedAhead(uri: string, ahead: readonly WorkspaceEditStep[]): boolean {
-    return ahead.some((step) => step.kind === 'delete' && (step.uri === uri || within(uri, step.uri.replace(/\/$/, ''))));
+/* Whether a later step deletes or replaces the file, or a folder around it. An edit of it would then count as unsaved work that stops that step, and a draft would bring the file back. */
+function discardedAhead(uri: string, ahead: readonly WorkspaceEditStep[]): boolean {
+    let current = uri;
+    const isAt = (place: string): boolean => current === place || within(current, place.replace(/\/$/, ''));
+
+    for (const step of ahead) {
+        if (step.kind === 'edits') {
+            continue;
+        }
+
+        if (step.kind === 'rename') {
+            if (isAt(step.oldUri)) {
+                current = step.newUri + current.slice(step.oldUri.length);
+            } else if (step.overwrite && isAt(step.newUri)) {
+                return true;
+            }
+        } else if (isAt(step.uri)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 async function runDraft(step: PlannedTextStep, host: WorkspaceEditHost, running: Running): Promise<string | null> {
@@ -466,7 +478,7 @@ async function runDraft(step: PlannedTextStep, host: WorkspaceEditHost, running:
     const path = fileUriToPath(step.uri);
     const disk = reads.disks.get(step.readUri);
 
-    if (path === null || disk === undefined || deletedAhead(step.uri, ahead)) {
+    if (path === null || disk === undefined) {
         return null;
     }
 
@@ -475,6 +487,11 @@ async function runDraft(step: PlannedTextStep, host: WorkspaceEditHost, running:
     if (!saving) {
         staged.push(file);
 
+        return null;
+    }
+
+    // Saved once, by its last step, whose text holds the earlier ones: a second save would go against a file the first changed.
+    if (ahead.some((later) => later.kind === 'edits' && later.readUri === step.readUri && later.after !== later.before)) {
         return null;
     }
 

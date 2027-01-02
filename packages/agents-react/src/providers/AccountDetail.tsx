@@ -78,9 +78,10 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
     const sharesConfig = account.shareConfig === true;
     const showShareConfig = canShareConfig && !isDefault && sharedConfigKinds?.includes(provider.kind) === true;
 
-    const showFolder = (): void => {
-        copyText(folder);
-        host.notify({ kind: 'success', title: t('account.folderCopied'), description: folder });
+    const showFolder = async (): Promise<void> => {
+        if (await copyText(folder)) {
+            host.notify({ kind: 'success', title: t('account.folderCopied'), description: folder });
+        }
     };
 
     const trouble = status !== null && TROUBLE.has(status.state) && status.message ? status.message : null;
@@ -115,13 +116,13 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                 title={name}
                 subtitle={
                     <>
-                        <CliMark kind={provider.kind} size={12} className="text-text-muted" />
+                        <CliMark kind={provider.kind} size={12} className="text-text-muted" decorative />
                         {t('account.kind', { provider: provider.name })}
                     </>
                 }
                 actions={
                     folder !== '' && (
-                        <Button variant="secondary" onClick={showFolder}>
+                        <Button variant="secondary" onClick={() => void showFolder()}>
                             {t('account.showFolder')}
                         </Button>
                     )
@@ -135,10 +136,9 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                         <Switch
                             checked={account.enabled !== false}
                             label={t('account.enabled.label')}
-                            onCheckedChange={(checked) => {
-                                const { enabled: _enabled, ...rest } = account;
-                                void saveAccount(scope, host, id, checked ? rest : { ...rest, enabled: false });
-                            }}
+                            onCheckedChange={(checked) =>
+                                void saveAccount(scope, host, id, ({ enabled: _enabled, ...rest }) => (checked ? rest : { ...rest, enabled: false }))
+                            }
                         />
                     }
                 />
@@ -149,7 +149,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                             key={name}
                             value={name}
                             label={t('account.name')}
-                            onSave={(label) => void saveAccount(scope, host, id, { ...account, label })}
+                            onSave={(label) => void saveAccount(scope, host, id, (current) => ({ ...current, label }))}
                         />
                     }
                 />
@@ -159,7 +159,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                         <AccountColors
                             value={account.color}
                             label={t('account.color')}
-                            onChange={(color) => void saveAccount(scope, host, id, { ...account, color })}
+                            onChange={(color) => void saveAccount(scope, host, id, (current) => ({ ...current, color }))}
                         />
                     }
                 />
@@ -167,7 +167,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
             {showShareConfig && (
                 <SettingsSection>
                     <SettingsRow
-                        label={t('account.shareConfig.label')}
+                        label={t('account.shareConfig.label', { provider: provider.name })}
                         description={
                             // What stayed the account's own, such as a CLAUDE.md it already had.
                             sharesConfig && !trouble && status?.message
@@ -177,7 +177,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                         control={
                             <Switch
                                 checked={sharesConfig}
-                                label={t('account.shareConfig.label')}
+                                label={t('account.shareConfig.label', { provider: provider.name })}
                                 onCheckedChange={(checked) => void shareAccountConfig(scope, host, id, checked)}
                             />
                         }
@@ -230,7 +230,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
             <SettingsSection>
                 <SettingsRow
                     label={t('account.remove.label')}
-                    description={isDefault ? t('account.remove.defaultNote') : t('account.remove.description')}
+                    description={isDefault ? t('account.remove.defaultNote', { provider: provider.name }) : t('account.remove.description')}
                     control={
                         <Button variant="danger-outline" disabled={isDefault} onClick={() => setConfirming(true)}>
                             {t('account.remove.button')}

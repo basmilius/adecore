@@ -1,5 +1,6 @@
 import { UI_RENDERERS, type UiRenderContext, type UiRendererProps, UiBlockFrame } from '@adecore/agents-react/chat/ui';
 import { Fragment, useState, type ComponentType, type ReactNode } from 'react';
+import { DemoChatHost } from './agents.tsx';
 import type { DemoNode } from './intelligent-ui-tree.ts';
 
 function withIds(nodes: readonly DemoNode[], prefix: string): DemoNode[] {
@@ -61,10 +62,16 @@ export function DemoBlock({ nodes, context = {} }: { nodes: DemoNode[]; context?
     };
 
     return (
-        <div className="w-full max-w-xl">
-            <UiBlockFrame nodes={tree} phase={full.phase} answered={answer === null || chosen === undefined ? null : { label: textOf(chosen), at: answer.at }}>
-                {drawn(tree, full)}
-            </UiBlockFrame>
-        </div>
+        <DemoChatHost>
+            <div className="w-full max-w-xl">
+                <UiBlockFrame
+                    nodes={tree}
+                    phase={full.phase}
+                    draw={(parts) => drawn(parts, full)}
+                    context={full}
+                    answered={answer === null || chosen === undefined ? null : { label: textOf(chosen), at: answer.at }}
+                />
+            </div>
+        </DemoChatHost>
     );
 }

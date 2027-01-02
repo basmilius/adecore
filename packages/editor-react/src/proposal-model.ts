@@ -224,7 +224,7 @@ export function emphasisOf(segment: DiffSegment): Array<Array<[number, number]>>
 }
 
 /* The offset of a position in a text whose lines end in `\n` or `\r\n`; null when the text is not that long. */
-export function offsetOf(text: string, position: EditorPosition): number | null {
+function offsetOf(text: string, position: EditorPosition): number | null {
     let offset = 0;
 
     for (let line = 0; line < position.line; line++) {

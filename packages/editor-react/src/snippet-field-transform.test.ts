@@ -2,53 +2,29 @@ import './test-setup.ts';
 import { afterEach, expect, test } from 'bun:test';
 import type { EditorKeyHandler } from '@adecore/editor';
 import { mountEditor } from '@adecore/editor/testing';
-import type { WorkerRequestPort } from '@adecore/editor/worker-client';
+import type { CompletionItem } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
 import { KeyDispatcher } from './key-priority.ts';
 import { Popups } from './popups.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { SnippetFeature } from './snippet-session.ts';
-import type { SnippetTransformInput } from './snippet-transform-protocol.ts';
 import { parseSnippet, tabOrder } from './snippet.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeTransformPort } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const cleanup: (() => void)[] = [];
 
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
-async function settle(): Promise<void> {
-    await new Promise<void>((done) => setImmediate(done));
-}
-
-class Port implements WorkerRequestPort {
-    readonly events = new EventTarget();
-    readonly requests: SnippetTransformInput[] = [];
-    stops = 0;
-    addEventListener = this.events.addEventListener.bind(this.events);
-    removeEventListener = this.events.removeEventListener.bind(this.events);
-
-    postMessage(request: SnippetTransformInput): void {
-        this.requests.push(request);
-    }
-
-    terminate(): void {
-        this.stops++;
-    }
-
-    answer(values: string[]): void {
-        this.events.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'transformed', id: this.requests.at(-1)!.id, values } }));
-    }
-}
-
 function mount(source: string) {
     const mounted = mountEditor({ text: '', language: 'typescript' });
 
-    const workers: Port[] = [],
+    const workers: FakeTransformPort[] = [],
         timers = new ManualTimers();
 
     const project = new ProjectLanguage(new FakeLanguageService(), {
         snippetTransformWorker: () => {
-            const port = new Port();
+            const port = new FakeTransformPort();
             workers.push(port);
 
             return port;
@@ -83,6 +59,69 @@ function mount(source: string) {
     return { ...mounted, feature, workers, timers, dispose };
 }
 
+type Host = ReturnType<typeof mount>;
+
+function mountInstances(source: string, count: number): Host {
+    const host = mount(source);
+    const parsed = parseSnippet(source);
+    host.editor.setText(Array.from({ length: count }, () => parsed.text).join('\n'));
+
+    host.feature.beginInstances(
+        Array.from({ length: count }, (_, line) => ({ start: { line, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }))
+    );
+
+    return host;
+}
+
+/* The inner snippet replaces what the outer one selects, as an accepted completion inside a field does. */
+function mountNested(outer: string, inner: string): Host {
+    const host = mount(outer);
+    const parsed = parseSnippet(inner);
+    const range = host.editor.getSelection();
+    host.feature.applyEdits([{ range, text: parsed.text }], host.feature.token);
+    host.feature.beginInstances([{ start: range.start, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], { nested: true });
+
+    return host;
+}
+
+/* An editor with its whole language, whose server answers a completion with `items`. */
+async function mountCompletion(text: string, items: CompletionItem[]) {
+    const mounted = mountEditor({ text, language: 'typescript' });
+    const port = new FakeTransformPort();
+    const timers = new ManualTimers();
+    const service = new FakeLanguageService();
+    const notices: string[] = [];
+    service.respond('textDocument/completion', () => items);
+
+    const project = new ProjectLanguage(service, { snippetTransformWorker: () => port, notify: (notice) => notices.push(notice.title) });
+    const language = new EditorLanguage(project, mounted.editor, 'file:///file.ts', 'typescript', timers);
+
+    cleanup.push(() => {
+        language.dispose();
+        project.dispose();
+        mounted.editor.dispose();
+    });
+
+    await language.document.ready;
+
+    return { mounted, port, timers, language, notices };
+}
+
+function snapshot(host: Host) {
+    return { text: host.editor.getText(), selections: host.editor.getSelections() };
+}
+
+function expectUndoRedo(host: Host, before: ReturnType<typeof snapshot>, after: ReturnType<typeof snapshot>): void {
+    host.editor.runCommand('undo');
+
+    expect(host.feature.isActive).toBe(false);
+    expect(snapshot(host)).toEqual(before);
+
+    host.editor.runCommand('redo');
+
+    expect(snapshot(host)).toEqual(after);
+}
+
 test('field transforms apply after the final pop and have a separate undo step', async () => {
     const host = mount('${1:foo} ${1/(.*)/${1:/upcase}/}$0');
     host.type('bar');
@@ -96,7 +135,7 @@ test('field transforms apply after the final pop and have a separate undo step',
     await settle();
 
     expect(host.workers).toHaveLength(1);
-    expect(host.workers[0]!.requests[0]!.jobs[0]!.value).toBe('bar');
+    expect(host.workers[0]!.messages[0]!.jobs[0]!.value).toBe('bar');
 
     host.workers[0]!.answer(['BAR']);
     await settle();
@@ -123,7 +162,7 @@ test('revisiting a field ignores its older exit while the latest one still runs 
     await settle();
 
     expect(host.editor.getText()).toBe('new new end');
-    expect(host.workers[0]!.requests).toHaveLength(2);
+    expect(host.workers[0]!.messages).toHaveLength(2);
 
     host.workers[0]!.answer(['NEW']);
     await settle();
@@ -220,7 +259,7 @@ test('a transform-only field is navigable and transforms again on its next exit'
     host.press('Tab');
     await settle();
 
-    expect(host.workers[0]!.requests.at(-1)!.jobs[0]!.value).toBe('FOO');
+    expect(host.workers[0]!.messages.at(-1)!.jobs[0]!.value).toBe('FOO');
 });
 
 test('undo before a response and dispose prevent late field edits', async () => {
@@ -263,9 +302,7 @@ test('a full FIFO and deterministic exit refusal retain raw text without a notic
 
     expect(host.editor.getText()).toBe('foo foo z');
 
-    host.workers[0]!.events.dispatchEvent(
-        Object.assign(new Event('message'), { data: { type: 'error', id: host.workers[0]!.requests[0]!.id, kind: 'range', message: 'limit' } })
-    );
+    host.workers[0]!.reply({ type: 'error', id: host.workers[0]!.messages[0]!.id, kind: 'range', message: 'limit' });
 
     await settle();
 
@@ -275,13 +312,7 @@ test('a full FIFO and deterministic exit refusal retain raw text without a notic
 
 for (const explicit of [false, true]) {
     test(`a nested completion waits for its own field exit before capturing ${explicit ? 'an explicit edit range' : 'the insertion revision'}`, async () => {
-        const mounted = mountEditor({ text: '', language: 'typescript' });
-
-        const port = new Port(),
-            timers = new ManualTimers(),
-            service = new FakeLanguageService();
-
-        service.respond('textDocument/completion', () => [
+        const { mounted, port, timers, language, notices } = await mountCompletion('', [
             {
                 label: 'foo',
                 insertTextFormat: 2,
@@ -292,17 +323,6 @@ for (const explicit of [false, true]) {
             { label: 'food' }
         ]);
 
-        const notices: string[] = [];
-        const project = new ProjectLanguage(service, { snippetTransformWorker: () => port, notify: (notice) => notices.push(notice.title) });
-        const language = new EditorLanguage(project, mounted.editor, 'file:///file.ts', 'typescript', timers);
-
-        cleanup.push(() => {
-            language.dispose();
-            project.dispose();
-            mounted.editor.dispose();
-        });
-
-        await language.document.ready;
         const parsed = parseSnippet('${1:foo} ${1/(.*)/$1/} ${2:fo}$0');
         mounted.editor.setText(parsed.text);
         language.snippets.begin({ line: 0, character: 0 }, parsed.text, tabOrder(parsed), parsed.fields);
@@ -314,12 +334,12 @@ for (const explicit of [false, true]) {
         const accept = language.completion.accept(false);
         await settle();
 
-        expect(port.requests).toHaveLength(1);
+        expect(port.messages).toHaveLength(1);
 
         port.answer(['LONG']);
         await settle();
 
-        expect(port.requests).toHaveLength(2);
+        expect(port.messages).toHaveLength(2);
 
         port.answer(['file']);
         await accept;
@@ -343,7 +363,7 @@ test('field exit batches retain each caret value', async () => {
     host.press('Tab');
     await settle();
 
-    expect(host.workers[0]!.requests[0]!.jobs.map((job) => job.value)).toEqual(['a', 'b']);
+    expect(host.workers[0]!.messages[0]!.jobs.map((job) => job.value)).toEqual(['a', 'b']);
 
     host.workers[0]!.answer(['A', 'B']);
     await settle();
@@ -375,27 +395,11 @@ test('field output cannot expand unboundedly when multiline results acquire inde
 });
 
 test('a detached field transform keeps the next fields visible choice picker open', async () => {
-    const mounted = mountEditor({ text: 'fo', language: 'typescript' });
-
-    const port = new Port(),
-        timers = new ManualTimers(),
-        service = new FakeLanguageService();
-
-    service.respond('textDocument/completion', () => [
+    const { mounted, port, timers, language } = await mountCompletion('fo', [
         { label: 'foo', insertText: '${TM_FILENAME/(.*)/$1/} = ${1:bar}; ${1/(.*)/${1:/upcase}/}; ${2|name,item,value|}; $2$0', insertTextFormat: 2 },
         { label: 'food' }
     ]);
 
-    const project = new ProjectLanguage(service, { snippetTransformWorker: () => port });
-    const language = new EditorLanguage(project, mounted.editor, 'file:///file.ts', 'typescript', timers);
-
-    cleanup.push(() => {
-        language.dispose();
-        project.dispose();
-        mounted.editor.dispose();
-    });
-
-    await language.document.ready;
     mounted.editor.setCaret({ line: 0, character: 2 });
     language.completion.invoke();
     timers.advance(1);
@@ -489,7 +493,7 @@ test('two different exits at one empty point both apply in source order', async 
     host.workers[0]!.answer(['A']);
     await settle();
 
-    expect(host.workers[0]!.requests).toHaveLength(2);
+    expect(host.workers[0]!.messages).toHaveLength(2);
 
     host.workers[0]!.answer(['B']);
     await settle();
@@ -509,10 +513,7 @@ test('an empty independent stop between same-point targets stays between their o
 });
 
 test('the last nested field exit still applies after returning to its parent', async () => {
-    const host = mount('${1:foo} ${2:tail}$0');
-    const parsed = parseSnippet('${1:bar} ${1/(.*)/$1/}$0');
-    host.feature.applyEdits([{ range: host.editor.getSelection(), text: parsed.text }], host.feature.token);
-    host.feature.beginInstances([{ start: { line: 0, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], { nested: true });
+    const host = mountNested('${1:foo} ${2:tail}$0', '${1:bar} ${1/(.*)/$1/}$0');
     host.press('Tab');
     await settle();
     host.workers[0]!.answer(['LONG']);
@@ -527,10 +528,7 @@ test('the last nested field exit still applies after returning to its parent', a
 });
 
 test('Escape after a final multi-caret pop cancels the exit without collapsing the carets', async () => {
-    const host = mount('${1:foo} ${1/(.*)/$1/}$0');
-    const parsed = parseSnippet('${1:foo} ${1/(.*)/$1/}$0');
-    host.editor.setText(parsed.text + '\n' + parsed.text);
-    host.feature.beginInstances([0, 1].map((line) => ({ start: { line, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields })));
+    const host = mountInstances('${1:foo} ${1/(.*)/$1/}$0', 2);
     host.press('Tab');
     await settle();
     const selections = host.editor.getSelections();
@@ -545,10 +543,7 @@ test('Escape after a final multi-caret pop cancels the exit without collapsing t
 });
 
 test('an empty nested exit grows its parent but keeps the child final caret after the output', async () => {
-    const host = mount('${1:foo} ${2:tail}$0');
-    const parsed = parseSnippet('${1/^$/A/}$0');
-    host.feature.applyEdits([{ range: host.editor.getSelection(), text: parsed.text }], host.feature.token);
-    host.feature.beginInstances([{ start: { line: 0, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], { nested: true });
+    const host = mountNested('${1:foo} ${2:tail}$0', '${1/^$/A/}$0');
     host.press('Tab');
     await settle();
     host.workers[0]!.answer(['A']);
@@ -573,9 +568,7 @@ test('a failed parent exit keeps raw text and leaves its child projections unlin
     host.press('Tab');
     await settle();
 
-    host.workers[0]!.events.dispatchEvent(
-        Object.assign(new Event('message'), { data: { type: 'error', id: host.workers[0]!.requests[0]!.id, kind: 'range', message: 'limit' } })
-    );
+    host.workers[0]!.reply({ type: 'error', id: host.workers[0]!.messages[0]!.id, kind: 'range', message: 'limit' });
 
     await settle();
 
@@ -587,13 +580,7 @@ test('a failed parent exit keeps raw text and leaves its child projections unlin
 });
 
 test('a waiting explicit completion excludes output inserted at the end of its active range', async () => {
-    const mounted = mountEditor({ text: '', language: 'typescript' });
-
-    const port = new Port(),
-        timers = new ManualTimers(),
-        service = new FakeLanguageService();
-
-    service.respond('textDocument/completion', () => [
+    const { mounted, port, timers, language } = await mountCompletion('', [
         {
             label: 'bar',
             textEdit: { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText: '${TM_FILENAME/(.*)/$1/}${1:x}$0' },
@@ -602,16 +589,6 @@ test('a waiting explicit completion excludes output inserted at the end of its a
         { label: 'bark' }
     ]);
 
-    const project = new ProjectLanguage(service, { snippetTransformWorker: () => port });
-    const language = new EditorLanguage(project, mounted.editor, 'file:///file.ts', 'typescript', timers);
-
-    cleanup.push(() => {
-        language.dispose();
-        project.dispose();
-        mounted.editor.dispose();
-    });
-
-    await language.document.ready;
     const parsed = parseSnippet('${2:bar}${1/^$/A/}$0');
     mounted.editor.setText(parsed.text);
     language.snippets.begin({ line: 0, character: 0 }, parsed.text, tabOrder(parsed), parsed.fields);
@@ -630,24 +607,6 @@ test('a waiting explicit completion excludes output inserted at the end of its a
     expect(mounted.editor.getText()).toBe('filexA');
 });
 
-type Host = ReturnType<typeof mount>;
-
-function snapshot(host: Host) {
-    return { text: host.editor.getText(), selections: host.editor.getSelections() };
-}
-
-function mountInstances(source: string, count: number): Host {
-    const host = mount(source);
-    const parsed = parseSnippet(source);
-    host.editor.setText(Array.from({ length: count }, () => parsed.text).join('\n'));
-
-    host.feature.beginInstances(
-        Array.from({ length: count }, (_, line) => ({ start: { line, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }))
-    );
-
-    return host;
-}
-
 test('undo and redo of a multi-caret transform restore the exact selections', async () => {
     const host = mountInstances('${1:a} ${1/(.*)/$1/} ${2:z}$0', 2);
     host.press('Tab');
@@ -660,14 +619,7 @@ test('undo and redo of a multi-caret transform restore the exact selections', as
     expect(after.text).toBe('a A z\na A z');
     expect(after.selections.map((range) => host.editor.textInRange(range))).toEqual(['z', 'z']);
 
-    host.editor.runCommand('undo');
-
-    expect(host.feature.isActive).toBe(false);
-    expect(snapshot(host)).toEqual(before);
-
-    host.editor.runCommand('redo');
-
-    expect(snapshot(host)).toEqual(after);
+    expectUndoRedo(host, before, after);
 
     host.type('k');
 
@@ -686,14 +638,7 @@ test('redo of a transform landing on a selection boundary keeps the selections o
     expect(after.text).toBe('bar-foofoo\nbar-foofoo');
     expect(after.selections.map((range) => host.editor.textInRange(range))).toEqual(['bar', 'bar']);
 
-    host.editor.runCommand('undo');
-
-    expect(host.feature.isActive).toBe(false);
-    expect(snapshot(host)).toEqual(before);
-
-    host.editor.runCommand('redo');
-
-    expect(snapshot(host)).toEqual(after);
+    expectUndoRedo(host, before, after);
 
     host.type('new');
 
@@ -712,14 +657,7 @@ test('redo of an empty transform beside a nonempty active field keeps that field
     expect(after.text).toBe('barA');
     expect(after.selections.map((range) => host.editor.textInRange(range))).toEqual(['bar']);
 
-    host.editor.runCommand('undo');
-
-    expect(host.feature.isActive).toBe(false);
-    expect(snapshot(host)).toEqual(before);
-
-    host.editor.runCommand('redo');
-
-    expect(snapshot(host)).toEqual(after);
+    expectUndoRedo(host, before, after);
 
     host.type('x');
 
@@ -727,10 +665,7 @@ test('redo of an empty transform beside a nonempty active field keeps that field
 });
 
 test('redo of the last nested field exit restores the caret after the output', async () => {
-    const host = mount('${1:foo} ${2:tail}$0');
-    const parsed = parseSnippet('${1:bar} ${1/(.*)/$1/}$0');
-    host.feature.applyEdits([{ range: host.editor.getSelection(), text: parsed.text }], host.feature.token);
-    host.feature.beginInstances([{ start: { line: 0, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], { nested: true });
+    const host = mountNested('${1:foo} ${2:tail}$0', '${1:bar} ${1/(.*)/$1/}$0');
     host.press('Tab');
     await settle();
     const before = snapshot(host);
@@ -741,14 +676,7 @@ test('redo of the last nested field exit restores the caret after the output', a
     expect(after.text).toBe('bar LONG tail');
     expect(after.selections).toEqual([{ start: { line: 0, character: 8 }, end: { line: 0, character: 8 } }]);
 
-    host.editor.runCommand('undo');
-
-    expect(host.feature.isActive).toBe(false);
-    expect(snapshot(host)).toEqual(before);
-
-    host.editor.runCommand('redo');
-
-    expect(snapshot(host)).toEqual(after);
+    expectUndoRedo(host, before, after);
 
     host.type('x');
 
@@ -866,10 +794,7 @@ test('a caret collapsed beside an empty target lands after that targets own outp
 });
 
 test('a caret on an empty selected parent selects the parent once its output grows it', async () => {
-    const host = mount('${1:foo} ${2:tail}$0');
-    const parsed = parseSnippet('${1/^$/A/}$0');
-    host.feature.applyEdits([{ range: host.editor.getSelection(), text: parsed.text }], host.feature.token);
-    host.feature.beginInstances([{ start: { line: 0, character: 0 }, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], { nested: true });
+    const host = mountNested('${1:foo} ${2:tail}$0', '${1/^$/A/}$0');
     host.press('Tab');
     await settle();
     host.press('Tab');
@@ -901,14 +826,7 @@ test.each([
     ['after', '${1:ab}${2:cd}$0', 'Acd', 'cd'],
     ['before', '${2:cd}${1:ab}$0', 'cdA', 'cd']
 ])('an empty nested output does not grow a sibling field touching it (%s)', async (_name, outer, text, sibling) => {
-    const host = mount(outer);
-    const parsed = parseSnippet('${1/^$/A/}$0');
-    host.feature.applyEdits([{ range: host.editor.getSelection(), text: parsed.text }], host.feature.token);
-
-    host.feature.beginInstances([{ start: host.editor.getSelection().start, text: parsed.text, stops: tabOrder(parsed), fields: parsed.fields }], {
-        nested: true
-    });
-
+    const host = mountNested(outer, '${1/^$/A/}$0');
     host.press('Tab');
     await settle();
     host.workers[0]!.answer(['A']);

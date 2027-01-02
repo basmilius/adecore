@@ -1,49 +1,11 @@
 import './test-setup.ts';
 import { expect, test } from 'bun:test';
-import { createPage } from '@adecore/editor/testing';
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
 import type { EditorLanguage } from './editor-language.ts';
 import { PeekPanel } from './PeekPanel.tsx';
 import type { PeekView } from './popups.ts';
 import { RenderingContext } from './rendering-context.ts';
-
-async function inPage(run: (page: ReturnType<typeof createPage>, root: ReturnType<typeof createRoot>) => Promise<void>): Promise<void> {
-    const page = createPage();
-    // The page has no layout, so nothing scrolls.
-    (page.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
-    const names = ['window', 'document', 'Element', 'HTMLElement', 'Node', 'getComputedStyle'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of names) {
-        Object.defineProperty(globalThis, name, {
-            value: name === 'document' ? page.document : (page.window as never as Record<string, unknown>)[name === 'window' ? 'window' : name],
-            configurable: true
-        });
-    }
-
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(page.host);
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-
-        for (const [index, name] of names.entries()) {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        }
-    }
-}
+import { inPage } from './test-support.ts';
 
 const language = {
     project: { folder: '/work', panelBodyHeight: 200, onPanelBodyChange: () => () => undefined, resizePanelBody: () => undefined },
@@ -106,6 +68,28 @@ test('the places are drawn in the colors of their syntax with the name marked, a
         expect(buttons[0]!.textContent).toBe('run(a);');
         expect(buttons[0]!.querySelector('[aria-hidden]')?.getAttribute('style')).toBe('left:0ch;width:3ch');
         expect(buttons[1]!.textContent).toBe(':5');
+    });
+});
+
+test('marks a name after a tab where the tab ends', async () => {
+    await inPage(async (page, root) => {
+        const container = page.document.createElement('div');
+        page.document.body.append(container);
+        const view: PeekView = {
+            kind: 'references',
+            container,
+            files: [{ uri: 'file:///work/src/a.ts', places: [place('0:0', 1, 'a\t= bar()', { start: 4, end: 7 })] }],
+            active: '0:0',
+            collapsed: [],
+            count: 1,
+            preview: null
+        };
+        const rendering = { theme: 'light', highlight: async (code: string) => highlighted(code) };
+
+        await act(async () => root.render(createElement(RenderingContext.Provider, { value: rendering }, createElement(PeekPanel, { language, view }))));
+        await act(async () => undefined);
+
+        expect(container.querySelector('button[data-active] [aria-hidden]')?.getAttribute('style')).toBe('left:6ch;width:3ch');
     });
 });
 

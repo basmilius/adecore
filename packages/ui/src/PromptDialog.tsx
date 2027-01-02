@@ -3,10 +3,17 @@ import { useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button.tsx';
 import { DialogDescription, DialogFooter, DialogPopup, DialogRoot, DialogTitle } from './dialog/parts.tsx';
+import { messageOf } from './error-message.ts';
 import { Field, FormError } from './Field.tsx';
 import { Icon } from './Icon.tsx';
 import { Input, TextArea } from './Input.tsx';
-import { useAsyncAction } from './useAsyncAction.ts';
+
+interface Step {
+    readonly busy: boolean;
+    readonly failure: string | null;
+}
+
+const IDLE: Step = { busy: false, failure: null };
 
 export interface PromptDialogProps {
     open: boolean;
@@ -88,25 +95,41 @@ export function PromptDialog({
 }: PromptDialogProps) {
     const { t } = useTranslation('ui');
     /* The dialog stays mounted between questions; a new question resets the fields in the render that shows it. */
-    const token = open ? `${field?.initial ?? ''}\u0000${area?.initial ?? ''}` : '';
+    const token = open ? `${title}\u0000${field?.initial ?? ''}\u0000${area?.initial ?? ''}` : '';
     const [draft, setDraft] = useState({ token, value: field?.initial ?? '', body: area?.initial ?? '' });
-    const step = useAsyncAction(fallbackMessage);
+    const [step, setStep] = useState(IDLE);
 
     if (draft.token !== token) {
         setDraft({ token, value: field?.initial ?? '', body: area?.initial ?? '' });
-        step.clear();
+        setStep(IDLE);
     }
 
     const { value, body } = draft;
     const working = busy || step.busy;
+    const blocked = working || confirmDisabled || (field !== undefined && !allowEmpty && value.trim() === '');
 
     const setValue = (next: string): void => setDraft({ ...draft, value: next });
 
     const setBody = (next: string): void => setDraft({ ...draft, body: next });
 
+    const run = async (): Promise<void> => {
+        const started: Step = { busy: true, failure: null };
+        let failure: string | null = null;
+        setStep(started);
+
+        try {
+            await onConfirm(value.trim(), body.trim());
+        } catch (e) {
+            failure = messageOf(e, fallbackMessage);
+        }
+
+        // The next question may be on screen by now, and how this one ended is not its answer.
+        setStep((current) => (current === started ? { busy: false, failure } : current));
+    };
+
     const submit = (): void => {
-        if (!working && !confirmDisabled && (field === undefined || allowEmpty || value.trim() !== '')) {
-            void step.run(async () => await onConfirm(value.trim(), body.trim()));
+        if (!blocked) {
+            void run();
         }
     };
 
@@ -157,11 +180,7 @@ export function PromptDialog({
                             {secondary.label}
                         </Button>
                     )}
-                    <Button
-                        variant={danger ? 'danger' : 'primary'}
-                        disabled={working || confirmDisabled || (field !== undefined && !allowEmpty && value.trim() === '')}
-                        onClick={submit}
-                    >
+                    <Button variant={danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit}>
                         {confirmIcon && <Icon icon={confirmIcon} size={12} />}
                         {working && confirmBusyLabel !== undefined ? confirmBusyLabel : confirmLabel}
                     </Button>

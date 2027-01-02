@@ -5,13 +5,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { AccountEntry } from '../agents/accounts';
 import { ChatHostProvider, type ChatHost } from '../host/host';
+import { lendPage } from '../page-globals.fixture.test';
 import { ChatScopeContext, type ChatScope } from '../scope';
 import { useProviderAccountsStore } from '../state/provider-accounts';
 import { ChatTransportError } from '../transport';
 import { AccountDetail } from './AccountDetail';
-
-const FROM_PAGE = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
-const NAMES = [...FROM_PAGE, 'ResizeObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 
 class StillResizeObserver {
     observe(): void {}
@@ -42,7 +40,7 @@ function snapshotOf(entry: AccountEntry, sharedConfigKinds?: string[]): Provider
 describe("AccountDetail sharing the default account's setup", () => {
     let page: ReturnType<typeof createPage>;
     let root: Root;
-    let previous: (PropertyDescriptor | undefined)[];
+    let restoreGlobals: () => void;
     let requests: { type: string; payload: unknown }[];
     let notices: string[];
     let refuse: boolean;
@@ -98,7 +96,7 @@ describe("AccountDetail sharing the default account's setup", () => {
         );
     };
 
-    const switchNamed = (): HTMLElement | null => page.host.querySelector('[role="switch"][aria-label="Use the setup of the default account"]');
+    const switchNamed = (): HTMLElement | null => page.host.querySelector('[role="switch"][aria-label="Use the setup of Claude Code\'s own account"]');
 
     // This page does not flip the hidden checkbox of a click on the switch, so the test flips it and sends the click itself.
     const flip = async (checked: boolean): Promise<void> => {
@@ -112,51 +110,35 @@ describe("AccountDetail sharing the default account's setup", () => {
 
     beforeEach(() => {
         page = createPage();
-        previous = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
         requests = [];
         notices = [];
         refuse = false;
 
-        // A page without styles: every token and background reads as unset.
-        page.window.getComputedStyle = () =>
-            new Proxy(
-                { getPropertyValue: () => '' },
-                { get: (target, key) => (key in target ? target[key as 'getPropertyValue'] : '') }
-            ) as unknown as CSSStyleDeclaration;
-        page.window.requestAnimationFrame = () => 0;
-        page.window.cancelAnimationFrame = () => {};
-        // The switch clicks itself with a pointer event, which this page does not have.
-        (page.window as unknown as Record<string, unknown>).PointerEvent = page.window.Event;
+        restoreGlobals = lendPage(page, {
+            // A page without styles: every token and background reads as unset.
+            getComputedStyle: () =>
+                new Proxy({ getPropertyValue: () => '' }, { get: (target, key) => (key in target ? target[key as 'getPropertyValue'] : '') }),
+            requestAnimationFrame: () => 0,
+            cancelAnimationFrame: () => {},
+            // The switch clicks itself with a pointer event, which this page does not have.
+            PointerEvent: page.window.Event,
+            ResizeObserver: StillResizeObserver
+        });
 
-        for (const name of FROM_PAGE) {
-            Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-        }
-
-        Object.defineProperty(globalThis, 'ResizeObserver', { value: StillResizeObserver, configurable: true });
-        Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
         root = createRoot(page.host);
     });
 
     afterEach(async () => {
         await act(async () => root.unmount());
         useProviderAccountsStore.getState().forget(scope.id);
-
-        NAMES.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     });
 
     test('shows the switch on an extra account of a kind that shares, off until it is turned on', async () => {
         await draw(claude, entryOf('claude', 'claude_work'), { kinds: ['claude'] });
 
         expect(switchNamed()?.getAttribute('aria-checked')).toBe('false');
-        expect(page.host.textContent).toContain('Instructions, skills, agents and commands come from the default Claude Code account.');
+        expect(page.host.textContent).toContain("Instructions, skills, agents and commands come from Claude Code's own account.");
     });
 
     test('shows it on when the account holds the flag, and says what stayed apart', async () => {

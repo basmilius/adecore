@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
+import { FileLinkContext } from './file-links';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from './Markdown';
 
 /* Links every target that is not a web or mail address, and shows the path it was asked about. */
@@ -71,6 +74,44 @@ describe('a link to a file in markdown', () => {
 
         expect(html).not.toContain('file:');
         expect(html).not.toContain('C:/');
+    });
+});
+
+describe('a commit hash in inline code', () => {
+    const scope = testScope('studio');
+
+    function draw(text: string, asked: string[] = []): string {
+        const useCommitLink: ChatHost['useCommitLink'] = (hash, cwd, scopeId) => {
+            asked.push(`${scopeId} ${cwd} ${hash}`);
+
+            return hash === '30e7316e3' ? { subject: 'Keep the order of the list', open: () => undefined } : null;
+        };
+        const inChat = createElement(ChatScopeContext, { value: scope }, createElement(FileLinkContext, { value: '/work/atlas' }, reply(text)));
+
+        return renderToStaticMarkup(createElement(ChatHostProvider, { host: { useCommitLink } }, inChat));
+    }
+
+    test('is a link once the host knows the commit, and code until then', () => {
+        const asked: string[] = [];
+        const html = draw('Fixed in `30e7316e3`, not in `aaaa1111`.', asked);
+
+        expect(html).toContain('data-commit="30e7316e3"');
+        expect(html).not.toContain('data-commit="aaaa1111"');
+        expect(html).toContain('aaaa1111');
+        expect(asked).toEqual(['studio /work/atlas 30e7316e3', 'studio /work/atlas aaaa1111']);
+    });
+
+    test('is plain code in the words of a link, as a path is', () => {
+        const html = draw('[see `30e7316e3`](https://example.com) and [`src/a.ts`](https://example.com)');
+        expect(html).not.toContain('<button');
+        expect(html).toMatch(/<a href="https:\/\/example.com"[^>]*>see <code[^>]*>30e7316e3<\/code>/);
+    });
+
+    test('is not looked for in a number, a word, a short hash or plain text', () => {
+        const asked: string[] = [];
+
+        draw('`1234567` and `defaced` and `30e73` and 30e7316e3', asked);
+        expect(asked).toEqual([]);
     });
 });
 

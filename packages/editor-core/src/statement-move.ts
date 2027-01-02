@@ -1,10 +1,12 @@
 import type { EditPlan, EditSource } from './edit-source.ts';
 import type { FoldingRange } from './fold-types.ts';
 import { isBraced } from './lexical.ts';
-import { indentText, isBlank, whitespaceOf } from './line-text.ts';
+import { indentText, isBlank, lineNumbers, rangeOf, textStart, touchedLines, whitespaceOf } from './line-text.ts';
 import { mapOffset } from './offsets.ts';
-import { DECLARATION, declarationBody, METHOD, NOT_METHODS, indentWidth, statementAt, visualWidth } from './statements.ts';
+import { DECLARATION, declarationBody, indentWidth, startsInString, statementAt } from './statements.ts';
+import { indentationColumn } from './structure.ts';
 import type { Selection, TextEdit } from './types.ts';
+import type { TypingContext } from './typing-state.ts';
 
 interface MoveStatementOptions {
     language: string;
@@ -33,7 +35,6 @@ interface Slot {
     shift: number;
 }
 
-/* The lines `region` holds after the move, in order. */
 /* Where a line of the result starts, how much of it is text and how much of that is indentation. */
 interface Placed {
     line: number;
@@ -45,19 +46,18 @@ interface Placed {
 
 interface Rearrangement {
     region: LineRange;
+    /* The lines `region` holds after the move, in order. */
     order: Slot[];
 }
 
 const INDENTED = /^(python|py|yaml|yml)$/i;
+/* The block of a `switch` starts with a label, so a statement does not enter it from above. */
+const SWITCH = /^switch\b/;
 const CONTROL = /^(?:if|else|elseif|for|foreach|while|do|try|catch|finally|switch|with)\b/;
 
 /* How a language moves a statement: by brackets, by indentation, or as plain lines when it has neither. */
 export function statementMoveMode(language: string): 'braced' | 'indented' | null {
     return isBraced(language) ? 'braced' : INDENTED.test(language) ? 'indented' : null;
-}
-
-function rangeOf(first: number, last: number): number[] {
-    return Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i);
 }
 
 function slots(lines: number[], shift = 0): Slot[] {
@@ -91,7 +91,7 @@ class Planner {
     constructor(source: EditSource, options: MoveStatementOptions) {
         this.source = source;
         this.options = options;
-        this.unitWidth = visualWidth(options.unit, options.tabSize);
+        this.unitWidth = indentationColumn(options.unit, options.tabSize);
     }
 
     private widen(range: LineRange): LineRange {
@@ -111,21 +111,15 @@ class Planner {
     }
 
     unitOf(selection: Selection): LineRange {
-        const from = Math.min(selection.anchor, selection.head);
-        const to = Math.max(selection.anchor, selection.head);
-        const first = this.source.lineAt(from);
-        let lastLine = this.source.lineAt(to);
-
-        if (lastLine > first && this.source.line(lastLine).start === to) {
-            lastLine--;
-        }
+        const { from, to } = rangeOf(selection);
+        const { first, last } = touchedLines(this.source, from, to);
 
         if (statementMoveMode(this.options.language) === 'indented') {
-            return this.widen({ first, last: this.deeperEnd(lastLine) });
+            return this.widen({ first, last: this.deeperEnd(last) });
         }
 
         const start = this.statementAt(first);
-        const end = this.statementAt(lastLine);
+        const end = this.statementAt(last);
 
         return { first: Math.min(start.first, end.first), last: Math.max(start.last, end.last) };
     }
@@ -154,13 +148,10 @@ class Planner {
         const { source } = this;
         const info = this.statementAt(unit.first);
         const header = trimmed(source, info.code);
-        const body = declarationBody(source, source.line(info.code).start);
-        const method = body === 'other' ? METHOD.exec(header)?.[1] : undefined;
 
         return (
-            body !== null ||
+            declarationBody(source, source.line(info.code).start) !== null ||
             DECLARATION.test(header) ||
-            (method !== undefined && !NOT_METHODS.has(method)) ||
             this.options.structure.some((range) => range.startLine === info.code && /^(?:function|method|class)-body$/.test(range.role ?? ''))
         );
     }
@@ -197,7 +188,11 @@ class Planner {
 
         return {
             region: { first: unit.first, last: neighbor.last },
-            order: slots([...rangeOf(neighbor.first, neighbor.last), ...rangeOf(unit.last + 1, neighbor.first - 1), ...rangeOf(unit.first, unit.last)])
+            order: slots([
+                ...lineNumbers(neighbor.first, neighbor.last),
+                ...lineNumbers(unit.last + 1, neighbor.first - 1),
+                ...lineNumbers(unit.first, unit.last)
+            ])
         };
     }
 
@@ -221,7 +216,11 @@ class Planner {
 
         return {
             region: { first: neighbor.first, last: unit.last },
-            order: slots([...rangeOf(unit.first, unit.last), ...rangeOf(neighbor.last + 1, unit.first - 1), ...rangeOf(neighbor.first, neighbor.last)])
+            order: slots([
+                ...lineNumbers(unit.first, unit.last),
+                ...lineNumbers(neighbor.last + 1, unit.first - 1),
+                ...lineNumbers(neighbor.first, neighbor.last)
+            ])
         };
     }
 
@@ -233,8 +232,8 @@ class Planner {
             return null;
         }
 
-        const own = rangeOf(unit.first, unit.last);
-        const swapWith = (last: number): Rearrangement => ({ region: { first: unit.first, last }, order: slots([...rangeOf(next, last), ...own]) });
+        const own = lineNumbers(unit.first, unit.last);
+        const swapWith = (last: number): Rearrangement => ({ region: { first: unit.first, last }, order: slots([...lineNumbers(next, last), ...own]) });
 
         if (isBlank(source.line(next).text)) {
             return swapWith(next);
@@ -264,31 +263,40 @@ class Planner {
         if (header !== null) {
             const shift = this.indentOf(neighbor.code) + this.unitWidth - this.indentOf(unit.first);
 
-            return { region: { first: unit.first, last: header }, order: [...slots(rangeOf(next, header)), ...slots(own, shift)] };
+            return { region: { first: unit.first, last: header }, order: [...slots(lineNumbers(next, header)), ...slots(own, shift)] };
         }
 
         return swapWith(neighbor.last);
     }
 
-    /* The line a block statement opens on, when it has a block to enter. */
+    /* The line the block of a control statement opens on, when the statement above it can enter that block. */
     private headerEnd(neighbor: LineRange & { code: number }): number | null {
         const { source } = this;
 
-        if (neighbor.last <= neighbor.code) {
+        if (neighbor.last <= neighbor.code || SWITCH.test(trimmed(source, neighbor.code))) {
             return null;
         }
 
-        if (opensBlock(source, neighbor.code)) {
-            return neighbor.code;
+        const line = opensBlock(source, neighbor.code) ? neighbor.code : neighbor.code + 1;
+
+        if (line !== neighbor.code && trimmed(source, line) !== '{') {
+            return null;
         }
 
-        return neighbor.code + 1 <= neighbor.last && trimmed(source, neighbor.code + 1) === '{' ? neighbor.code + 1 : null;
+        const info = source.line(line);
+
+        return this.isControlBlock(neighbor.code, source.context(info.start + info.text.trimEnd().length).bracket) ? line : null;
+    }
+
+    /* Whether a brace opens the block of the control statement on line `code`, or a bare block, and no function, class or literal. */
+    private isControlBlock(code: number, brace: TypingContext['bracket']): boolean {
+        // The lexer takes a bare block for an object, so only the braces behind a header go by its flag.
+        return trimmed(this.source, code) === '{' || (isControlHeader(this.source, code) && brace?.block === true);
     }
 
     private leaveDown(unit: LineRange, closer: number): Rearrangement | null {
         const { source } = this;
-        const info = source.line(closer);
-        const opener = source.context(info.start + info.text.length - info.text.trimStart().length).bracket;
+        const opener = source.context(textStart(source.line(closer))).bracket;
 
         if (opener === undefined) {
             return null;
@@ -304,7 +312,7 @@ class Planner {
 
         return {
             region: { first: unit.first, last: owner.last },
-            order: [...slots(rangeOf(closer, owner.last)), ...slots(rangeOf(unit.first, unit.last), shift)]
+            order: [...slots(lineNumbers(closer, owner.last)), ...slots(lineNumbers(unit.first, unit.last), shift)]
         };
     }
 
@@ -316,8 +324,8 @@ class Planner {
             return null;
         }
 
-        const own = rangeOf(unit.first, unit.last);
-        const swapWith = (first: number): Rearrangement => ({ region: { first, last: unit.last }, order: slots([...own, ...rangeOf(first, previous)]) });
+        const own = lineNumbers(unit.first, unit.last);
+        const swapWith = (first: number): Rearrangement => ({ region: { first, last: unit.last }, order: slots([...own, ...lineNumbers(first, previous)]) });
 
         if (isBlank(source.line(previous).text)) {
             return swapWith(previous);
@@ -338,7 +346,7 @@ class Planner {
 
             return {
                 region: { first: owner.first, last: unit.last },
-                order: [...slots(own, shift), ...slots(rangeOf(owner.first, previous))]
+                order: [...slots(own, shift), ...slots(lineNumbers(owner.first, previous))]
             };
         }
 
@@ -348,7 +356,11 @@ class Planner {
             return null;
         }
 
-        if (neighbor.first < previous && startsWithBrace(source, previous)) {
+        if (
+            neighbor.first < previous &&
+            startsWithBrace(source, previous) &&
+            this.isControlBlock(neighbor.code, source.context(textStart(source.line(previous))).bracket)
+        ) {
             const shift = this.indentOf(previous) + this.unitWidth - this.indentOf(unit.first);
 
             return { region: { first: previous, last: unit.last }, order: [...slots(own, shift), ...slots([previous])] };
@@ -365,7 +377,7 @@ class Planner {
             return null;
         }
 
-        const own = rangeOf(unit.first, unit.last);
+        const own = lineNumbers(unit.first, unit.last);
 
         if (isBlank(source.line(next).text)) {
             return { region: { first: unit.first, last: next }, order: slots([next, ...own]) };
@@ -377,7 +389,7 @@ class Planner {
 
         const last = this.deeperEnd(next);
 
-        return { region: { first: unit.first, last }, order: slots([...rangeOf(next, last), ...own]) };
+        return { region: { first: unit.first, last }, order: slots([...lineNumbers(next, last), ...own]) };
     }
 
     private indentedUp(unit: LineRange): Rearrangement | null {
@@ -388,7 +400,7 @@ class Planner {
             return null;
         }
 
-        const own = rangeOf(unit.first, unit.last);
+        const own = lineNumbers(unit.first, unit.last);
 
         if (isBlank(source.line(previous).text)) {
             return { region: { first: previous, last: unit.last }, order: slots([...own, previous]) };
@@ -410,7 +422,7 @@ class Planner {
             return null;
         }
 
-        return { region: { first, last: unit.last }, order: slots([...own, ...rangeOf(first, previous)]) };
+        return { region: { first, last: unit.last }, order: slots([...own, ...lineNumbers(first, previous)]) };
     }
 }
 
@@ -421,7 +433,7 @@ function shifted(text: string, shift: number, options: MoveStatementOptions): st
     }
 
     const indent = whitespaceOf(text);
-    const width = Math.max(0, visualWidth(indent, options.tabSize) + shift);
+    const width = Math.max(0, indentationColumn(indent, options.tabSize) + shift);
 
     return indentText(width, { tabSize: options.tabSize, insertSpaces: !options.unit.includes('\t') }) + text.slice(indent.length);
 }
@@ -470,12 +482,10 @@ function apply(source: EditSource, selections: readonly Selection[], moves: read
     const moved: Placed[][] = [];
     const lines: { from: number; to: number }[] = [];
 
-    const ordered = moves.toSorted((left, right) => left.region.first - right.region.first);
-
     // Where a region stands after the edits of the regions before it.
     let delta = 0;
 
-    for (const { region, order } of ordered) {
+    for (const { region, order } of moves) {
         const parts: string[] = [];
         const placed: Placed[] = [];
         let at = source.line(region.first).start + delta;
@@ -483,7 +493,7 @@ function apply(source: EditSource, selections: readonly Selection[], moves: read
         for (const [index, slot] of order.entries()) {
             const info = source.line(slot.line);
             const target = source.line(region.first + index);
-            const text = shifted(info.text, slot.shift, options);
+            const text = startsInString(source, slot.line) ? info.text : shifted(info.text, slot.shift, options);
             const ending = source.slice(target.end, target.next);
             parts.push(text, ending);
             placed.push({ line: slot.line, offset: at, length: text.length + ending.length, text: text.length, indent: whitespaceOf(text).length });
@@ -503,7 +513,7 @@ function apply(source: EditSource, selections: readonly Selection[], moves: read
 
     const mapPoint = (offset: number, keepWithLineAbove: boolean): number => {
         const line = source.lineAt(keepWithLineAbove ? offset - 1 : offset);
-        const index = ordered.findIndex(({ region }) => line >= region.first && line <= region.last);
+        const index = moves.findIndex(({ region }) => line >= region.first && line <= region.last);
 
         if (index < 0) {
             return mapOffset(offset, edits);
@@ -525,8 +535,7 @@ function apply(source: EditSource, selections: readonly Selection[], moves: read
     return {
         edits,
         selections: selections.map((selection) => {
-            const from = Math.min(selection.anchor, selection.head);
-            const to = Math.max(selection.anchor, selection.head);
+            const { from, to } = rangeOf(selection);
             const endsAtLineStart = to > from && source.line(source.lineAt(to)).start === to;
             const start = mapPoint(from, false);
             const end = mapPoint(to, endsAtLineStart);

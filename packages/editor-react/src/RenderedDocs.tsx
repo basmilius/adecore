@@ -2,7 +2,7 @@ import type { DocComment } from '@adecore/editor';
 import { memo, useSyncExternalStore, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { DOC_LINK_PREFIX, sectionsOf, type DocTagEntry, type ParsedDocComment } from './doc-comment-model.ts';
+import { DOC_LINK_PREFIX, LABELED_TAGS, sectionsOf, type DocTagEntry, type ParsedDocComment } from './doc-comment-model.ts';
 import type { EditorLanguage } from './editor-language.ts';
 import { markdownParts } from './hover-content.ts';
 import { Signature } from './HoverSections.tsx';
@@ -10,23 +10,6 @@ import { shikiLanguageOf } from './language-ids.ts';
 import { Markdown } from './Markdown.tsx';
 
 const LINK = /\[([^\]]*)\]\(#doc-link:[^)]*\)/g;
-
-const KNOWN = new Set([
-    'deprecated',
-    'template',
-    'param',
-    'property',
-    'type',
-    'var',
-    'return',
-    'yield',
-    'throws',
-    'see',
-    'example',
-    'since',
-    'version',
-    'author'
-]);
 
 function Code({ children, faint = false }: { children: string; faint?: boolean }) {
     return <code className={`font-mono text-code break-words ${faint ? 'text-text-faint' : 'text-text'}`}>{children}</code>;
@@ -143,7 +126,7 @@ function DocBlock({ language, comment, parsed, linkable }: DocBlockProps) {
                 <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5">
                     {shown.map((section, row) => [
                         <dt key={`${section.name}:label`} className={`col-start-1 font-medium text-text-muted ${row > 0 ? 'mt-1' : ''}`}>
-                            {KNOWN.has(section.name) ? t(`language.docs.tags.${section.name}`) : `${section.name}:`}
+                            {LABELED_TAGS.has(section.name) ? t(`language.docs.tags.${section.name}`) : `${section.name}:`}
                         </dt>,
                         ...section.tags.map((tag, index) => (
                             <TagRow key={`${section.name}:${index}`} tag={tag} language={highlighter} linkable={linkable} spaced={row > 0 && index === 0} />

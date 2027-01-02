@@ -1,12 +1,10 @@
-import type { ChatToolItem } from '@adecore/agent-contracts';
+import { clipText, type ChatToolItem } from '@adecore/agent-contracts';
 import type { CommandLook, CommandLookMatch, CommandLookSent, ToolLook } from '../../host/host';
 import type { Look } from '../../host/timeline-row';
 import { EMBEDDED_CODE_LIMIT, shellCommands, type EmbeddedCode, type ShellSimpleCommand, type ShellWord } from './embedded-code';
-import { matchToolLook } from './tool-looks';
+import { FOLD_LENGTH, matchToolLook } from './tool-looks';
 import { shellCommand } from './tools';
 
-// A folded value keeps this many characters of what it says.
-const FOLD_LENGTH = 40;
 // Rows redraw often and a thread holds many commands, so each is read once per set of looks.
 const CACHE_LIMIT = 300;
 
@@ -27,6 +25,8 @@ export interface LookRun {
     readonly group?: { key: string; sentence(count: number): string };
     /* What follows the label: the source from the detail word on, or the fields of an MCP call, with long values shortened. */
     readonly detail: string;
+    /* Where the lead of an MCP call ends in the detail, which stays in sight while its fields wait for a hover; 0 for a shell line. */
+    readonly leadEnd: number;
     /* Whether the detail is shell source, drawn in the colors of the code theme. */
     readonly shell: boolean;
     /* The values the match names a language for, as offsets into the detail. */
@@ -89,13 +89,13 @@ function foldedWord(source: string, word: ShellWord, fold: boolean): { text: str
     }
 
     if (body !== null && body.end - body.start > FOLD_LENGTH) {
-        const cut = body.start + FOLD_LENGTH;
+        const cut = body.start + clipText(text.slice(body.start, body.end), FOLD_LENGTH).length;
 
         return { text: `${text.slice(0, cut)}…${text.slice(body.end)}`, body: { start: body.start, end: cut + 1 } };
     }
 
     if (body === null && text.length > FOLD_LENGTH) {
-        return { text: `${text.slice(0, FOLD_LENGTH)}…`, body: null };
+        return { text: `${clipText(text, FOLD_LENGTH)}…`, body: null };
     }
 
     return { text, body };
@@ -169,7 +169,9 @@ function heredocTextOf(source: string, command: ShellSimpleCommand): string | nu
         return null;
     }
 
-    const text = source.slice(heredoc.body.start, heredoc.body.end);
+    const body = source.slice(heredoc.body.start, heredoc.body.end);
+    // `<<-` feeds the program each line without the tabs it starts with.
+    const text = source.startsWith('<<-', heredoc.start) ? body.replace(/^\t+/gm, '') : body;
     const quoted = /['"\\]/.test(source.slice(heredoc.start, heredoc.end));
 
     return quoted || !/[$`\\]/.test(text) ? text : null;
@@ -200,6 +202,7 @@ function read(command: string, looks: readonly CommandLook[]): CommandLookRun | 
         look: found.look,
         match: found.match,
         label: found.match.label,
+        leadEnd: 0,
         group: found.match.group,
         shell: true,
         ...detailOf(command, found.command, found.match),

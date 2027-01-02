@@ -1,7 +1,7 @@
 import { ContextMenu, Icon } from '@adecore/ui';
 import { Braces, Copy, Database, FileSpreadsheet, List, Table2, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { CopyFormat } from './copy-formats.ts';
+import type { CopyFormat } from '../selection-action.ts';
 
 const ICONS: Record<CopyFormat, LucideIcon> = { tsv: Table2, csv: FileSpreadsheet, json: Braces, sql: Database, list: List };
 

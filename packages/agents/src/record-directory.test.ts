@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeAtomic } from '@adecore/utils/fs';
@@ -172,4 +172,22 @@ test('a write a remove and a newer write overtook answers false, and the file ho
     await remove;
     await expect(fresh).resolves.toBe(true);
     expect(JSON.parse(await readFile(join(dir, recordFileName('task-1')), 'utf8'))).toEqual({ id: 'task-1', text: 'b' });
+});
+
+test('a record that cannot be read is named in the log and skipped, with the others loaded', async () => {
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+        await directory().write({ id: 'task-1', text: 'a' });
+        // Reading a folder as a file fails for every user, unlike a file without permissions.
+        await mkdir(join(dir, 'broken.json'));
+        const records = directory();
+        await records.load();
+
+        expect(records.all()).toEqual([{ id: 'task-1', text: 'a' }]);
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(logged.mock.calls[0]![0]).toContain(join(dir, 'broken.json'));
+    } finally {
+        logged.mockRestore();
+    }
 });

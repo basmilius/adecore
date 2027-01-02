@@ -5,7 +5,7 @@ import { EditorView, type DecorationSet, type WidgetType } from '@codemirror/vie
 import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
 import { chipDecorations } from './chips';
 import { composerEditorExtensions, markdownLanguage } from './editor';
-import { stateWith } from './image-draft.fixture.test';
+import { stateWith, upload } from './image-draft.fixture.test';
 
 function chipsOf(state: EditorState): string[] {
     const found: string[] = [];
@@ -80,7 +80,6 @@ describe('chipDecorations', () => {
 });
 
 describe('the pill of a picture', () => {
-    const upload = (name: string): ChatAttachmentUpload => ({ name, mime: 'image/png', data: 'AAAA' });
     const pill = (from: number, file: ChatAttachmentUpload): ImageRef => ({ from, to: from + IMAGE_PLACEHOLDER.length, key: uploadKey(file) });
 
     interface Drawn {
@@ -193,8 +192,8 @@ describe('the pill of a picture', () => {
 
     test('a file that is no picture is one atom over its own placeholder, under a count of its own', () => {
         const a = upload('a.png');
-        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
-        const txt: ChatAttachmentUpload = { name: 'notes.txt', mime: 'text/plain', data: 'AAAA' };
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const txt = upload('notes.txt', 'text/plain');
         const refs = [
             { from: 0, to: 6, key: uploadKey(txt) },
             { from: 7, to: 14, key: uploadKey(a) },
@@ -217,17 +216,12 @@ describe('the pill of a picture', () => {
     });
 
     test('a file in code reads as the label of a file', () => {
-        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const pdf = upload('spec.pdf', 'application/pdf');
         const state = stateOf('`[file]`', [pdf], [{ from: 1, to: 7, key: uploadKey(pdf) }]);
         const [drawn] = widgetsOf(state);
 
         expect((drawn!.widget as WidgetType & { label?: string }).label).toBe('[File #1]');
         expect(atomsOf(state)).toEqual([[1, 7]]);
-    });
-
-    test('typed text that reads like the placeholder of a file is no pill', () => {
-        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
-        expect(widgetsOf(stateOf('see [file]', [pdf], []))).toEqual([]);
     });
 
     test('no token reaches into it', () => {

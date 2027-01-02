@@ -28,16 +28,16 @@ function settings(tier: string | null): string {
     return line('event_msg', { type: 'thread_settings_applied', thread_settings: tier === null ? {} : { service_tier: tier } });
 }
 
-function header(model = 'gpt-6.1-sol', id = 'session-1'): string[] {
-    return [line('session_meta', { id, cwd: '/work/repo' }), line('turn_context', { model })];
+function header(model = 'gpt-6.1-sol'): string[] {
+    return [line('session_meta', { id: 'session-1', cwd: '/work/repo' }), line('turn_context', { model })];
 }
 
 function request(id = 'response-1', usage = counts(200, 100, 20), threadUsage?: ReturnType<typeof counts>): string {
     return line('token_usage_record', { response_id: id, usage, ...(threadUsage === undefined ? {} : { thread_token_usage: threadUsage }) }, 3);
 }
 
-function compacted(id = 'response-1'): string {
-    return line('compacted', { compaction_response_id: id }, 4);
+function compacted(): string {
+    return line('compacted', { compaction_response_id: 'response-1' }, 4);
 }
 
 async function workspace() {
@@ -60,15 +60,20 @@ async function workspace() {
 
     await writeFile(join(home, 'usage', 'prices.json'), JSON.stringify({ fetchedAt: Date.now(), document: { 'gpt-6.1-sol': price, 'gpt-5.6-luna': price } }));
 
-    const createService = () => new UsageService({ home, roots: [{ provider: 'codex', path: codex }], allowPriceFetch: false, knownProjects: async () => [] });
-
-    const summary = (service = createService()) => service.summary({ from: date, to: date, resolution: 'day', timeZone: 'Europe/Amsterdam' });
+    // A new service every time, so each summary starts from what the one before it left on disk.
+    const summary = () =>
+        new UsageService({ home, roots: [{ provider: 'codex', path: codex }], allowPriceFetch: false, knownProjects: async () => [] }).summary({
+            from: date,
+            to: date,
+            resolution: 'day',
+            timeZone: 'Europe/Amsterdam'
+        });
 
     const write = async (lines: string[], name = 'session.jsonl') => {
         await writeFile(join(codex, name), `${lines.join('\n')}\n`);
     };
 
-    return { home, codex, summary, createService, write };
+    return { home, codex, summary, write };
 }
 
 describe('Codex usage accounting', () => {

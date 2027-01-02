@@ -29,8 +29,11 @@ export interface ServiceManager {
      * keeps the definition it started from; true means that one differs from this one.
      */
     install(definition: string): boolean;
-    /* Starts the daemon from the definition on disk; nothing when it already runs. */
-    start(): void;
+    /*
+     * Starts the daemon from the definition on disk; nothing when it already runs. A promise only when
+     * an earlier stop still has to finish first, so await it.
+     */
+    start(): void | Promise<void>;
     /* Ends the running daemon and starts it from the definition on disk, which is how a new binary takes over. */
     restart(): Promise<void>;
     /* Ends the running daemon. The definition stays. */
@@ -57,8 +60,17 @@ function writeDefinition(files: ServiceFiles, path: string, definition: string):
     return previous;
 }
 
+function restoreDefinition(files: ServiceFiles, path: string, previous: string | null): void {
+    if (previous === null) {
+        files.remove(path);
+    } else {
+        files.write(path, previous);
+    }
+}
+
+/* Up to ten seconds, twice what launchd gives a job to exit before it kills it. */
 async function waitWhile(condition: () => boolean, sleep: (ms: number) => Promise<void>): Promise<void> {
-    for (let attempt = 0; attempt < 25 && condition(); attempt++) {
+    for (let attempt = 0; attempt < 50 && condition(); attempt++) {
         await sleep(200);
     }
 }
@@ -83,10 +95,29 @@ export function launchdManager(options: LaunchdOptions): ServiceManager {
 
     const launchctl = (...args: string[]): CommandResult => options.run('/bin/launchctl', args);
 
-    const isLoaded = (): boolean => launchctl('print', target).code === 0;
+    const jobState = (): 'gone' | 'loaded' | 'stopping' => {
+        const { code, stdout } = launchctl('print', target);
+
+        if (code !== 0) {
+            return 'gone';
+        }
+
+        // The state of a job after its bootout. launchctl promises no format here, so any other text counts as loaded.
+        return /^\s*state = SIG(?:TERM|KILL)ed$/m.test(stdout) ? 'stopping' : 'loaded';
+    };
+
+    const isLoaded = (): boolean => jobState() !== 'gone';
 
     const bootstrap = (): void => {
         expectSuccess(launchctl('bootstrap', domain, path), 'launchctl bootstrap');
+    };
+
+    const startFrom = (state: ReturnType<typeof jobState>): void => {
+        if (state === 'loaded') {
+            expectSuccess(launchctl('kickstart', target), 'launchctl kickstart');
+        } else {
+            bootstrap();
+        }
     };
 
     return {
@@ -102,13 +133,16 @@ export function launchdManager(options: LaunchdOptions): ServiceManager {
             return previous !== null && previous !== definition;
         },
         start() {
-            if (isLoaded()) {
-                expectSuccess(launchctl('kickstart', target), 'launchctl kickstart');
+            const state = jobState();
+
+            if (state !== 'stopping') {
+                startFrom(state);
 
                 return;
             }
 
-            bootstrap();
+            // A kickstart on a job that is stopping succeeds and starts nothing.
+            return waitWhile(() => jobState() === 'stopping', options.sleep).then(() => startFrom(jobState()));
         },
         async restart() {
             if (isLoaded()) {
@@ -155,10 +189,9 @@ export function systemdManager(options: SystemdOptions): ServiceManager {
         isInstalled: () => options.files.read(path) !== null,
         read: () => options.files.read(path),
         install(definition) {
-            const previous = options.files.read(path);
+            const previous = writeDefinition(options.files, path, definition);
 
             if (previous !== definition) {
-                options.files.write(path, definition);
                 reload();
             }
 
@@ -227,11 +260,12 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
     // Before `/End`, which leaves what the task's cmd.exe started running without a parent to find it by.
     const endTree = (): void => {
         const marker = scheduledTaskMarker(name).replace(/'/g, "''");
-        const scriptName = scheduledTaskScriptName(name);
+        // With the folder it is started from, or the script of another service whose name ends the same matches too.
+        const scriptPath = `.\\${scheduledTaskScriptName(name)}`;
 
         const script = [
             'Get-CimInstance Win32_Process -Filter "Name=\'cmd.exe\'"',
-            `Where-Object { $_.CommandLine -and ($_.CommandLine.Contains('${scriptName}') -or $_.CommandLine.Contains('${marker}')) }`,
+            `Where-Object { $_.CommandLine -and ($_.CommandLine.Contains('${scriptPath}') -or $_.CommandLine.Contains('${marker}')) }`,
             'ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }'
         ].join(' | ');
 
@@ -251,15 +285,23 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
         install(definition) {
             // cmd.exe appends to the log but makes no folder for it, and the task ends at once without one.
             options.files.makeDirectory(win32.dirname(options.service.logFile));
-            const previous = writeDefinition(options.files, path, definition);
             const script = scheduledTaskScript(definition);
 
             if (script !== null && options.files.read(script.path) !== script.text) {
                 options.files.write(script.path, script.text);
             }
 
+            const previous = writeDefinition(options.files, path, definition);
+
             if (previous !== definition || !exists()) {
-                expectSuccess(schtasks('/Create', '/TN', name, '/XML', path, '/F'), 'schtasks /Create');
+                const created = schtasks('/Create', '/TN', name, '/XML', path, '/F');
+
+                if (created.code !== 0) {
+                    // The copy stands for what is registered, so a next install sees that this one still has to be.
+                    restoreDefinition(options.files, path, previous);
+                }
+
+                expectSuccess(created, 'schtasks /Create');
             }
 
             return previous !== null && previous !== definition;
@@ -280,6 +322,8 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
             // schtasks ends no instance of a task that is disabled already.
             schtasks('/End', '/TN', name);
             schtasks('/Change', '/TN', name, '/DISABLE');
+            // The task can have started again, on its minute, between the end and the disable.
+            endTree();
         },
         uninstall() {
             schtasks('/Delete', '/TN', name, '/F');

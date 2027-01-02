@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { workflowAgentRef, type ChatInfo, type ChatItem, type ChatSubagentChangedEvent, type ChatSubagentItem } from '@adecore/agent-contracts';
+import { workflowAgentRef, type ChatItem, type ChatSubagentChangedEvent, type ChatSubagentItem } from '@adecore/agent-contracts';
 import type { ThreadItemsParams } from '../backends/threads.ts';
 import { FakeWatch } from '../testing/watch.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { claudeProjectSlug } from './claude-transcript.ts';
 import { SubagentReader, type SubagentChat } from './subagent-reader.ts';
 
@@ -19,24 +20,6 @@ let watch: FakeWatch;
 let told: Array<{ clientId: string; event: ChatSubagentChangedEvent }>;
 let chats: Map<string, SubagentChat>;
 let noted: Array<{ toolUseId: string; native: { agentId?: string; threadId?: string } }>;
-
-function info(chatId: string, provider: ChatInfo['provider'], agentSessionId: string | null): ChatInfo {
-    return {
-        chatId,
-        provider,
-        cwd: '/work/demo',
-        agentSessionId,
-        model: null,
-        selection: { model: 'm', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: 0, costUsd: 0, turns: 0 },
-        createdAt: 0
-    };
-}
 
 function row(toolUseId: string, patch: Partial<ChatSubagentItem> = {}): ChatSubagentItem {
     return {
@@ -64,7 +47,8 @@ function row(toolUseId: string, patch: Partial<ChatSubagentItem> = {}): ChatSuba
 function makeReader(listOnce?: (params: ThreadItemsParams) => Promise<unknown>, now: () => number = () => 0): SubagentReader {
     return new SubagentReader({
         chat: (chatId) => chats.get(chatId) ?? null,
-        claudeProjectsDir: projects,
+        chatInfo: async () => null,
+        claudeProjectsDirOf: () => projects,
         sourceOf: (chatInfo) => (chatInfo.provider === 'codex' ? 'codex-thread' : 'claude-transcript'),
         threadsOf: (chatInfo) => ({
             threads: {
@@ -81,11 +65,12 @@ function makeReader(listOnce?: (params: ThreadItemsParams) => Promise<unknown>, 
 
 function claudeChat(items: ChatItem[]): SubagentChat {
     return {
-        info: info('chat-1', 'claude', SESSION),
+        info: info({ chatId: 'chat-1', cwd: '/work/demo', agentSessionId: SESSION }),
         running: false,
         items: () => items,
         listThreadItems: () => null,
-        noteNative: (toolUseId, native) => noted.push({ toolUseId, native })
+        noteNative: (toolUseId, native) => noted.push({ toolUseId, native }),
+        runsSubagent: () => true
     };
 }
 
@@ -152,16 +137,28 @@ describe('a Claude subagent', () => {
     });
 
     test('a row a fork copied opens in the session of the chat it was forked from, one step per fork', async () => {
-        const original = info('chat-1', 'claude', SESSION);
-        const fork = { ...info('chat-fork', 'claude', 'fork-session'), forkOf: { chatId: 'chat-1', turnId: 'turn-1', at: 1 } };
-        const forkOfFork = { ...info('chat-fork-2', 'claude', 'fork-session-2'), forkOf: { chatId: 'chat-fork', turnId: 'turn-1', at: 2 } };
+        const original = info({ chatId: 'chat-1', cwd: '/work/demo', agentSessionId: SESSION });
+        const fork = info({
+            chatId: 'chat-fork',
+            cwd: '/work/demo',
+            agentSessionId: 'fork-session',
+            forkOf: { chatId: 'chat-1', turnId: 'turn-1', at: 1 }
+        });
+
+        const forkOfFork = info({
+            chatId: 'chat-fork-2',
+            cwd: '/work/demo',
+            agentSessionId: 'fork-session-2',
+            forkOf: { chatId: 'chat-fork', turnId: 'turn-1', at: 2 }
+        });
+
         const stored = new Map([original, fork].map((entry) => [entry.chatId, entry]));
         chats.set('chat-fork-2', { ...claudeChat([row(CHILD_CALL, { status: 'done' })]), info: forkOfFork });
 
         const reader = new SubagentReader({
             chat: (chatId) => chats.get(chatId) ?? null,
             chatInfo: async (chatId) => stored.get(chatId) ?? null,
-            claudeProjectsDir: projects,
+            claudeProjectsDirOf: () => projects,
             sourceOf: () => 'claude-transcript',
             threadsOf: () => undefined,
             notify: () => undefined,
@@ -234,6 +231,22 @@ describe('a Claude subagent', () => {
         expect(await reader.readAll('chat-1', CHILD_CALL)).toEqual(collected);
     });
 
+    test('two clients that read it at once each get every line once', async () => {
+        chats.set('chat-1', claudeChat([row(CHILD_CALL)]));
+        const reader = makeReader();
+        await reader.read('chat-1', CHILD_CALL);
+        await appendFile(
+            join(subagentsDir(), CHILD_FILE),
+            line({ type: 'assistant', uuid: 'late', message: { id: 'msg_late', role: 'assistant', content: [{ type: 'text', text: 'Late line' }] } })
+        );
+
+        const pages = await Promise.all([reader.read('chat-1', CHILD_CALL), reader.read('chat-1', CHILD_CALL)]);
+
+        for (const page of pages) {
+            expect(page.items.filter((item) => item.kind === 'assistant' && item.text === 'Late line')).toHaveLength(1);
+        }
+    });
+
     test('a client holding it hears once per burst of lines, and one watch serves every transcript in the folder', async () => {
         chats.set('chat-1', claudeChat([row(CHILD_CALL)]));
         const reader = makeReader();
@@ -261,7 +274,9 @@ describe('a Claude subagent', () => {
         expect(watcher.closed).toBe(false);
         reader.release('client-b', 'chat-1', CHILD_CALL);
         expect(watcher.closed).toBe(true);
-        expect(reader.holdCount).toBe(0);
+        // A hold left behind would take the next client in without watching again.
+        reader.hold('client-b', 'chat-1', CHILD_CALL);
+        expect(watch.openOn(subagentsDir())).toHaveLength(1);
     });
 
     // The folder of a run as Claude Code 2.1.282 writes it: a transcript and a meta per agent, and nothing naming a call.
@@ -325,7 +340,7 @@ describe('a Claude subagent', () => {
     test('a subagent the CLI wrote nothing for is refused, not failed', async () => {
         chats.set('chat-1', claudeChat([]));
         await expect(makeReader().read('chat-1', 'toolu_unknown')).rejects.toMatchObject({ code: 'subagent-not-found' });
-        chats.set('chat-2', { ...claudeChat([]), info: info('chat-2', 'claude', null) });
+        chats.set('chat-2', { ...claudeChat([]), info: info({ chatId: 'chat-2', cwd: '/work/demo', agentSessionId: null }) });
         await expect(makeReader().read('chat-2', CHILD_CALL)).rejects.toMatchObject({ code: 'subagent-not-found' });
         await expect(makeReader().read('chat-3', CHILD_CALL)).rejects.toMatchObject({ code: 'chat-not-found' });
     });
@@ -364,7 +379,7 @@ describe('a Codex subagent', () => {
     });
 
     const codexChat = (running: boolean, asked: ThreadItemsParams[] = []): SubagentChat => ({
-        info: info('chat-x', 'codex', 'parent-thread'),
+        info: info({ chatId: 'chat-x', provider: 'codex', cwd: '/work/demo', agentSessionId: 'parent-thread' }),
         running,
         items: () => [row('call-1', { native: { threadId: 'child-thread' } })],
         listThreadItems: (params) => {
@@ -376,7 +391,8 @@ describe('a Codex subagent', () => {
 
             return Promise.resolve(answer(params));
         },
-        noteNative: () => undefined
+        noteNative: () => undefined,
+        runsSubagent: () => true
     });
 
     test('reads through the running app-server, each item on its own, with a cursor of its own', async () => {
@@ -433,7 +449,8 @@ describe('a Codex subagent', () => {
         expect(told).toEqual([{ clientId: 'client-a', event: { chatId: 'chat-x', toolUseId: 'call-1' } }]);
 
         reader.releaseChat('chat-x');
-        expect(reader.holdCount).toBe(0);
         expect(watch.pending).toBe(0);
+        reader.hold('client-a', 'chat-x', 'call-1');
+        expect(watch.pending).toBe(1);
     });
 });

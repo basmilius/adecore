@@ -1,4 +1,13 @@
-import type { AgentKind, ChatApprovalItem, ChatBookmark, ChatHistoryResult, ChatQuestionItem, ChatUnknownItem, ChatVisual } from '@adecore/agent-contracts';
+import type {
+    AgentKind,
+    ChatApprovalItem,
+    ChatBookmark,
+    ChatHistoryResult,
+    ChatQuestionItem,
+    ChatToolItem,
+    ChatUnknownItem,
+    ChatVisual
+} from '@adecore/agent-contracts';
 import { appendToolOutput } from '@adecore/agent-contracts/text';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import { useContext } from 'react';
@@ -68,6 +77,10 @@ interface ChatsStore {
     apply(key: string, event: ChatThreadEvent): void;
     replay(key: string, events: readonly ChatThreadEvent[]): void;
     status(key: string, info: ChatThreadInfo): void;
+
+    /* Several statuses as one change, for the list a client asks for as it connects. */
+    statusList(rows: readonly (readonly [key: string, info: ChatThreadInfo])[]): void;
+
     bookmarks(key: string, bookmarks: ChatBookmark[]): void;
     visuals(key: string, visuals: ChatVisual[]): void;
     suggestion(key: string, suggestion: string | null): void;
@@ -274,6 +287,27 @@ function withStatus(store: StatusMaps, key: string, info: ChatThreadInfo): Statu
     return { statusByKey: { ...store.statusByKey, [key]: { info } }, activityByKey };
 }
 
+type StatusRows = StatusMaps & { byKey: ChatsById };
+
+/* The rows with the status of one chat written, or the same object when the chat already stood that way. */
+function statusWritten(rows: StatusRows, key: string, info: ChatThreadInfo): StatusRows {
+    const current = rows.byKey[key];
+
+    if (!current) {
+        return { byKey: { ...rows.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, ...withStatus(rows, key, info) };
+    }
+
+    // The commands come from the attach and its events; a status may come from a list that left them out.
+    const next = { ...info, slashCommands: current.info.slashCommands, skills: current.info.skills };
+
+    // An attached client already had this on `chat.event`; writing it again would redraw the thread.
+    if (sameInfo(current.info, next)) {
+        return rows;
+    }
+
+    return { byKey: { ...rows.byKey, [key]: { ...current, info: next } }, ...withStatus(rows, key, next) };
+}
+
 function without<T>(rows: Record<string, T>, matches: (key: string) => boolean): Record<string, T> {
     return Object.fromEntries(Object.entries(rows).filter(([key]) => !matches(key)));
 }
@@ -446,23 +480,10 @@ export const useChats = create<ChatsStore>((set) => ({
      * since a header, a list and the counters read the info and never the items.
      */
     status(key, info) {
-        set((s) => {
-            const current = s.byKey[key];
-
-            if (!current) {
-                return { byKey: { ...s.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, ...withStatus(s, key, info) };
-            }
-
-            // The commands come from the attach and its events; a status may come from a list that left them out.
-            const next = { ...info, slashCommands: current.info.slashCommands, skills: current.info.skills };
-
-            // An attached client already had this on `chat.event`; writing it again would redraw the thread.
-            if (sameInfo(current.info, next)) {
-                return s;
-            }
-
-            return { byKey: { ...s.byKey, [key]: { ...current, info: next } }, ...withStatus(s, key, next) };
-        });
+        set((s) => statusWritten(s, key, info));
+    },
+    statusList(rows) {
+        set((s) => rows.reduce<StatusRows>((written, [key, info]) => statusWritten(written, key, info), s));
     },
     bookmarks(key, bookmarks) {
         set((s) => withFields(s, key, { bookmarks }));
@@ -507,6 +528,7 @@ export function chatSink(keyOf: (chatId: string) => string): ChatSink {
         apply: (chatId, event) => useChats.getState().apply(keyOf(chatId), event),
         replay: (chatId, events) => useChats.getState().replay(keyOf(chatId), events),
         status: (chatId, info) => useChats.getState().status(keyOf(chatId), info),
+        statusList: (infos) => useChats.getState().statusList(infos.map((info) => [keyOf(info.chatId), info] as const)),
         bookmarks: (chatId, bookmarks) => useChats.getState().bookmarks(keyOf(chatId), bookmarks),
         visuals: (chatId, visuals) => useChats.getState().visuals(keyOf(chatId), visuals),
         suggestion: (chatId, suggestion) => useChats.getState().suggestion(keyOf(chatId), suggestion),
@@ -547,30 +569,9 @@ function joinedByStatus(
 }
 
 /*
- * The models the CLI of this provider reported running in the chats this client holds of the host.
+ * The models the CLI of a provider reported running in the chats this client holds of the host.
  * A model it ran is proof the CLI offers it, whatever the version says. Outside a scope there is none.
  */
-export function useReportedModels(provider: AgentKind): ReadonlySet<string> {
-    const scope = useContext(ChatScopeContext);
-    const owns = scope?.owns;
-
-    const select = joinedByStatus(owns, (statuses, owned) => {
-        const names = new Set<string>();
-
-        for (const [key, state] of Object.entries(statuses)) {
-            if (owned(key) && state.info.provider === provider && state.info.model !== null) {
-                names.add(state.info.model);
-            }
-        }
-
-        return names;
-    });
-
-    const joined = useChats(select);
-
-    return new Set(joined === '' ? [] : joined.split('\n'));
-}
-
 export function useReportedModelsByProvider(): (provider: AgentKind) => ReadonlySet<string> {
     const scope = useContext(ChatScopeContext);
     const owns = scope?.owns;
@@ -598,9 +599,17 @@ export function useReportedModelsByProvider(): (provider: AgentKind) => Readonly
     return (provider) => byProvider.get(provider) ?? new Set();
 }
 
-/* Whether a call still waits on the person's answer to an approval of it, when its clock is not running yet. */
-export function useAwaitsApproval(chatId: string, toolUseId: string): boolean {
-    return useChatRow(chatId, (row) => waitingRequestsOf(row).some((request) => request.kind === 'approval' && request.toolUseId === toolUseId));
+/* Whether one of these calls still waits on the person's answer to an approval of it, when its clock is not running yet. Never outside a chat. */
+export function useAwaitsApproval(chatId: string | undefined, tools: readonly ChatToolItem[]): boolean {
+    const key = useContext(ChatScopeContext)?.keyOf(chatId ?? '');
+
+    return useChats((s) => {
+        if (key === undefined || chatId === undefined || tools.length === 0) {
+            return false;
+        }
+
+        return waitingRequestsOf(s.byKey[key]).some((request) => request.kind === 'approval' && tools.some((tool) => tool.toolUseId === request.toolUseId));
+    });
 }
 
 /* The item as the thread holds it now, for a row derived from the structure, which a delta leaves alone. */

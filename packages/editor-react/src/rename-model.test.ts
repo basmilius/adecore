@@ -1,14 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { renameKindOf, renamePreviewOf, renameRowsOf, renameTargetOf, wordRangeAt } from './rename-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
+import { at, range } from './test-support.ts';
 
 describe('the word to rename', () => {
     test('is the identifier the caret is in or at the end of', () => {
@@ -70,6 +63,32 @@ describe('the rows of a rename preview', () => {
         expect(await renamePreviewOf(deleting, async () => text)).toEqual([
             { uri: 'file:///a.ts', rows: [{ line: 1, before: 'const weights = {};', after: 'const scores = {};' }] }
         ]);
+    });
+
+    test('reads a second entry for a file from the text the first one leaves', async () => {
+        const textDocument = { uri: 'file:///a.ts', version: null };
+        const top = { start: at(0, 0), end: at(0, 0) };
+
+        const shifting = {
+            documentChanges: [
+                { textDocument, edits: [{ range: top, newText: 'new\n' }] },
+                { textDocument, edits: [{ range: range(2, 0, 3), newText: 'bar' }] }
+            ]
+        };
+
+        expect((await renamePreviewOf(shifting, async () => 'one\nfoo\nthree'))[0]!.rows).toEqual([
+            { line: 1, before: 'one', after: 'new\none' },
+            { line: 3, before: 'foo', after: 'bar' }
+        ]);
+
+        const sameLine = {
+            documentChanges: [
+                { textDocument, edits: [{ range: range(0, 0, 3), newText: 'longer' }] },
+                { textDocument, edits: [{ range: range(0, 7, 10), newText: 'longer' }] }
+            ]
+        };
+
+        expect((await renamePreviewOf(sameLine, async () => 'foo(foo)'))[0]!.rows).toEqual([{ line: 1, before: 'foo(foo)', after: 'longer(longer)' }]);
     });
 });
 

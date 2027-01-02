@@ -36,6 +36,26 @@ const HUE_BY_COLOR: Record<string, string | null> = {
 
 const DEFAULT_GLYPH = 'default';
 
+/* The partials Seti means as a file name of their own. It writes these words in capitals, or lets a
+   later extension rule win over them (`mix`). The tree ignores case and looks for a partial before
+   an extension, so as partials they would take `mixins.scss` and `TodoList.tsx` from their type. */
+const WHOLE_NAMES: Record<string, readonly string[]> = {
+    mix: ['mix.exs', 'mix.lock'],
+    license: ['license', 'license-apache', 'license-mit'],
+    licence: ['licence'],
+    copying: ['copying'],
+    compiling: ['compiling'],
+    contributing: ['contributing'],
+    todo: ['todo']
+};
+
+/* A shaded ball, for the shader languages Seti has no glyph for. One path of `M`, `Q` and `L` like the
+   font's own, in a box of `MIN_BOX`. */
+const SHADER_GLYPH = 'shader';
+const SHADER_PATH =
+    'M660 360Q660 484 572 572Q484 660 360 660Q236 660 148 572Q60 484 60 360Q60 236 148 148Q236 60 360 60Q484 60 572 148Q660 236 660 360ZM510 310Q510 227 451 169Q393 110 310 110Q227 110 169 169Q110 227 110 310Q110 393 169 451Q227 510 310 510Q393 510 451 451Q510 393 510 310Z';
+const SHADER_EXTENSIONS = ['wgsl', 'wesl', 'glsl', 'vert', 'frag', 'comp', 'geom', 'tesc', 'tese', 'vsh', 'fsh', 'hlsl', 'fx', 'metal'];
+
 type Rule = { kind: 'set' | 'partial'; match: string; glyph: string; hue: string | null };
 
 async function fetchSource(path: string): Promise<Response> {
@@ -130,13 +150,27 @@ for (const rule of rules) {
     const id = symbolId(rule.glyph, rule.hue);
     pairs.set(id, { glyph: rule.glyph, hue: rule.hue });
 
+    const match = rule.match.toLowerCase();
+
     if (rule.kind === 'partial') {
-        byFileNameContains[rule.match.toLowerCase()] = id;
+        if (match in WHOLE_NAMES) {
+            for (const name of WHOLE_NAMES[match]) {
+                byFileName[name] = id;
+            }
+        } else {
+            byFileNameContains[match] = id;
+        }
     } else if (rule.match.startsWith('.')) {
         byFileExtension[rule.match.slice(1).toLowerCase()] = id;
     } else {
         byFileName[rule.match.toLowerCase()] = id;
     }
+}
+
+const shaderId = symbolId(SHADER_GLYPH, 'purple');
+
+for (const extension of SHADER_EXTENSIONS) {
+    byFileExtension[extension] ??= shaderId;
 }
 
 const glyphs = [...new Set([...pairs.values()].map((pair) => pair.glyph))].sort();
@@ -149,7 +183,10 @@ const sprite = [
     '<svg data-icon-sprite aria-hidden="true" width="0" height="0">',
     `<style>${hues.map((hue) => `use[href^="#seti-${hue}-"]{color:var(--file-icon-${hue})}`).join('')}</style>`,
     ...glyphs.map((glyph) => glyphSymbol(font, codePoints, glyph)),
-    ...[...pairs].map(([id, pair]) => `<symbol id="${id}" viewBox="0 0 16 16"><use href="#seti-glyph-${pair.glyph}"/></symbol>`),
+    `<symbol id="seti-glyph-${SHADER_GLYPH}" viewBox="0 0 ${MIN_BOX} ${MIN_BOX}"><path fill="currentColor" d="${SHADER_PATH}"/></symbol>`,
+    ...[...pairs, [shaderId, { glyph: SHADER_GLYPH }] as const].map(
+        ([id, pair]) => `<symbol id="${id}" viewBox="0 0 16 16"><use href="#seti-glyph-${pair.glyph}"/></symbol>`
+    ),
     '</svg>'
 ].join('');
 

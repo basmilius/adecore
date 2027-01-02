@@ -27,6 +27,19 @@ describe('referenceSuggestions', () => {
     });
 });
 
+describe('referenceSuggestions over output', () => {
+    const report: Referable = { id: 'report', name: 'Research report', kind: 'artifact', group: 'output' };
+
+    test('finds what the agents made by its name, after the canvas and the views', () => {
+        const referables = { items: [report, ...ITEMS], chatsOnly: false };
+        expect(referenceSuggestions(referables, 'research', [], 8).map((item) => item.id)).toEqual(['node-research', 'view-research', 'report']);
+    });
+
+    test('is not offered to a machine that takes only chats', () => {
+        expect(referenceSuggestions({ items: [report], chatsOnly: true }, '', [], 8)).toEqual([]);
+    });
+});
+
 describe('referenceSuggestions over projects', () => {
     test('stops at the limit per project, so a large project keeps no other out of the menu', () => {
         const current = { id: 'project-a', name: 'A', current: true };
@@ -39,6 +52,22 @@ describe('referenceSuggestions over projects', () => {
         ];
 
         expect(referenceSuggestions({ items, chatsOnly: false }, '', [], 1).map((item) => item.id)).toEqual(['a1', 'b1']);
+    });
+});
+
+describe('referenceSuggestions over the output of projects', () => {
+    test('keeps each project together, with its output last', () => {
+        const current = { id: 'project-a', name: 'A', current: true };
+        const other = { id: 'project-b', name: 'B' };
+
+        const items: Referable[] = [
+            { id: 'a-output', name: 'Report', kind: 'artifact', group: 'output', section: current },
+            { id: 'a-view', name: 'Planner', kind: 'chat', group: 'views', section: current },
+            { id: 'b-output', name: 'Audit', kind: 'artifact', group: 'output', section: other },
+            { id: 'b-view', name: 'Runner', kind: 'chat', group: 'views', section: other }
+        ];
+
+        expect(referenceSuggestions({ items, chatsOnly: false }, '', [], 8).map((item) => item.id)).toEqual(['a-view', 'a-output', 'b-view', 'b-output']);
     });
 });
 
@@ -99,6 +128,10 @@ describe('referenceSuggestions over a design', () => {
             ['shop', 0],
             ['cart', 1]
         ]);
+    });
+
+    test('a machine that takes only chats gets no canvas or design above them', () => {
+        expect(referenceSuggestions({ items, chatsOnly: true }, 'header', [], 8).map((item) => item.id)).toEqual(['header']);
     });
 
     test('the limit cuts from the end, so no chat stays without its design', () => {

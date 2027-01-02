@@ -1,5 +1,7 @@
+import { UI_COMPONENT_ALIASES } from './aliases.ts';
 import { safeKey, UiBudget, UiFailure } from './budget.ts';
-import { parseUiExpression, type UiExpression } from './expression.ts';
+import { isUiComponent } from './catalog.ts';
+import { parseUiExpression, type UiExpression, type UiValue } from './expression.ts';
 import type { UiDiagnostic } from './protocol.ts';
 import { rethrowBudget } from './rethrow.ts';
 
@@ -15,6 +17,10 @@ export interface UiSyntaxNode {
     complete: boolean;
     /* Set when a prop could not be read, so the node draws as its text even though its tag closed. */
     invalid?: boolean;
+    /* Props the compiler made itself and counted against the budget as it did, so they are not read as an expression again. */
+    values?: Record<string, UiValue>;
+    /* Set on a Sections the compiler put around loose Section tags. */
+    gathered?: boolean;
     start: number;
     end: number;
 }
@@ -30,12 +36,17 @@ const WARNING_CODES = new Set([
     'renamed_prop',
     'renamed_value',
     'renamed_component',
+    'gathered_component',
     'coerced_prop',
     'dropped_prop',
     'too_many_series',
     'too_many_children',
-    'unreadable_time'
+    'unreadable_time',
+    'unsettable_value'
 ]);
+
+// The most of a tag that is read to tell whether it is one; longer than any component name.
+const MAX_NAME = 128;
 
 // A number or a boolean written without quotes or braces, up to what ends a prop.
 const BARE_VALUE = /^(?:-?\d+(?:\.\d+)?|true|false)(?=[\s/>]|$)/;
@@ -84,7 +95,7 @@ class UiParser {
             const start = this.position;
 
             try {
-                if (this.source[this.position] === '<') {
+                if (this.source[this.position] === '<' && this.opensTag()) {
                     this.tag();
                 } else if (this.source[this.position] === '{') {
                     const body = this.balanced();
@@ -97,10 +108,14 @@ class UiParser {
 
                     this.append(node);
                 } else {
-                    while (this.position < this.source.length && !['<', '{'].includes(this.source[this.position])) {
+                    do {
                         this.position += 1;
                         this.budget.step();
-                    }
+                    } while (
+                        this.position < this.source.length &&
+                        this.source[this.position] !== '{' &&
+                        !(this.source[this.position] === '<' && this.opensTag())
+                    );
 
                     const value = this.source.slice(start, this.position);
 
@@ -161,24 +176,18 @@ class UiParser {
             this.position += declaration[0].length;
             const valueStart = this.position;
             let depth = 0;
-            let quote = '';
-            let escaped = false;
 
             while (this.position < this.source.length) {
                 this.budget.step();
                 const character = this.source[this.position];
 
-                if (quote) {
-                    if (escaped) {
-                        escaped = false;
-                    } else if (character === '\\') {
-                        escaped = true;
-                    } else if (character === quote) {
-                        quote = '';
-                    }
-                } else if (character === '"' || character === "'") {
-                    quote = character;
-                } else if (['[', '{', '('].includes(character)) {
+                if (character === '"' || character === "'") {
+                    this.quoted();
+
+                    continue;
+                }
+
+                if (['[', '{', '('].includes(character)) {
                     depth += 1;
                     this.budget.depth(depth);
                 } else if ([']', '}', ')'].includes(character)) {
@@ -207,6 +216,34 @@ class UiParser {
         }
     }
 
+    /*
+     * Whether the `<` here starts a tag. A comparison and the type argument in `Array<string>` are words:
+     * a name no component has, right behind another word or in lower case with nothing like a prop after
+     * it, that is never closed.
+     */
+    private opensTag(): boolean {
+        const rest = this.source.slice(this.position, this.position + MAX_NAME);
+        const match = /^<(\/?)([A-Za-z][A-Za-z\d]*)?/.exec(rest)!;
+        const [head, slash, name] = match;
+
+        if (name === undefined) {
+            return this.position + head.length === this.source.length && !this.final;
+        }
+
+        // More of the name may still arrive.
+        if ((this.position + head.length === this.source.length && !this.final) || isUiComponent(name) || Object.hasOwn(UI_COMPONENT_ALIASES, name)) {
+            return true;
+        }
+
+        if (slash !== '') {
+            return this.stack.some((node) => node.type === name);
+        }
+
+        const argument = /\w/.test(this.source[this.position - 1] ?? '') || (/^[a-z]/.test(name) && /^\s*[>,[|&.<)]/.test(rest.slice(head.length)));
+
+        return !argument || this.closingTag(name) !== null;
+    }
+
     private tag(): void {
         const start = this.position++;
         const closing = this.source[this.position] === '/';
@@ -230,7 +267,7 @@ class UiParser {
         if (closing) {
             this.whitespace();
 
-            if (!this.finish('>')) {
+            if (!this.closeBracket()) {
                 return;
             }
 
@@ -272,14 +309,14 @@ class UiParser {
 
                 if (node.type === 'CodeBlock') {
                     const contentStart = this.position;
-                    const close = this.source.indexOf('</CodeBlock>', contentStart);
-                    this.position = close === -1 ? this.source.length : close;
+                    const close = this.closingTag('CodeBlock');
+                    this.position = close?.index ?? this.source.length;
                     const text = this.node('$text', contentStart);
                     text.text = this.source.slice(contentStart, this.position);
                     node.children.push(text);
 
-                    if (close !== -1) {
-                        this.position += '</CodeBlock>'.length;
+                    if (close) {
+                        this.position += close[0].length;
                         node.complete = true;
                     } else if (this.final) {
                         this.diagnose(new UiFailure('unclosed_tag', 'The CodeBlock tag is not closed.'), start, node.id);
@@ -291,7 +328,7 @@ class UiParser {
                 }
 
                 // A tag that lost a prop and has no closing tag anywhere after it was meant to close itself.
-                if (node.invalid && this.final && !this.closesLater(node.type)) {
+                if (node.invalid && this.final && !this.closingTag(node.type)) {
                     node.complete = true;
                     node.end = this.position;
 
@@ -347,11 +384,7 @@ class UiParser {
 
         if (this.source[this.position] !== '=') {
             // A bare name is true, as in JSX.
-            if (Object.hasOwn(node.props, name)) {
-                throw new UiFailure('duplicate_prop', `Duplicate prop ${name}.`);
-            }
-
-            node.props[name] = parseUiExpression('true', this.budget);
+            this.assign(node, name, 'true');
 
             return true;
         }
@@ -378,12 +411,8 @@ class UiParser {
                     return false;
                 }
 
-                if (Object.hasOwn(node.props, name)) {
-                    throw new UiFailure('duplicate_prop', `Duplicate prop ${name}.`);
-                }
-
+                this.assign(node, name, bare[0]);
                 this.position += bare[0].length;
-                node.props[name] = parseUiExpression(bare[0], this.budget);
 
                 return true;
             }
@@ -396,24 +425,8 @@ class UiParser {
                 throw new UiFailure('invalid_prop', `Write ${name}="text", or ${name}={value} for a number, a boolean, a list or an expression.`);
             }
 
-            const valueStart = this.position++;
-            let escaped = false;
-            let closed = false;
-
-            while (this.position < this.source.length) {
-                this.budget.step();
-                const character = this.source[this.position++];
-
-                if (escaped) {
-                    escaped = false;
-                } else if (character === '\\') {
-                    escaped = true;
-                } else if (character === quote) {
-                    closed = true;
-
-                    break;
-                }
-            }
+            const valueStart = this.position;
+            const { closed, escaped } = this.quoted();
 
             if (!closed && !this.final) {
                 value = this.source.slice(valueStart, this.position);
@@ -436,33 +449,34 @@ class UiParser {
             value = this.source.slice(valueStart, this.position);
         }
 
+        this.assign(node, name, value);
+
+        return true;
+    }
+
+    private assign(node: UiSyntaxNode, name: string, value: string): void {
         if (Object.hasOwn(node.props, name)) {
             throw new UiFailure('duplicate_prop', `Duplicate prop ${name}.`);
         }
 
         node.props[name] = parseUiExpression(value, this.budget);
-
-        return true;
     }
 
     /* Skips a prop that could not be read, up to the next space or the end of its tag, so only that prop is lost. */
     private skipToken(): void {
-        let quote = '';
         let depth = 0;
 
         while (this.position < this.source.length) {
             this.budget.step();
             const character = this.source[this.position];
 
-            if (quote) {
-                if (character === '\\') {
-                    this.position += 1;
-                } else if (character === quote) {
-                    quote = '';
-                }
-            } else if (character === '"' || character === "'") {
-                quote = character;
-            } else if (character === '{') {
+            if (character === '"' || character === "'") {
+                this.quoted();
+
+                continue;
+            }
+
+            if (character === '{') {
                 depth += 1;
             } else if (character === '}') {
                 depth = Math.max(0, depth - 1);
@@ -477,24 +491,20 @@ class UiParser {
     private balanced(): { value: string; complete: boolean } {
         const start = ++this.position;
         let depth = 1;
-        let quote = '';
-        let escaped = false;
 
         while (this.position < this.source.length) {
             this.budget.step();
-            const character = this.source[this.position++];
+            const character = this.source[this.position];
 
-            if (quote) {
-                if (escaped) {
-                    escaped = false;
-                } else if (character === '\\') {
-                    escaped = true;
-                } else if (character === quote) {
-                    quote = '';
-                }
-            } else if (character === '"' || character === "'") {
-                quote = character;
-            } else if (character === '{') {
+            if (character === '"' || character === "'") {
+                this.quoted();
+
+                continue;
+            }
+
+            this.position += 1;
+
+            if (character === '{') {
                 depth += 1;
                 this.budget.depth(depth);
             } else if (character === '}' && --depth === 0) {
@@ -509,12 +519,33 @@ class UiParser {
         return { value: this.source.slice(start), complete: false };
     }
 
-    /* Whether a closing tag for this type follows, written the way `tag` accepts one: whitespace may stand before its `>`. */
-    private closesLater(type: string): boolean {
+    /* Reads the string whose quote is next, past its closing quote or to the end of the source. */
+    private quoted(): { closed: boolean; escaped: boolean } {
+        const quote = this.source[this.position++];
+        let escaped = false;
+
+        while (this.position < this.source.length) {
+            this.budget.step();
+            const character = this.source[this.position++];
+
+            if (escaped) {
+                escaped = false;
+            } else if (character === '\\') {
+                escaped = true;
+            } else if (character === quote) {
+                return { closed: true, escaped };
+            }
+        }
+
+        return { closed: false, escaped };
+    }
+
+    /* The next closing tag for this type, written the way `tag` accepts one: whitespace may stand before its `>`. */
+    private closingTag(type: string): RegExpExecArray | null {
         const closing = new RegExp(`</${type}\\s*>`, 'g');
         closing.lastIndex = this.position;
 
-        return closing.test(this.source);
+        return closing.exec(this.source);
     }
 
     private whitespace(): void {
@@ -524,13 +555,13 @@ class UiParser {
         }
     }
 
-    private finish(value: string): boolean {
-        if (this.source[this.position] !== value) {
+    private closeBracket(): boolean {
+        if (this.source[this.position] !== '>') {
             if (!this.final && this.position === this.source.length) {
                 return false;
             }
 
-            throw new UiFailure('invalid_syntax', `Expected ${value}.`);
+            throw new UiFailure('invalid_syntax', 'Expected >.');
         }
 
         this.position += 1;

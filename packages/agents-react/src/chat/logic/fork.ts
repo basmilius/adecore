@@ -1,4 +1,4 @@
-import type { AgentKind, ChatForkPayload, ModelSelection, ProviderInfo } from '@adecore/agent-contracts';
+import { clipText, type AgentKind, type ChatForkPayload, type ModelSelection, type ProviderInfo } from '@adecore/agent-contracts';
 import i18next from 'i18next';
 import type { ChatThreadInfo, ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { TimelineRow } from '../../host/timeline-row';
@@ -11,6 +11,27 @@ interface HostProviders {
 /* Whether a CLI keeps a conversation the host can fork, and go on with in a fork: its `fork` capability. */
 export function canForkWith(provider: Pick<ProviderInfo, 'capabilities'>): boolean {
     return provider.capabilities.fork === true;
+}
+
+type ForkSource = Pick<ChatThreadInfo, 'provider' | 'agentSessionId'>;
+
+/*
+ * The providers a fork can go on with. The chat's own is among them only when it can fork, and with `source` only
+ * when it has a conversation there; on any other one the fork reads the conversation as text.
+ */
+export function forkTargets(providers: readonly ProviderInfo[], source?: ForkSource): ProviderInfo[] {
+    return providers.filter(
+        (entry) => entry.installed && entry.capabilities.chat && canForkWith(entry) && (source?.agentSessionId !== null || entry.kind !== source.provider)
+    );
+}
+
+/* What keeps the conversation of a chat from going on in a fork, whatever its turns do; null when nothing does. */
+export function conversationRefusal(source: ForkSource, providers: readonly ProviderInfo[]): string | null {
+    if (forkTargets(providers, source).length > 0) {
+        return null;
+    }
+
+    return i18next.t(forkTargets(providers).length > 0 ? 'agent-chat:fork.refusal.noConversation' : 'agent-chat:fork.refusal.cliCannotFork');
 }
 
 /* Where a fork goes on after, as the dialog words it. */
@@ -47,14 +68,10 @@ export function forkRefusal(info: ChatThreadInfo | null, turn: ChatThreadItem | 
         return i18next.t('agent-chat:fork.refusal.agentsLoading');
     }
 
-    const provider = host.providers.find((entry) => entry.kind === info.provider);
+    const refusal = conversationRefusal(info, host.providers);
 
-    if (provider === undefined || !canForkWith(provider)) {
-        return i18next.t('agent-chat:fork.refusal.cliCannotFork');
-    }
-
-    if (info.agentSessionId === null) {
-        return i18next.t('agent-chat:fork.refusal.noConversation');
+    if (refusal !== null) {
+        return refusal;
     }
 
     if (turn.state === 'running' || info.activeTurnId !== null) {
@@ -138,7 +155,7 @@ export function forkPointLabel(point: ForkPoint, maxPrompt = 60): string {
         return where;
     }
 
-    const prompt = point.prompt.length > maxPrompt ? `${point.prompt.slice(0, maxPrompt - 1)}…` : point.prompt;
+    const prompt = point.prompt.length > maxPrompt ? `${clipText(point.prompt, maxPrompt - 1)}…` : point.prompt;
 
     return i18next.t('agent-chat:fork.point.about', { where, prompt });
 }
@@ -149,13 +166,17 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'turn-start':
         case 'turn-fold':
             return row.turn.id;
+        case 'working':
         case 'changed-files':
         case 'forks':
             return row.turnId;
         case 'work':
         case 'work-live':
         case 'workflow':
+        case 'todos':
             return row.tool.turnId;
+        case 'work-card':
+            return row.items[0]?.turnId ?? null;
         case 'work-group':
             return row.tools[0]?.turnId ?? null;
         case 'visual':
@@ -163,7 +184,6 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'user':
         case 'assistant':
         case 'thinking':
-        case 'live-thought':
         case 'subagent':
         case 'approval':
         case 'question':
@@ -196,6 +216,12 @@ export interface ForkCliChoice {
     account?: string;
 }
 
+function sameSelection(left: ModelSelection, right: ModelSelection): boolean {
+    const ids = new Set([...Object.keys(left.options), ...Object.keys(right.options)]);
+
+    return left.model === right.model && [...ids].every((id) => left.options[id] === right.options[id]);
+}
+
 export function forkPayload(input: {
     chatId: string;
     turnId: string;
@@ -206,7 +232,7 @@ export function forkPayload(input: {
 }): ChatForkPayload {
     const { cli, worktree } = input;
     const provider = cli !== undefined && cli.chosen.provider !== cli.original.provider ? cli.chosen.provider : null;
-    const selection = cli !== undefined && (provider !== null || cli.chosen.selection.model !== cli.original.selection.model) ? cli.chosen.selection : null;
+    const selection = cli !== undefined && (provider !== null || !sameSelection(cli.chosen.selection, cli.original.selection)) ? cli.chosen.selection : null;
     const account = cli?.chosen.account !== undefined && (provider !== null || cli.chosen.account !== cli.original.account) ? cli.chosen.account : null;
 
     return {

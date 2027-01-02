@@ -25,11 +25,7 @@ export type TreeRootProps = useRender.ComponentProps<'div'> & {
 export function TreeRoot({ overflow = 'truncate', render, className, ref, children, ...props }: TreeRootProps) {
     const { attach, bar } = useTreeShift(TREE_ROWS);
     const scrolls = overflow === 'scroll';
-
-    const rootRef = (node: HTMLDivElement | null) => {
-        attach(scrolls ? node : null);
-        mergeRefs<HTMLDivElement>(ref)(node);
-    };
+    const rootRef = (node: HTMLDivElement | null) => mergeRefs<HTMLDivElement>(scrolls ? attach : undefined, ref)(node);
 
     return useRender({
         render,

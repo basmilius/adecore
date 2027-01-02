@@ -22,7 +22,7 @@ function unchanged(diff: TableDiff): boolean {
 }
 
 export function alterTableSql(dialect: Dialect, schema: string, structure: TableStructure, draft: TableDraft): string[] {
-    const original = draftOf(structure);
+    const original = draftOf(dialect, structure);
     const diff = diffOf(dialect, original, draft);
 
     if (unchanged(diff)) {

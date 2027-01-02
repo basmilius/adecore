@@ -6,7 +6,7 @@ export interface PageKey {
 }
 
 /* How long after the page had a key the menu may still be answering it: the page's round trip, with room for a busy one. */
-export const PAGE_KEY_MS = 1000;
+const PAGE_KEY_MS = 1000;
 
 /*
  * Whether a menu item that Electron says its accelerator fired answers a key the page already had.
@@ -17,15 +17,21 @@ export function createPageKeys(now: () => number = Date.now) {
     // One entry per key, so a held key that repeats before the menu answers the first still answers each.
     let seen: number[] = [];
 
+    const forgetOld = (): void => {
+        const since = now() - PAGE_KEY_MS;
+        seen = seen.filter((at) => at >= since);
+    };
+
     return {
         saw: (key: PageKey): void => {
             if (key.type === 'keyDown' && (key.meta || key.control)) {
+                // Off macOS no menu item takes a key, so nothing else would drop these.
+                forgetOld();
                 seen.push(now());
             }
         },
         take: (): boolean => {
-            const since = now() - PAGE_KEY_MS;
-            seen = seen.filter((at) => at >= since);
+            forgetOld();
 
             return seen.shift() !== undefined;
         }

@@ -53,6 +53,16 @@ describe('finding documentation comments', () => {
         expect(comment!.body).toBe('Example:\n    code();');
     });
 
+    test('keeps the emphasis that ends right before the closer', () => {
+        expect(findDocComments('/** Returns **nothing** */', 'typescript')[0]!.body).toBe('Returns **nothing**');
+        expect(findDocComments('/**\n * Returns\n * **nothing** **/', 'typescript')[0]!.body).toBe('Returns\n**nothing**');
+    });
+
+    test('reads a heredoc opener in a PHP comment as text', () => {
+        const text = '<?php\n// see <<<EOT\n/** One. see <<<EOT\n */\nfunction a() {}\n/** Two. */\nfunction b() {}';
+        expect(findDocComments(text, 'php').map((comment) => comment.body)).toEqual(['One. see <<<EOT', 'Two.']);
+    });
+
     test('in a Vue file only the script has documentation comments', () => {
         const text = ['<template>', '  <div />', '</template>', '<script setup lang="ts">', DOC, 'let a = 1;', '</script>', '<style>', DOC, '</style>'].join(
             '\n'

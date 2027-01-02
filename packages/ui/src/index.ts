@@ -85,7 +85,7 @@ export { ListRow, type ListRowProps } from './ListRow.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { MiddleTruncate, type MiddleTruncateProps } from './MiddleTruncate.tsx';
 export { PanelEmpty, type PanelEmptyProps } from './PanelEmpty.tsx';
-export { PanelHeader, type PanelHeaderProps } from './PanelHeader.tsx';
+export { PanelHeader, type PanelHeaderProps, type PanelHeaderVariant } from './PanelHeader.tsx';
 export { Pill, type PillProps } from './Pill.tsx';
 export { PromptDialog, type PromptDialogProps } from './PromptDialog.tsx';
 export { RelativeTime, type RelativeTimeProps } from './RelativeTime.tsx';
@@ -130,6 +130,7 @@ export { FILE_TREE_ICONS, setFileIconOverride } from './file-icon.ts';
 export { cameThroughPortal, isInFloatingLayer } from './floating.ts';
 export { LoadedComponent, lazyDialog, lazyNamed, onLazyOpenError } from './lazy.tsx';
 export type { LazyComponent } from './lazy.tsx';
+export { renewFailedOpens } from './lazy-failures.ts';
 export { LazyBoundary } from './LazyBoundary.tsx';
 export type { LazyBoundaryProps } from './LazyBoundary.tsx';
 export { UI_NAMESPACE, UI_RESOURCES } from './locales.ts';
@@ -149,6 +150,7 @@ export { PointerDragLayer } from './PointerDragLayer.tsx';
 export { isApplePlatform, setApplePlatform, type ApplePlatformSource } from './platform.ts';
 export { prefetcher, type Loader, type WhenIdle } from './prefetch.ts';
 export { tintStyle } from './tint.ts';
+export { markScrollFade } from './scroll-fade.ts';
 export { selectAllWithin, selectionWithin } from './selection.ts';
 export { setWindowControlsSource, useWindowControlsInset, type WindowControlsSource } from './window-controls.ts';
 export {
@@ -164,6 +166,8 @@ export {
     type KeyLike,
     type Shortcut
 } from './shortcut.ts';
+
+export { createThemeStore, type ThemePreference, type ThemeStore, type ThemeStoreHook, type ThemeStoreOptions } from './theme-store.ts';
 
 export {
     ERROR_MS,
@@ -183,6 +187,15 @@ export {
 } from './toast-store.ts';
 
 export { useAsyncAction, type AsyncAction } from './useAsyncAction.ts';
+export {
+    createCameraWheel,
+    type CameraWheel,
+    type CameraWheelOptions,
+    type PanZoomCamera,
+    type SurfacePoint,
+    type WheelInput
+} from './camera-wheel/camera-wheel.ts';
+export { useCameraWheel } from './camera-wheel/use-camera-wheel.ts';
 export { clampColumnSize, useColumnResize, type ColumnEdge, type ColumnResize, type ColumnResizeOptions } from './useColumnResize.ts';
 export { useContentSize, type ContentSize } from './useContentSize.ts';
 export { useMeasuredWidth } from './useMeasuredWidth.ts';

@@ -37,6 +37,7 @@ A reference page lists every name a package exports, types included, with the mo
 | Service | [Options and exports](/service/reference) |
 | Database | [Exports](/database/reference) |
 | Utils | [Exports](/utils/reference) |
+| Development scripts | [Exports](/dev/reference) |
 
 ## Canvas
 

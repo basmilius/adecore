@@ -1,59 +1,29 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentKind, RuntimeMode } from '@adecore/agent-contracts';
+import type { AgentKind } from '@adecore/agent-contracts';
 import antigravityQuota from '../chat/fixtures/antigravity-1.4.1-quota.json';
 import grokLimits from '../chat/fixtures/grok-1.0.62-limits.json';
+import { run, turn } from '../testing/acp-backend.fixture.test.ts';
 import { fakeAcpCapture, type AcpCapture } from '../testing/fake-acp-capture.ts';
-import { inProcess } from '../testing/fake-cli.ts';
-import { createAcpBackend } from './acp-backend.ts';
 import { AcpProtocol, acpStopWords, quotaResetOf } from './acp-protocol.ts';
 import type { BackendEvent } from './backend.ts';
 
 const NOW = Date.UTC(2026, 9, 21, 12, 0, 0);
 const HOUR = 3_600_000;
 
-async function turnOf(capture: AcpCapture, runtimeMode: RuntimeMode = 'supervised', kind?: AgentKind): Promise<BackendEvent[]> {
-    const events: BackendEvent[] = [];
-
-    let settle: () => void = () => {};
-
-    const done = new Promise<void>((resolve) => {
-        settle = resolve;
-    });
-
-    const fake = inProcess(fakeAcpCapture(capture));
-
-    const backend = createAcpBackend({ name: 'Agent', ...(kind === undefined ? {} : { kind }) })(
-        {
-            command: ['agent'],
-            cwd: '/tmp',
-            env: {},
-            selection: { model: 'default', options: {} },
-            modelName: 'Default',
-            runtimeMode,
-            resume: null,
-            generation: 1,
-            now: () => NOW,
-            instructions: null,
-            resumeNote: null,
-            spawn: fake.spawn
-        },
-        {
-            onEvent: (event) => {
-                events.push(event);
-
-                if (event.type === 'turn.done') {
-                    settle();
-                }
-            }
-        }
+async function turnOf(capture: AcpCapture, kind?: AgentKind): Promise<BackendEvent[]> {
+    const fake = run(
+        {},
+        { selection: { model: 'default', options: {} }, modelName: 'Default', now: () => NOW },
+        { name: 'Agent', ...(kind === undefined ? {} : { kind }) },
+        fakeAcpCapture(capture)
     );
 
-    await backend.start();
-    backend.sendTurn({ promptId: 'prompt-1', text: 'Go on.', preamble: null, attachments: [], mentions: [], skills: [] });
-    await done;
-    await backend.dispose();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('1'));
+    await fake.next('turn.done');
+    await fake.backend.dispose();
 
-    return events;
+    return fake.events;
 }
 
 function turnDone(events: BackendEvent[]): Extract<BackendEvent, { type: 'turn.done' }> {
@@ -63,7 +33,7 @@ function turnDone(events: BackendEvent[]): Extract<BackendEvent, { type: 'turn.d
 describe('Grok 1.0.62', () => {
     const failing = (error: unknown): AcpCapture => ({ ...grokLimits, promptError: error });
 
-    const grokTurn = (capture: AcpCapture) => turnOf(capture, 'supervised', 'grok');
+    const grokTurn = (capture: AcpCapture) => turnOf(capture, 'grok');
 
     test('ends a turn the free tier ran out on as a usage limit, with no reset since Grok names none', async () => {
         const done = turnDone(await grokTurn(failing(grokLimits.errors.freeUsage)));

@@ -51,7 +51,7 @@ export function Sparkline({ values, kind = 'line', label, tone = 'accent', forma
                 aria-label={text}
                 tabIndex={0}
                 className={clsx('focus-ring block shrink-0 overflow-visible rounded-xs', className)}
-                style={{ color: colorOf(tone)! }}
+                style={{ color: colorOf(tone) }}
             >
                 {kind === 'bars'
                     ? sparkColumns(values, width, height).map((column) => (

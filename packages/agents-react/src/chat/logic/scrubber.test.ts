@@ -6,6 +6,7 @@ import {
     layoutTicks,
     messageAt,
     messagesInView,
+    rowOfTick,
     slotInView,
     slotOf,
     stepMessage,
@@ -52,7 +53,7 @@ describe('ticksOf', () => {
         ]);
 
         expect(ticks.every((tick) => rows[tick.rowIndex]!.id === tick.id)).toBe(true);
-        expect(ticks[1]!.text).toBe('Woken by 2 tasks');
+        expect(ticks[1]!.text).toBe('Continued, 2 tasks are done');
     });
 
     test('a wake by a message is a place to return to as much as a wake by a task', () => {
@@ -73,7 +74,107 @@ describe('ticksOf', () => {
         ];
 
         const ticks = ticksOf(deriveTimelineRows(woken, options));
-        expect(ticks.map((tick) => [tick.id, tick.kind, tick.text])).toEqual([['start-t5', 'wake', 'Woken by a message: Message from Lexer']]);
+        expect(ticks.map((tick) => [tick.id, tick.kind, tick.text])).toEqual([['start-t5', 'wake', 'Continued after a message']]);
+    });
+
+    test('a wake whose turn stands under its messages lands on the first of them, and any other on its own line', () => {
+        const message = (id: string, from: string) => ({
+            id,
+            kind: 'note' as const,
+            createdAt: 8500,
+            turnId: null,
+            level: 'info' as const,
+            text: id,
+            message: { from, name: from, text: id }
+        });
+
+        const woken = {
+            id: 't5',
+            kind: 'turn' as const,
+            createdAt: 9000,
+            turnId: 't5',
+            state: 'done' as const,
+            endedAt: 10000,
+            costUsd: 0,
+            origin: 'agent' as const,
+            messageFrom: ['chat-2', 'chat-3']
+        };
+
+        const held = [...thread, message('n1', 'chat-2'), message('n2', 'chat-3'), woken] as ChatThreadItem[];
+        const rows = deriveTimelineRows(held, options);
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const order = held.map((item) => item.id);
+        const [tick] = ticksOf([], new Map(), [woken]);
+
+        expect(rows[rowOfTick(rows, tick!.id, items, order)]?.id).toBe('n1');
+        expect(rows[rowOfTick(rows, 'start-t2', items, order)]?.id).toBe('start-t2');
+        expect(rowOfTick(rows, 'start-t9', items, order)).toBe(-1);
+        expect(rowOfTick([], 'u1')).toBe(-1);
+    });
+
+    test('a jump to an item another row draws lands on that row', () => {
+        const call = (id: string, name: string, input: Record<string, unknown> = {}): ChatThreadItem => ({
+            id,
+            kind: 'tool',
+            createdAt: 1,
+            turnId: 't1',
+            toolUseId: id,
+            name,
+            input,
+            state: 'done',
+            output: '',
+            parentToolUseId: null
+        });
+
+        const todos = (id: string, status: string): ChatThreadItem => call(id, 'TodoWrite', { todos: [{ content: 'Build', status }] });
+
+        const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: { takes: () => true, Card: () => null } }];
+
+        const held = [
+            todos('todo-1', 'pending'),
+            call('card-a', 'mcp__orbit__state'),
+            call('card-b', 'mcp__orbit__act'),
+            call('group-a', 'Bash'),
+            call('group-b', 'Bash'),
+            todos('todo-2', 'in_progress')
+        ];
+
+        const rows = deriveTimelineRows(held, { ...options, activeTurnId: 't1', toolLooks: looks });
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const order = held.map((item) => item.id);
+        const landing = (id: string) => rows[rowOfTick(rows, id, items, order)]?.id;
+
+        expect(landing('card-b')).toBe('card-card-a');
+        expect(landing('group-b')).toBe('group-group-a');
+        expect(landing('todo-2')).toBe('todo-1');
+        expect(landing('gone')).toBeUndefined();
+
+        const gathering = [{ ...looks[0]!, runCard: { ...looks[0]!.runCard, gathers: true } }];
+        const gathered = [call('card-a', 'mcp__orbit__state'), call('group-a', 'Bash'), call('group-b', 'Bash'), call('card-b', 'mcp__orbit__act')];
+        expect(rowOfTick(deriveTimelineRows(gathered, { ...options, activeTurnId: 't1', toolLooks: gathering }), 'group-b')).toBe(1);
+    });
+
+    test('a jump to an update of a to-do list outside a turn lands on the list of its own run', () => {
+        const todos = (id: string): ChatThreadItem => ({
+            id,
+            kind: 'tool',
+            createdAt: 1,
+            turnId: null,
+            toolUseId: id,
+            name: 'TodoWrite',
+            input: { todos: [{ content: 'Build', status: 'pending' }] },
+            state: 'done',
+            output: '',
+            parentToolUseId: null
+        });
+
+        const held = [todos('first-1'), todos('first-2'), ...thread.slice(0, 3), todos('second-1'), todos('second-2')];
+        const rows = deriveTimelineRows(held, options);
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const order = held.map((item) => item.id);
+
+        expect(rows[rowOfTick(rows, 'first-2', items, order)]?.id).toBe('first-1');
+        expect(rows[rowOfTick(rows, 'second-2', items, order)]?.id).toBe('second-1');
     });
 
     test('a bookmark marks the tick of its message, and a marked reply gets a tick of its own, or its fold does', () => {
@@ -107,6 +208,23 @@ describe('ticksOf', () => {
         ]);
     });
 
+    test('a wake whose line went into the header of its work lands on that header, which keeps the mark of a reply it folds', () => {
+        const woken: ChatThreadItem[] = [
+            { id: 't6', kind: 'turn', createdAt: 1, turnId: 't6', state: 'done', endedAt: 2, costUsd: 0, origin: 'agent', taskIds: ['k1'], label: 'Lint' },
+            { id: 'a6', kind: 'assistant', createdAt: 1, turnId: 't6', text: 'Looking.', streaming: false },
+            { id: 'x6', kind: 'tool', createdAt: 1, turnId: 't6', toolUseId: 'x6', name: 'Bash', input: {}, state: 'done', output: '', parentToolUseId: null },
+            { id: 'b6', kind: 'assistant', createdAt: 2, turnId: 't6', text: 'Clean.', streaming: false }
+        ];
+
+        const rows = deriveTimelineRows(woken, options);
+        const marks = bookmarkRows(rows, [{ itemId: 'a6', excerpt: 'Looking.', createdAt: 1 }], Object.fromEntries(woken.map((item) => [item.id, item])));
+        const ticks = ticksOf(rows, marks);
+
+        expect(rows[0]?.id).toBe('fold-t6');
+        expect(ticks.map((tick) => [tick.id, tick.kind, tick.rowIndex, tick.bookmark?.itemId ?? null])).toEqual([['start-t6', 'wake', 0, 'a6']]);
+        expect(rowOfTick(rows, 'start-t6')).toBe(0);
+    });
+
     test('a message of only attachments reads as their names', () => {
         const ticks = ticksOf(deriveTimelineRows(thread, options));
         expect(ticks[2]!.text).toBe('shot.png');
@@ -124,7 +242,7 @@ describe('ticksOf', () => {
             ['u4', 'person', rows.findIndex((row) => row.id === 'u4'), null]
         ]);
 
-        expect(ticks[1]!.text).toBe('Woken by 2 tasks');
+        expect(ticks[1]!.text).toBe('Continued, 2 tasks are done');
     });
 });
 

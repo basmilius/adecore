@@ -13,6 +13,18 @@ describe('sending from outside a composer', () => {
         expect(sent).toEqual(['and-new']);
     });
 
+    test('the first composer of a chat takes over when the second one goes', () => {
+        const sent: string[] = [];
+        const first = registerComposerSender('local:chat-3', () => sent.push('first'));
+        const second = registerComposerSender('local:chat-3', () => sent.push('second'));
+        sendFromComposer('local:chat-3');
+        second();
+        expect(sendFromComposer('local:chat-3')).toBe(true);
+        first();
+        expect(sendFromComposer('local:chat-3')).toBe(false);
+        expect(sent).toEqual(['second', 'first']);
+    });
+
     test('a composer that left does not take away the one that replaced it', () => {
         const first = registerComposerSender('local:chat-1', () => undefined);
         const sent: ComposerSend[] = [];

@@ -16,6 +16,9 @@ export default function AgentsDemo() {
             { id: 'summary', startLine: 12, endLine: 15, color: AGENT_COLORS[1] }
         ]);
         editor.setRemoteCursors([{ id: 'writer', position: { line: 13, character: 11 }, name: 'Writer', color: AGENT_COLORS[1] }]);
+
+        let offered = true;
+
         editor.setGhostText({
             position: { line: 9, character: 1 },
             text: SUGGESTION,
@@ -26,11 +29,15 @@ export default function AgentsDemo() {
 
         const stops = [
             editor.onAttributionHover(setHover),
+            // Any change of the text takes the ghost text away, and Tab is the editor's own again.
+            editor.onTextChange(() => {
+                offered = false;
+            }),
             // The editor never takes a suggestion itself: the host binds the key and inserts the text.
             editor.onKeyDown((event) => {
                 const caret = editor.getCaret();
 
-                if (event.key !== 'Tab' || caret.line !== 9 || caret.character !== 1) {
+                if (!offered || event.key !== 'Tab' || caret.line !== 9 || caret.character !== 1) {
                     return false;
                 }
 

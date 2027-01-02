@@ -25,7 +25,7 @@ app.on('before-quit', () => windowState.flush());
 
 `bounds` goes into the constructor. `track` follows the window from then on. Call it right after constructing the window, before it is shown, because it restores maximized or full screen once the window is ready to show.
 
-`bounds` takes a fallback as its second argument, such as a spot beside another window, for a key with nothing saved. `has` says whether a key has saved bounds. A window whose key changes passes `track` a function that returns the current key. [`createWindows`](/shell/windows) does all of this for a set of windows.
+`bounds` takes a fallback as its second argument, such as a spot beside another window, for a key with nothing saved. `has` says whether a key has saved bounds. A window whose key changes passes `track` a function that returns the current key. A window constructed with the bounds of another key passes that key as the third argument, so it also opens maximized or in full screen as that one was left. [`createWindows`](/shell/windows) does all of this for a set of windows.
 
 ## When it writes
 

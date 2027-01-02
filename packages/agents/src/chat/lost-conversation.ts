@@ -20,20 +20,20 @@ const HANDOFF_BYTES = 24 * 1024;
 const WORK: ReadonlySet<ChatItem['kind']> = new Set(['assistant', 'thinking', 'tool', 'subagent']);
 
 const LOST_CONVERSATION_NOTE =
-    'Claude Code could not resume this conversation: its transcript is gone. Send your message again to go on in a new session, which reads this thread as text first.';
+    'Claude Code could not resume this conversation: its transcript is gone. Send your message again to continue in a new session, which reads this thread as text first.';
 
 const SENT_TO_NEW_SESSION_NOTE =
-    'Claude Code could not resume this conversation: its transcript is gone. Your message went on in a new session, which read this thread as text first.';
+    'Claude Code could not resume this conversation: its transcript is gone. Your message continued in a new session, which read this thread as text first.';
 
 const REJECTED_HISTORY_NOTE =
-    "Codex could not verify this conversation's encrypted history. Send your message again to go on in a new session, which reads this thread as text first.";
+    "Codex could not verify this conversation's encrypted history. Send your message again to continue in a new session, which reads this thread as text first.";
 
 const REJECTED_HISTORY_SENT_NOTE =
-    "Codex could not verify this conversation's encrypted history. Your message went on in a new session, which read this thread as text first.";
+    "Codex could not verify this conversation's encrypted history. Your message continued in a new session, which read this thread as text first.";
 
 /* Why a send waits while the chat owes a new session but background work still runs in the old one, which a new session would leave behind. */
 export const LOST_CONVERSATION_WAIT =
-    'Your message is queued until the background work of the old session ends, since the new session would leave it behind. Stop that work to go on now.';
+    'Your message is queued until the background work of the old session ends, since the new session would leave it behind. Stop that work to continue now.';
 
 /*
  * The note a person reads under the send that found the conversation lost. Claude Code's own words fold

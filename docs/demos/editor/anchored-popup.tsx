@@ -1,43 +1,48 @@
+import type { EditorPosition, EditorRect } from '@adecore/editor';
 import { AnchoredPopup } from '@adecore/editor-react';
 import { formatNumber } from '@adecore/ui/format';
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EditorFrame } from '../shared/editor-frame.tsx';
 import { SAMPLE, useEditor } from '../shared/editor.ts';
 
 const OPTIONS = { text: SAMPLE, language: 'typescript', theme: 'demo', line: 5, column: 9 } as const;
 
+interface Anchor {
+    caret: EditorPosition;
+    rect: EditorRect | null;
+}
+
 /* A card that follows the caret: click in the editor, then move the caret or scroll. */
 export default function AnchoredPopupDemo() {
     const { host, editor } = useEditor(OPTIONS);
-    const [, redraw] = useReducer((count: number) => count + 1, 0);
-    const [shown, setShown] = useState(false);
+    const [anchor, setAnchor] = useState<Anchor | null>(null);
 
     useEffect(() => {
         if (editor === null) {
             return;
         }
 
+        const measure = (): Anchor => {
+            const caret = editor.getCaret();
+
+            return { caret, rect: editor.rectAt(caret) };
+        };
+
         const stops = [
-            editor.onCaret(() => {
-                setShown(true);
-                redraw();
-            }),
-            editor.onViewChange(redraw),
-            editor.onBlur(() => setShown(false))
+            editor.onCaret(() => setAnchor(measure())),
+            editor.onViewChange(() => setAnchor((shown) => (shown === null ? null : measure()))),
+            editor.onBlur(() => setAnchor(null))
         ];
 
         return () => stops.forEach((stop) => stop());
     }, [editor]);
 
-    const caret = shown ? (editor?.getCaret() ?? null) : null;
-    const rect = caret === null ? null : editor!.rectAt(caret);
-
     return (
         <>
             <EditorFrame host={host} />
-            {caret !== null && rect !== null && (
-                <AnchoredPopup rect={rect} className="px-2.5 py-1.5 text-xs">
-                    Line {formatNumber(caret.line + 1)}, column {formatNumber(caret.character + 1)}
+            {anchor !== null && anchor.rect !== null && (
+                <AnchoredPopup rect={anchor.rect} className="px-2.5 py-1.5 text-xs">
+                    Line {formatNumber(anchor.caret.line + 1)}, column {formatNumber(anchor.caret.character + 1)}
                 </AnchoredPopup>
             )}
         </>

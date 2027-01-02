@@ -1,23 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_REQUEST_LIMITS, ChatInfoSchema, type ChatApprovalItem, type ChatInfo, type ChatQuestionItem } from '@adecore/agent-contracts';
+import { CHAT_REQUEST_LIMITS, ChatInfoSchema, type ChatApprovalItem, type ChatQuestionItem } from '@adecore/agent-contracts';
+import { info as chatInfo } from './chat-session.fixture.test.ts';
 import { approvalSummary, requestSummaries } from './request-summary.ts';
 import { ChatThread } from './thread.ts';
 
-const info: ChatInfo = {
-    chatId: 'c',
-    provider: 'claude',
-    cwd: '/',
-    agentSessionId: null,
-    model: null,
-    selection: { model: 'claude-sonnet-5', options: {} },
-    runtimeMode: 'full-access',
-    status: 'running',
-    running: true,
-    activeTurnId: 'turn-1',
-    slashCommands: [],
-    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-    createdAt: 0
-};
+const info = chatInfo({ status: 'running', running: true, activeTurnId: 'turn-1' });
 
 function approval(toolName: string, input: unknown, extra: Partial<ChatApprovalItem> = {}): ChatApprovalItem {
     return {

@@ -10,6 +10,12 @@ describe('fileIconFor', () => {
         expect(fileIconFor('logo.png')).toBe('seti-purple-image');
     });
 
+    test('gives every shader language the one shader icon', () => {
+        for (const name of ['house.wgsl', 'house.wesl', 'sky.glsl', 'sky.vert', 'sky.frag', 'sky.hlsl', 'Sky.metal']) {
+            expect(fileIconFor(name)).toBe('seti-purple-shader');
+        }
+    });
+
     test('reads the longest extension first', () => {
         expect(fileIconFor('Button.spec.ts')).toBe('seti-orange-typescript');
     });
@@ -18,6 +24,16 @@ describe('fileIconFor', () => {
         expect(fileIconFor('tsconfig.json')).toBe('seti-blue-tsconfig');
         expect(fileIconFor('package.json')).toBe('seti-yellow-json');
         expect(fileIconFor('Dockerfile.dev')).toBe('seti-blue-docker');
+    });
+
+    test('keeps the icon of the type for a name that only holds the word of another icon', () => {
+        expect(fileIconFor('styles/_mixins.scss')).toBe('seti-pink-sass');
+        expect(fileIconFor('AudioMixer.tsx')).toBe('seti-blue-react');
+        expect(fileIconFor('license-check.ts')).toBe('seti-blue-typescript');
+        expect(fileIconFor('TodoList.tsx')).toBe('seti-blue-react');
+        expect(fileIconFor('mix.exs')).toBe('seti-red-hex');
+        expect(fileIconFor('LICENSE')).toBe('seti-yellow-license');
+        expect(fileIconFor('TODO.md')).toBe('seti-blue-todo');
     });
 
     test('gives a dotfile the icon of the tool it configures', () => {

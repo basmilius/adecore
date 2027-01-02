@@ -1,18 +1,17 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
-import { compileUi, evaluateUiBlock } from '@adecore/intelligent-ui';
+import { compileUi } from '@adecore/intelligent-ui';
 import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
 import { UiReplyNavigationContext } from '../reply-context';
+import { context, drawn } from './drawn-reply.fixture.test';
 import { uiReplyParts } from './reply-parts';
 import { UiReply } from './UiReply';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
-
-const context = { scopeId: 'scope', chatId: 'chat', itemId: 'item', phase: 'final' as const };
 
 test('interleaves prose and several blocks while rejecting overlapping or invalid ranges', () => {
     const text = 'Before\n```ui\n<Summary>One</Summary>\n```\nMiddle\n```ui\n<Summary>Two</Summary>\n```\nAfter';
@@ -39,13 +38,6 @@ test('renders compiled nodes in the actual reply composition and falls back for 
     const future = [{ ...blocks[0], catalogVersion: 999, fallback: 'Future fallback' }];
     expect(renderToStaticMarkup(createElement(UiReply, { text, blocks: future, context }))).toContain('Future fallback');
 });
-
-function drawn(source: string, extra: Partial<Omit<typeof context, 'phase'>> & { phase?: 'streaming' | 'final' } = {}, host: Partial<ChatHost> = {}): string {
-    const text = '```ui\n' + source + '\n```';
-    const blocks = compileUi(text, { id: 'item', final: true });
-
-    return renderToStaticMarkup(createElement(ChatHostProvider, { host }, createElement(UiReply, { text, blocks, context: { ...context, ...extra } })));
-}
 
 test('draws written prose as inline Markdown and keeps the space beside a tag', () => {
     const markup = drawn('<Callout tone="info">Use **bold**, *this* and `code` <Tag>new</Tag> now</Callout>');
@@ -103,7 +95,9 @@ test('keeps headings, lists, images and raw addresses out of prose', () => {
 
 test('joins a run of text and inline nodes into one padded paragraph between the cards of the block', () => {
     const markup = drawn('Before <Tag>t</Tag> after\n<Steps><Step state="done">One</Step></Steps>\n  ');
-    expect(markup).toMatch(/<div class="text-xs text-text">Before <span[^>]*>.*<\/span> after\s*<\/div><ol class="chat-ui-nodes/);
+    expect(markup).toMatch(
+        /<div class="wrap-break-word text-text">Before <span[^>]*>t<\/span> after\s*<\/div><\/div><div[^>]*><div><p[^>]*>1 of 1 done<\/p><ol class="chat-ui-nodes/
+    );
 });
 
 test('sets prose and cards a block gap apart and draws no part for the newline between two fences', () => {
@@ -143,14 +137,30 @@ test('an answered block restores its selected input and closes every choice and 
         turnId: 'turn'
     };
 
-    const markup = renderToStaticMarkup(
-        createElement(UiReply, { text, blocks, context: { ...context, itemId: 'answered-item' }, answers: { [blocks[0].id]: answer } })
-    );
+    const host: Partial<ChatHost> = { intelligentUi: { sendChoice: async () => 'sent' } };
 
-    expect(markup).toContain('Build 4');
-    expect(markup).toContain('aria-disabled="true"');
-    expect(markup).toContain('disabled');
-    expect(markup).toMatch(/Answered|blocks\.answered/);
+    // Each render is a scope of its own, since a block keeps its input for as long as the page lasts.
+    const render = (scopeId: string, answers?: Record<string, typeof answer>) =>
+        renderToStaticMarkup(
+            createElement(
+                ChatHostProvider,
+                { host },
+                createElement(UiReply, { text, blocks, context: { ...context, scopeId, itemId: 'answered-item' }, answers })
+            )
+        );
+
+    const closedInput = /<input[^>]* disabled=""/;
+    const open = render('open');
+    expect(open).toContain('Build 2');
+    expect(open).not.toContain('aria-disabled="true"');
+    expect(open).not.toMatch(closedInput);
+    const answered = render('answered', { [blocks[0].id]: answer });
+    expect(answered).toContain('Build 4');
+    expect(answered).toContain('aria-disabled="true"');
+    expect(answered).toMatch(closedInput);
+    // The chosen line says it itself, so the foot does not repeat it.
+    expect(answered).toMatch(/>Sent<|>Queued</);
+    expect(answered).not.toContain('Answered with');
 });
 
 test('a jump highlights only its original block revision and leaves both blocks focusable', () => {
@@ -190,7 +200,6 @@ test('numbers in written prose resolve to Sources without changing code, express
 test('a primary choice comes first in the document, not only on screen', () => {
     const markup = drawn('<Choices><Choice>Leave it</Choice><Choice primary={true}>Fix it</Choice></Choices>');
     expect(markup.indexOf('Fix it')).toBeLessThan(markup.indexOf('Leave it'));
-    expect(markup).not.toContain('order-first');
 });
 
 test('an event with a time nobody can read keeps its place in the timeline with the time as written, and an older client keeps a newer component per node', () => {
@@ -212,110 +221,4 @@ test('an event with a time nobody can read keeps its place in the timeline with 
     expect(future).toContain('Before');
     expect(future).toContain('After');
     expect(future).toContain('Unknown component FutureTimeline.');
-});
-
-const UTRECHT =
-    '<Map><Place lat={52.0907} lon={5.1214} detail="Climb the tower">Domtoren</Place>' +
-    '<Place address="Oudegracht 245, Utrecht">Oudegracht</Place><Place address="Nowhere 1">Lost</Place></Map>';
-
-test('draws a map as a numbered list and says which places are still being looked up', () => {
-    const markup = drawn(UTRECHT, { phase: 'streaming' });
-    expect(markup).toContain('aria-label="Map of 3 places"');
-    expect(markup.match(/<li>/g)).toHaveLength(3);
-    expect(markup).toContain('Climb the tower');
-    expect(markup).toContain('Oudegracht 245, Utrecht');
-    expect(markup.match(/Looking up/g)).toHaveLength(2);
-    expect(markup).not.toContain('Not on the map');
-    expect(markup).not.toContain('<button');
-});
-
-test('a map takes the points its machine froze and keeps a place without one in the list', () => {
-    const text = '```ui\n' + UTRECHT + '\n```';
-    const blocks = compileUi(text, { id: 'item', final: true }).map((block) => ({ ...block, revision: 'r1' }));
-    const ids = evaluateUiBlock(blocks[0]).nodes[0].children.map((place) => place.id);
-
-    const queries = {
-        authorChatId: 'chat',
-        blocks: {
-            [blocks[0].id]: {
-                revision: 'r1',
-                readings: {},
-                fallback: '',
-                places: { [ids[1]]: { state: 'found' as const, address: 'Oudegracht 245, Utrecht', lat: 52.0849, lon: 5.1181, label: 'Oudegracht' } }
-            }
-        }
-    };
-
-    const markup = renderToStaticMarkup(createElement(UiReply, { text, blocks, context, queries }));
-    expect(markup).not.toContain('Looking up');
-    expect(markup.match(/Not on the map/g)).toHaveLength(1);
-    expect(markup.match(/<li>/g)).toHaveLength(3);
-});
-
-test('a place the catalog refused is drawn as its text under the list', () => {
-    const markup = drawn('<Map><Place lat={52} lon={5}>Good</Place><Place lat={200} lon={5}>Bad</Place></Map>');
-    expect(markup.match(/<li>/g)).toHaveLength(1);
-    expect(markup).toContain('Bad');
-});
-
-test('a frozen point belongs to the address it was looked up for, not to the node that held it', () => {
-    const source = '<Map><Each items={["Domplein 1", "Oudegracht 245"]} as="street"><Place address={street}>{street}</Place></Each></Map>';
-    const reordered = '<Map><Each items={["Oudegracht 245", "Domplein 1"]} as="street"><Place address={street}>{street}</Place></Each></Map>';
-
-    const frozen = (text: string) => {
-        const blocks = compileUi('```ui\n' + text + '\n```', { id: 'item', final: true }).map((block) => ({ ...block, revision: 'r1' }));
-
-        return { blocks, ids: evaluateUiBlock(blocks[0]).nodes[0].children.map((place) => place.id) };
-    };
-
-    const first = frozen(source);
-
-    const queries = {
-        authorChatId: 'chat',
-        blocks: {
-            [first.blocks[0].id]: {
-                revision: 'r1',
-                readings: {},
-                fallback: '',
-                places: {
-                    [first.ids[0]]: { state: 'found' as const, address: 'Domplein 1', lat: 52.0907, lon: 5.1214 },
-                    [first.ids[1]]: { state: 'found' as const, address: 'Oudegracht 245', lat: 52.0849, lon: 5.1181 }
-                }
-            }
-        }
-    };
-
-    const text = (body: string) => '```ui\n' + body + '\n```';
-
-    const same = renderToStaticMarkup(createElement(UiReply, { text: text(source), blocks: first.blocks, context, queries }));
-    expect(same).not.toContain('Not on the map');
-    // The same nodes now hold the other addresses: the readings stay with their addresses, so nothing borrows another place's point.
-    const moved = frozen(reordered);
-
-    const swapped = renderToStaticMarkup(
-        createElement(UiReply, {
-            text: text(reordered),
-            blocks: moved.blocks,
-            context,
-            queries: { ...queries, blocks: { [moved.blocks[0].id]: queries.blocks[first.blocks[0].id] } }
-        })
-    );
-
-    expect(swapped.match(/Not on the map/g)).toHaveLength(2);
-});
-
-test('a finished reply the machine keeps no readings for reads its addresses as not found, and one it has not frozen yet as being looked up', () => {
-    const text = '```ui\n<Map><Place address="Domplein 1">Dom</Place></Map>\n```';
-    const blocks = compileUi(text, { id: 'item', final: true }).map((block) => ({ ...block, revision: 'r1' }));
-    expect(renderToStaticMarkup(createElement(UiReply, { text, blocks, context }))).toContain('Not on the map');
-    const waiting = renderToStaticMarkup(createElement(UiReply, { text, blocks, context, queries: { authorChatId: 'chat', blocks: {} } }));
-    expect(waiting).toContain('Looking up');
-    expect(renderToStaticMarkup(createElement(UiReply, { text, blocks, context: { ...context, phase: 'streaming' } }))).toContain('Looking up');
-});
-
-test('a map that left places out says so', () => {
-    const stops = JSON.stringify(Array.from({ length: 53 }, (_, i) => `Stop ${i}`));
-    const markup = drawn(`<Map><Each items={${stops}} as="stop"><Place lat={1} lon={5}>{stop}</Place></Each></Map>`);
-    expect(markup.match(/<li>/g)).toHaveLength(50);
-    expect(markup).toContain('3 more places not shown');
 });

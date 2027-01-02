@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { diffLines } from './diff.ts';
 import { lineMap } from './line-map.ts';
 
 describe('lineMap', () => {
@@ -22,10 +21,7 @@ describe('lineMap', () => {
     });
 
     test('takes the changes of a caller that holds them', () => {
-        const base = ['a', 'b', 'c'];
-        const other = ['a', 'c'];
-
-        expect([...lineMap(base, other, diffLines(base, other))]).toEqual([...lineMap(base, other)]);
+        expect([...lineMap(['a', 'b', 'c'], ['a', 'c'], [])]).toEqual([0, 1, 2]);
     });
 
     test('points every kept line at an equal line of the other side', () => {

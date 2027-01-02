@@ -27,7 +27,7 @@ The editor draws no message card of its own. [`@adecore/editor-react`](/editor-r
 - `setInlayHints(hints, owner?)` draws each `label` as a pill between two characters, such as a parameter name or a type. It is not part of the text. Each owner's hints are replaced separately (`default` without one). A hint may also carry:
     - `parts`, the label split into strings, each its own element for pointer targeting.
     - `paddingLeft` and `paddingRight`, a 4-pixel gap beside the pill. A press in the gap counts as a press beside the hint.
-    - `id`, which names the hint in events (`hint-<index>` by default).
+    - `id`, which names the hint in events (`hint-<index>` by default, `<owner>:hint-<index>` for an owner other than `default`).
     - `swatch`, a CSS color drawn as a 12-pixel square instead of the label, such as the color a literal stands for. The label then names the square.
 - `onInlayHover(listener)` reports the hint and label part under the pointer as an `EditorInlayTarget` with its `rect` in page pixels, or `null`.
 - `onInlayClick(handler)`, with an `EditorInlayClickHandler`, sees a primary-button press on a hint first, as an `EditorInlayClick`: `id`, `part`, `mod`, `alt`, `shift`, `clicks` (2 for a second press within half a second) and `touch`. A handler returning `true` takes the press, and caret and focus stay put. Otherwise the caret goes to the hint's nearest edge, never inside it.

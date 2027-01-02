@@ -14,7 +14,7 @@ Try `HEAD` as the name to see a failure. While a promise from `onConfirm` runs, 
 
 `onOpenChange(false)` fires only on Cancel, Escape or a click outside. After a confirm, you close the dialog, so a follow-up question can reuse it.
 
-The fields reset to `field.initial` and `area.initial` each time `open` turns true.
+The fields reset to `field.initial` and `area.initial` each time `open` turns true, and when `title` or one of those values changes while it is open. A step still running for the question before does not disable the new one, and its failure is not shown there.
 
 ## A confirm
 

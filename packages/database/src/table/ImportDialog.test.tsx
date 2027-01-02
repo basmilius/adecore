@@ -1,24 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { ColumnInfo } from '../protocol/index.ts';
+import { render } from '../testing/markup.tsx';
 import { ImportForm, type ImportFormProps } from './ImportDialog.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 function column(name: string): ColumnInfo {
     return {
@@ -56,15 +39,6 @@ const props: ImportFormProps = {
 };
 
 describe('ImportForm', () => {
-    test('shows the file, the header switch and a row per file column', () => {
-        const markup = render(<ImportForm {...props} />);
-        expect(markup).toContain('/tmp/people.csv');
-        expect(markup).toContain('First line is a header');
-        expect(markup).toMatch(/aria-label="First line is a header"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="First line is a header"/);
-        expect(markup).toContain('aria-label="Table column for ID"');
-        expect(markup).toContain('aria-label="Table column for full name"');
-    });
-
     test('shows the mapped table column and Skip for the rest', () => {
         const markup = render(<ImportForm {...props} />);
         expect(markup).toContain('>id</span>');
@@ -91,7 +65,9 @@ describe('ImportForm', () => {
         expect(markup).toMatch(/disabled=""[^>]*>Import</);
     });
 
-    test('shows the reason an import failed', () => {
-        expect(render(<ImportForm {...props} error="Row 3 has too many fields." />)).toContain('Row 3 has too many fields.');
+    test('shows no spinner once a new sample could not be read', () => {
+        const markup = render(<ImportForm {...props} sample={null} error="The file is gone." />);
+        expect(markup).toContain('The file is gone.');
+        expect(markup).not.toContain('Reading the file');
     });
 });

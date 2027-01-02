@@ -7,9 +7,13 @@ export default {
         refreshFailed: 'Could not read limits. Try again.',
         offline: 'Connect to this machine to read limits.',
         lastKnown: 'Last known numbers',
+        lastKnownWhen: 'Last known numbers, {{when}}.',
         title: 'Limits',
         explain: 'The mark shows where usage would be at an even pace. Past the mark, you use it up faster than it resets.',
         loading: 'Loading limits…',
+        failed: 'Could not read the limits of this machine.',
+        near: '{{name}} is at <level>{{percent}}</level>',
+        nearUntil: '{{name}} is at <level>{{percent}}</level> until {{at}}',
         used: '{{percent}}% used',
         bar: '{{window}}, {{percent}}% used',
         windowPassed: '{{percent}}% of the window passed',
@@ -22,6 +26,7 @@ export default {
         },
         even: 'Using it as fast as it resets.',
         resets: 'Resets {{at}}',
+        resetsIn: 'Resets in {{time}}',
         none: 'No limits reported yet.',
         notInstalled: 'Not installed on this machine.',
         noSubscription: 'API key, no plan limits.',
@@ -74,7 +79,10 @@ export default {
         },
         metrics: {
             cost: 'Cost',
-            tokens: 'Tokens'
+            tokens: 'Tokens',
+            sessions: 'Sessions',
+            output: 'Output',
+            savings: 'Cache savings'
         },
         accounts: {
             label: 'Account',
@@ -83,7 +91,9 @@ export default {
     },
     empty: {
         noTranscripts: 'No Claude or Codex chats found on this machine yet.',
-        noUsage: 'No usage yet.'
+        noUsage: 'No usage yet.',
+        period: 'No activity in this period.',
+        failed: 'Could not read usage. Scan again.'
     },
     agents: {
         none: 'No agent CLI installed.',
@@ -94,51 +104,42 @@ export default {
         failed: 'Could not read the latest usage. Showing the last results.',
         scanned_one: 'Scanned {{time}}, {{files}} file',
         scanned_other: 'Scanned {{time}}, {{files}} files',
-        bundledPrices: 'Built-in prices',
-        fetchedPrices: 'Prices of {{date}}',
+        bundledPrices: 'Built-in API prices',
+        fetchedPrices: 'API prices of {{date}}',
         rate: '{{currency}} at the ECB rate of {{date}}'
     },
-    summary: {
-        sessions_one: '{{sessions}} session',
-        sessions_other: '{{sessions}} sessions',
-        calls_one: '{{calls}} call',
-        calls_other: '{{calls}} calls',
-        apiRates: 'at API rates'
-    },
-    tiles: {
-        processed: 'Processed',
-        uncachedInput: 'Uncached input',
-        cachedInput: 'Cached input',
-        cacheWrites: 'Cache writes',
-        output: 'Output',
-        cacheSavings: 'Cache savings'
+    figures: {
+        more: '{{percent}} more than the {{days}} days before',
+        less: '{{percent}} less than the {{days}} days before',
+        equal: 'The same as the {{days}} days before',
+        notPerDay: 'This machine does not report sessions per day.'
     },
     chart: {
-        total: 'Total'
+        split: 'Split the chart by',
+        days: 'Usage per day',
+        hours: 'Usage per hour',
+        average: '{{value}} a day',
+        other: 'Other ({{value}})'
     },
-    breakdown: {
-        title: 'Breakdown',
-        tabs: {
-            models: 'Models',
-            projects: 'Projects',
-            day: 'Day'
-        },
-        models: {
-            model: 'Model',
-            calls: 'Calls',
-            input: 'Input',
-            output: 'Output',
-            cache: 'Cache R/W',
-            cost: 'Cost',
-            share: 'Share',
-            pricedAs: 'Priced as {{model}}',
-            noPrice: 'No known price'
-        },
-        days: {
-            day: 'Day',
-            total: 'Total',
-            tokens: 'Tokens',
-            empty: 'No activity in this window.'
-        }
+    tabs: {
+        label: 'Breakdown',
+        projects: 'Projects',
+        models: 'Models',
+        providers: 'Providers',
+        limits: 'Limits',
+        spent_one: '{{value}} account near its limit',
+        spent_other: '{{value}} accounts near their limit'
+    },
+    rows: {
+        other: 'Other',
+        sessions_one: '{{value}} session',
+        sessions_other: '{{value}} sessions',
+        accounts_one: '{{value}} account',
+        accounts_other: '{{value}} accounts',
+        pricedAs: 'Priced as {{model}}',
+        noPrice: 'No known price',
+        actions: 'Actions for {{name}}',
+        showInChart: 'Show in chart',
+        showAllInChart: 'Show all in chart'
     }
 };

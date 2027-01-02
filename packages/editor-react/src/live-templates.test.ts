@@ -6,16 +6,11 @@ import type { EditorNotification } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { type LiveTemplate } from './template-types.ts';
 import { TemplateRegistry, type LiveTemplateDraft } from './templates.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
+import { shownWithCaret, typeWithPauses } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 /* Insert Live Template off macOS; a letter chord matches on the code of its key. */
-const INSERT_CHORD = { ctrlKey: true, code: 'KeyJ' } as never;
+const INSERT_CHORD = { ctrlKey: true, code: 'KeyJ' };
 
 const open: Array<{ dispose(): void }> = [];
 
@@ -63,23 +58,17 @@ async function setup(marked: string, options: Options = {}) {
     mounted.editor.setSelection({ start: caret, end: caret });
     await settle();
 
-    const shown = (): string => {
-        const at = mounted.editor.offsetAt(mounted.editor.getCaret());
-        const current = mounted.editor.getText();
+    const shown = () => shownWithCaret(mounted.editor);
 
-        return `${current.slice(0, at)}|${current.slice(at)}`;
-    };
+    const typeKeys = (keys: string) => typeWithPauses(mounted.type, timers, keys);
 
-    const typeKeys = async (keys: string): Promise<void> => {
-        for (const character of keys) {
-            mounted.type(character);
-            await settle();
-            timers.advance(80);
-            await settle();
-        }
-    };
+    const labels = () =>
+        language.popups
+            .slot('completion')
+            .get()
+            ?.rows.map((row) => row.label);
 
-    return { ...mounted, language, templates, notifications, drafts, shown, timers, typeKeys, service };
+    return { ...mounted, language, templates, notifications, drafts, shown, timers, typeKeys, labels, service };
 }
 
 describe('Tab', () => {
@@ -224,19 +213,14 @@ describe('Tab', () => {
     });
 
     test('lists the templates that share a key', async () => {
-        const { press, language, editor } = await setup('lg|', {
+        const { press, language, editor, labels } = await setup('lg|', {
             builtins: false,
             live: [template('lg'), { ...template('lg'), id: 'test.second', body: 'second' }]
         });
 
         expect(press('Tab')).toBe(true);
         expect(language.completion.isOpen).toBe(true);
-        expect(
-            language.popups
-                .slot('completion')
-                .get()
-                ?.rows.map((row) => row.label)
-        ).toEqual(['lg', 'lg']);
+        expect(labels()).toEqual(['lg', 'lg']);
 
         await language.completion.accept(false, 1);
         await settle();
@@ -290,12 +274,7 @@ describe('completion rows', () => {
 
         await other.typeKeys('t');
 
-        expect(
-            other.language.popups
-                .slot('completion')
-                .get()
-                ?.rows.map((row) => row.label)
-        ).toEqual(['todo']);
+        expect(other.labels()).toEqual(['todo']);
 
         await other.language.completion.accept(false);
         await settle();
@@ -315,41 +294,46 @@ describe('completion rows', () => {
 
 describe('Insert Live Template', () => {
     test('lists every template that applies when none fits the word before the caret', async () => {
-        const { press, language } = await setup('|', { builtins: false, live: [template('bb'), template('aa'), template('cc', { languages: ['php'] })] });
+        const { press, labels } = await setup('|', { builtins: false, live: [template('bb'), template('aa'), template('cc', { languages: ['php'] })] });
 
         expect(press('j', INSERT_CHORD)).toBe(true);
-        expect(
-            language.popups
-                .slot('completion')
-                .get()
-                ?.rows.map((row) => row.label)
-        ).toEqual(['aa', 'bb']);
+        expect(labels()).toEqual(['aa', 'bb']);
     });
 
     test('narrows the list to the templates that fit the word', async () => {
-        const { press, language } = await setup('it|');
+        const { press, labels } = await setup('it|');
 
         press('j', INSERT_CHORD);
 
-        expect(
-            language.popups
-                .slot('completion')
-                .get()
-                ?.rows.map((row) => row.label)
-        ).toEqual(['itar', 'iter', 'itin', 'ritar']);
+        expect(labels()).toEqual(['itar', 'iter', 'itin', 'ritar']);
     });
 
     test('includes a template whose description holds the word', async () => {
-        const { press, language } = await setup('reverse|');
+        const { press, labels } = await setup('reverse|');
 
         press('j', INSERT_CHORD);
 
-        expect(
-            language.popups
-                .slot('completion')
-                .get()
-                ?.rows.map((row) => row.label)
-        ).toEqual(['ritar']);
+        expect(labels()).toEqual(['ritar']);
+    });
+
+    test('replaces the whole typed start of a key that holds more than word characters', async () => {
+        for (const [key, typed] of [
+            ['ng-for', 'a.ng-f'],
+            ['ng-for', 'a.ng-for'],
+            ['html:5', 'a.html:'],
+            ['#region', 'a.#reg']
+        ] as const) {
+            const { press, editor, language, labels } = await setup(`${typed}|`, { builtins: false, live: [template(key, { body: 'BODY' }), template('zz')] });
+
+            press('j', INSERT_CHORD);
+
+            expect(labels()).toEqual([key]);
+
+            await language.completion.accept(false, 0);
+            await settle();
+
+            expect(editor.getText()).toBe('a.BODY');
+        }
     });
 
     test('tells the person when nothing applies', async () => {

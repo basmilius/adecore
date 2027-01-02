@@ -13,7 +13,6 @@ export interface Inlay {
     id: string;
     at: number;
     text: string;
-    tooltip?: string;
     /* The text cut into pieces drawn as elements of their own; they add up to `text`. */
     parts?: readonly string[];
     /* Pixels of space kept clear before and after the pill. */
@@ -59,8 +58,6 @@ export interface LineGeometry {
     rowStarts: number[];
     /* The x each visual line ends at. */
     rowEnds: number[];
-    /* The furthest stop a greedy wrap decision read, including its lookahead. */
-    rowTriggers: number[];
     uniform?: { first: readonly number[]; continuation: readonly number[] };
     runs: TextRun[];
     inlays: InlineBox[];

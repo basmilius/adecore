@@ -5,8 +5,9 @@ import type { UsageProvider, UsageRoot } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { errorText } from '../error-text.ts';
 import { readBytes } from './file-bytes.ts';
+import type { FileUsage } from './history-file.ts';
 import { claudeMightCarryUsage, parseClaudeLine } from './readers/claude.ts';
-import { cloneCodexState, codexMightCarryUsage, createCodexState, parseCodexLine, type CodexParserState } from './readers/codex.ts';
+import { codexMightCarryUsage, createCodexState, parseCodexLine, type CodexParserState } from './readers/codex.ts';
 import { GROK_USAGE_FILE, parseGrokUsage } from './readers/grok.ts';
 import { hostLogMightCarryUsage, parseHostUsageLine } from './readers/host-log.ts';
 import { foldByKey, type UsageRecord } from './record.ts';
@@ -15,7 +16,7 @@ import type { ScanState } from './scan-state.ts';
 import { UsageStore } from './usage-store.ts';
 
 const HASH_CHUNK_BYTES = 65536;
-const CODEX_PARSER_VERSION = 3;
+const CODEX_PARSER_VERSION = 4;
 const NEWLINE = 0x0a;
 
 async function hashPrefix(path: string, length: number, hash: Hash): Promise<Hash> {
@@ -109,7 +110,7 @@ function readsWhole(provider: UsageProvider): boolean {
 }
 
 function isUsageFile(provider: UsageProvider, name: string): boolean {
-    return readsWhole(provider) ? name === GROK_USAGE_FILE : name.endsWith('.jsonl') || (provider === 'codex' && name.endsWith('.jsonl.zst'));
+    return readsWhole(provider) ? name === GROK_USAGE_FILE : keyOf(name, provider).endsWith('.jsonl');
 }
 
 /* A compressed Codex session is the same transcript as the plain one it was, so both count under one path. */
@@ -257,7 +258,7 @@ async function parseLines(
         }
     });
 
-    const committed = codex === null ? null : cloneCodexState(codex);
+    const committed = codex === null ? null : structuredClone(codex);
     const tail = parseLine(read.rest, provider, codex, format);
 
     return { records, tail: tail === null ? [] : [tail], offset: from + read.consumed, codex: committed };
@@ -322,13 +323,25 @@ export class UsageScanner {
     }
 
     /* A history that does not read fails the scan rather than being written over, which would lose what only it holds. */
-    async load(): Promise<void> {
+    private async load(): Promise<void> {
         if (this.loaded) {
             return;
         }
 
         await this.store.load();
         this.loaded = true;
+    }
+
+    /* Whether the history is in memory, which `records` and `parents` read. */
+    get holds(): boolean {
+        return this.loaded;
+    }
+
+    /* Lets go of the history until the next scan reads it again, also of what a load that failed left. Never during a scan. */
+    release(): void {
+        if (this.store.release()) {
+            this.loaded = false;
+        }
     }
 
     async scan(): Promise<ScanReport> {
@@ -377,11 +390,13 @@ export class UsageScanner {
             const archived = await listArchivedFiles(root, folders);
 
             for (const path of [...paths, ...archived.keys()]) {
-                if (root.provider === 'codex' && path.endsWith('.jsonl.zst') && plain.has(path.slice(0, -4))) {
+                const plainPath = keyOf(path, root.provider);
+
+                if (plainPath !== path && plain.has(plainPath)) {
                     continue;
                 }
 
-                const key = archived.get(path) ?? keyOf(path, root.provider);
+                const key = archived.get(path) ?? plainPath;
 
                 // A session that stands in both folders, or twice in the archive, is counted from the first.
                 if (archived.has(path) && seen.has(key)) {
@@ -421,9 +436,14 @@ export class UsageScanner {
         return this.store.records();
     }
 
+    /* The session that spawned each session that was spawned, as `UsageStore.parents` gives it. */
+    parents(): ReadonlyMap<string, string> {
+        return this.store.parents();
+    }
+
     private async readFileInto(path: string, key: string, provider: UsageProvider, accountOf: AccountOf, format: UsageRootPath['format']): Promise<boolean> {
         const info = await stat(path);
-        const compressed = provider === 'codex' && path.endsWith('.jsonl.zst');
+        const compressed = keyOf(path, provider) !== path;
         const known = this.store.state.get(key);
         const currentParser = provider !== 'codex' || known?.parserVersion === CODEX_PARSER_VERSION;
 
@@ -457,7 +477,13 @@ export class UsageScanner {
         const hash = grown === null || prefix === null ? createHash('sha256') : prefix;
         const from = grown?.offset ?? 0;
         const parsed = await parseLines(readBytes(path, from, compressed), hash, provider, from, grown?.codex ?? null, format);
-        const usage = { provider, records: withAccount(parsed.records, accountOf), tail: withAccount(parsed.tail, accountOf) };
+
+        const usage: FileUsage = {
+            provider,
+            records: withAccount(parsed.records, accountOf),
+            tail: withAccount(parsed.tail, accountOf),
+            ...(parsed.codex?.parentId === undefined ? {} : { parentId: parsed.codex.parentId, sessionId: parsed.codex.sessionId })
+        };
 
         const state: ScanState = {
             provider,

@@ -2,7 +2,7 @@ import { serveEditorSearch, type EditorSearchInput, type EditorSearchOutput } fr
 import type { Editor, EditorFindQuery, EditorFindState } from './types.ts';
 
 export function searchWorker() {
-    const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const events = new EventTarget();
     let receive: ((event: MessageEvent<EditorSearchInput>) => void) | undefined;
     let stopped = false;
 
@@ -15,36 +15,16 @@ export function searchWorker() {
         },
         postMessage(data: EditorSearchOutput) {
             queueMicrotask(() => {
-                if (stopped) {
-                    return;
-                }
-
-                for (const listener of listeners.get('message') ?? []) {
-                    const event = { data } as MessageEvent;
-
-                    if (typeof listener === 'function') {
-                        listener(event);
-                    } else {
-                        listener.handleEvent(event);
-                    }
+                if (!stopped) {
+                    events.dispatchEvent(Object.assign(new Event('message'), { data }));
                 }
             });
         }
     });
 
     return {
-        addEventListener(type: string, listener: EventListenerOrEventListenerObject | null) {
-            if (listener !== null) {
-                const group = listeners.get(type) ?? new Set();
-                group.add(listener);
-                listeners.set(type, group);
-            }
-        },
-        removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null) {
-            if (listener !== null) {
-                listeners.get(type)?.delete(listener);
-            }
-        },
+        addEventListener: events.addEventListener.bind(events),
+        removeEventListener: events.removeEventListener.bind(events),
         postMessage(data: EditorSearchInput) {
             queueMicrotask(() => {
                 if (!stopped) {
@@ -55,7 +35,6 @@ export function searchWorker() {
         terminate() {
             stopped = true;
             dispose();
-            listeners.clear();
         }
     };
 }

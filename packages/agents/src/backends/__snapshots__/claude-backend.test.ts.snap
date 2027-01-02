@@ -822,6 +822,7 @@ exports[`what a chat tells the session one subagent stopped beside another 1`] =
     "ok": false,
     "outputFile": null,
     "ref": "toolu_two_a",
+    "stopped": true,
     "summary": "Stopped",
     "taskId": "a-one",
     "type": "task.done",

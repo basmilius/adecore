@@ -1,4 +1,5 @@
 import type { Location, Range } from '@adecore/lsp';
+import { lastSeparatorIn } from './paths.ts';
 
 /* A stretch of one line, in characters from its start. */
 export interface NameRange {
@@ -119,7 +120,9 @@ const DEFINITION_LINES = 24;
  */
 export function definitionSnippetOf(text: string, line: number, declaration: Range | null, range: Range): PeekSnippet {
     const lines = text.split(/\r\n|\r|\n/);
-    const startLine = declaration === null ? Math.max(0, line - 2) : Math.min(declaration.start.line, line);
+    // A declaration can begin with a doc comment longer than the cut, which would leave the name below it.
+    const whole = declaration !== null && line - declaration.start.line <= DEFINITION_LINES;
+    const startLine = whole ? Math.min(declaration.start.line, line) : Math.max(0, line - 2);
     const end = Math.min(lines.length - 1, declaration === null ? line + DEFINITION_LINES / 2 : Math.min(declaration.end.line, startLine + DEFINITION_LINES));
 
     return { startLine, text: lines.slice(startLine, end + 1).join('\n'), active: line - startLine, name: columnsOf(range, line, (lines[line] ?? '').length) };
@@ -156,14 +159,14 @@ export function distinguishingFolders(paths: readonly string[]): string[] {
         let start = path.length;
 
         while (start > 0) {
-            start = path.lastIndexOf('/', start - 1);
+            start = lastSeparatorIn(path, start - 1);
             const suffix = path.slice(start + 1);
             counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
         }
     }
 
     return paths.map((path) => {
-        const end = path.lastIndexOf('/');
+        const end = lastSeparatorIn(path);
 
         if (end < 0) {
             return '';
@@ -172,7 +175,7 @@ export function distinguishingFolders(paths: readonly string[]): string[] {
         let start = end;
 
         while (start >= 0 && (counts.get(path.slice(start + 1)) ?? 0) > 1) {
-            start = start === 0 ? -1 : path.lastIndexOf('/', start - 1);
+            start = start === 0 ? -1 : lastSeparatorIn(path, start - 1);
         }
 
         return path.slice(start + 1, end);

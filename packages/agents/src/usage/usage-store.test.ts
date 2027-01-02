@@ -4,14 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aggregate } from './aggregate.ts';
 import { decodeHistory, encodeEntry, type HistoryEntry } from './history-file.ts';
-import { decodeIndex, encodeIndex, type UsageIndex } from './index-file.ts';
+import { decodeIndex, type UsageIndex } from './index-file.ts';
 import { PriceBook } from './pricing.ts';
+import { ProjectResolver } from './projects.ts';
 import { foldByKey, type UsageRecord } from './record.ts';
 import type { UsageRootPath } from './roots.ts';
+import type { ScanState } from './scan-state.ts';
 import { UsageScanner } from './scanner.ts';
+import { assistant, encodeIndex } from './transcripts.fixture.test.ts';
 import { UsageService } from './usage-service.ts';
 import { UsageStore } from './usage-store.ts';
 
+const STATE: ScanState = { provider: 'claude', size: 1, mtimeMs: 1, offset: 1, codex: null, head: null };
 const made: string[] = [];
 
 afterEach(async () => {
@@ -26,16 +30,6 @@ async function workspace(): Promise<{ home: string; usage: string; claude: strin
     const home = join(base, 'home');
 
     return { home, usage: join(home, 'usage'), claude, roots: [{ provider: 'claude', path: claude }] };
-}
-
-function assistant(id: string, seconds: number, output: number, model = 'claude-opus-5'): string {
-    return `${JSON.stringify({
-        type: 'assistant',
-        timestamp: new Date(Date.parse('2026-09-10T09:00:00.000Z') + seconds * 1000).toISOString(),
-        sessionId: 's-1',
-        cwd: '/work/repo',
-        message: { id, model, usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, output_tokens: output } }
-    })}\n`;
 }
 
 function record(id: string, output: number, patch: Partial<UsageRecord> = {}): UsageRecord {
@@ -59,7 +53,7 @@ function exists(path: string): Promise<boolean> {
 }
 
 /* An index of the single-file format: one transcript that is still there and one whose source is gone. */
-async function legacyIndex(home: string, claude: string, roots: UsageRootPath[]): Promise<UsageIndex> {
+async function legacyIndex(home: string, claude: string, roots: UsageRootPath[]): Promise<void> {
     const path = join(claude, 'a.jsonl');
     await writeFile(path, assistant('msg_1', 0, 40) + assistant('msg_2', 5, 60));
     const elsewhere = new UsageScanner(join(home, '..', 'elsewhere'), roots);
@@ -97,11 +91,16 @@ async function legacyIndex(home: string, claude: string, roots: UsageRootPath[])
 
     await mkdir(join(home, 'usage'), { recursive: true });
     await writeFile(join(home, 'usage', 'index.json'), encodeIndex(index));
-
-    return index;
 }
 
 describe('the usage store', () => {
+    test('a line of the history writes each model, session, folder and account once', () => {
+        const records = [record('one', 1), record('two', 2, { account: 'work' }), record('three', 3, { account: 'work' })];
+        const line = encodeEntry({ path: 'a', op: 'set', usage: { provider: 'claude', records, tail: [record('four', 4)] } });
+
+        expect(JSON.parse(line)).toMatchObject({ m: ['claude-sonnet-5'], s: ['s-gone'], f: ['/work/gone'], a: ['work'] });
+    });
+
     test('replaying interleaved appends folds repeated messages, keeps only the last tail and honors replacements', () => {
         const line = (path: string, op: HistoryEntry['op'], entries: UsageRecord[], tail: UsageRecord[] = []) =>
             encodeEntry({ path, op, usage: { provider: 'claude', records: entries, tail } });
@@ -127,14 +126,14 @@ describe('the usage store', () => {
     test('one large usage history does not exhaust the argument stack', () => {
         const store = new UsageStore('unused');
         const records = Array<UsageRecord>(1_000_000).fill(record('same', 8));
-        store.usage.set('large', { provider: 'claude', records, tail: [record('same', 9)] });
+        store.replace('large', { provider: 'claude', records, tail: [record('same', 9)] }, STATE);
 
         expect(store.records()).toEqual([record('same', 9)]);
     });
 
     test('migrates an index once into history and scan state, with the same totals', async () => {
         const { home, usage, claude, roots } = await workspace();
-        const index = await legacyIndex(home, claude, roots);
+        await legacyIndex(home, claude, roots);
         const before = foldByKey(
             [...(decodeIndex(await readFile(join(usage, 'index.json'), 'utf8'))?.values() ?? [])].flatMap((file) => [...file.records, ...file.tail])
         );
@@ -142,13 +141,13 @@ describe('the usage store', () => {
         expect(before).toHaveLength(5);
 
         const payload = { from: '2026-09-10', to: '2026-09-10', resolution: 'day', timeZone: 'UTC' } as const;
-        const expected = await aggregate(before, payload, new PriceBook(home, false), []);
+        const expected = await aggregate(before, payload, new PriceBook(home, false), new ProjectResolver([]));
         const service = new UsageService({ home, roots, allowPriceFetch: false, knownProjects: async () => [] });
         const summary = await service.summary(payload);
         service.stop();
 
         expect(summary.scan.changedFiles).toBe(0);
-        expect({ buckets: summary.buckets, models: summary.models, projects: summary.projects, sessions: summary.sessions }).toEqual(expected);
+        expect(summary).toMatchObject(expected);
         expect(await exists(join(usage, 'index.json'))).toBe(false);
         expect(await exists(join(usage, 'history.jsonl'))).toBe(true);
 
@@ -161,7 +160,6 @@ describe('the usage store', () => {
         await reloaded.scan();
 
         expect(reloaded.records()).toEqual(before);
-        expect(index.size).toBe(2);
     });
 
     test('finishes a migration that stopped after writing the history, without counting it twice', async () => {
@@ -190,6 +188,21 @@ describe('the usage store', () => {
 
         expect(scanner.records()).toHaveLength(1);
         expect(await readFile(join(usage, 'index.json.unreadable'), 'utf8')).toBe('not an index');
+    });
+
+    test('lets go of what a load that failed halfway left in memory', async () => {
+        const { home, usage, claude, roots } = await workspace();
+        await writeFile(join(claude, 'a.jsonl'), assistant('msg_1', 0, 40));
+        await new UsageScanner(home, roots).scan();
+        await rm(join(usage, 'scan-state.json'));
+        await mkdir(join(usage, 'scan-state.json'));
+
+        const scanner = new UsageScanner(home, roots);
+        await expect(scanner.scan()).rejects.toThrow();
+        expect(scanner.records()).toHaveLength(1);
+
+        scanner.release();
+        expect(scanner.records()).toEqual([]);
     });
 
     test('appends what a grown transcript added and leaves the history before it as it was', async () => {
@@ -308,13 +321,12 @@ describe('the usage store', () => {
 
 test('the records of a store follow what a transcript adds, and leave the ones it held alone', () => {
     const store = new UsageStore('/nowhere');
-    const state = { provider: 'claude', size: 1, mtimeMs: 1, offset: 1, codex: null, head: null } as const;
     const first = record('msg_1', 40);
-    store.replace('/a.jsonl', { provider: 'claude', records: [first], tail: [] }, state);
-    store.replace('/b.jsonl', { provider: 'claude', records: [record('msg_1', 90)], tail: [] }, state);
+    store.replace('/a.jsonl', { provider: 'claude', records: [first], tail: [] }, STATE);
+    store.replace('/b.jsonl', { provider: 'claude', records: [record('msg_1', 90)], tail: [] }, STATE);
     expect(store.records().map(({ totals }) => totals.output)).toEqual([90]);
     expect(first.totals.output).toBe(40);
 
-    store.append('/a.jsonl', { provider: 'claude', records: [record('msg_2', 7)], tail: [] }, state);
+    store.append('/a.jsonl', { provider: 'claude', records: [record('msg_2', 7)], tail: [] }, STATE);
     expect(store.records().map(({ totals }) => totals.output)).toEqual([90, 7]);
 });

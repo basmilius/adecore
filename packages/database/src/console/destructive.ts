@@ -1,5 +1,6 @@
 import type { Engine } from '../protocol/index.ts';
-import { splitStatements, tokenize } from '../sql-split.ts';
+import { splitStatements } from '../sql-split.ts';
+import { verbOf, wordsOf } from './statement-words.ts';
 
 export type DestructiveKind = 'drop' | 'truncate' | 'delete' | 'update' | 'alterDrop';
 
@@ -9,56 +10,29 @@ export interface DestructiveStatement {
     readonly kind: DestructiveKind;
 }
 
-interface Word {
-    readonly word: string;
-    readonly depth: number;
-}
-
-function wordsOf(sql: string, engine: Engine): Word[] {
-    const words: Word[] = [];
-    let depth = 0;
-
-    for (const token of tokenize(sql, engine)) {
-        const text = sql.slice(token.start, token.end);
-
-        if (token.kind === 'word') {
-            words.push({ word: text.toUpperCase(), depth });
-        } else if (token.kind === 'punct' && text === '(') {
-            depth += 1;
-        } else if (token.kind === 'punct' && text === ')') {
-            depth = Math.max(0, depth - 1);
-        }
-    }
-
-    return words;
-}
-
 function kindOf(sql: string, engine: Engine): DestructiveKind | null {
     const words = wordsOf(sql, engine);
-    const first = words[0]?.word;
+    const verb = verbOf(words);
 
-    if (first === 'DROP') {
+    if (verb === 'DROP') {
         return 'drop';
     }
 
-    if (first === 'TRUNCATE') {
+    if (verb === 'TRUNCATE') {
         return 'truncate';
     }
 
-    if (first === 'ALTER') {
+    if (verb === 'ALTER') {
         return words.some(({ word }) => word === 'DROP') ? 'alterDrop' : null;
     }
 
-    // A statement behind a `WITH` is the first DELETE or UPDATE outside any parentheses.
-    const writer = first === 'WITH' ? words.find(({ word, depth }) => depth === 0 && (word === 'DELETE' || word === 'UPDATE')) : words[0];
-
-    if (writer?.word !== 'DELETE' && writer?.word !== 'UPDATE') {
+    if (verb !== 'DELETE' && verb !== 'UPDATE') {
         return null;
     }
 
     const filtered = words.some(({ word, depth }) => word === 'WHERE' && depth === 0);
 
-    return filtered ? null : writer.word === 'DELETE' ? 'delete' : 'update';
+    return filtered ? null : verb === 'DELETE' ? 'delete' : 'update';
 }
 
 /* The statements of a script that drop, truncate, or delete or update without a `WHERE`. */

@@ -144,9 +144,10 @@ export function portTransport(port: FramePort, options: PortTransportOptions = {
 
             try {
                 port.send({ id, type, payload });
-            } catch {
+            } catch (e) {
                 // A payload the port cannot clone throws here, and the caller only listens to the promise.
                 pending.delete(id);
+                console.warn(`Could not send a ${type} request`, e);
 
                 return Promise.reject(new ChatTransportError('not-sent', i18next.t('agent-chat:transport.notSent', { type })));
             }

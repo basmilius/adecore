@@ -1,4 +1,5 @@
 import type { DefaultTheme } from 'vitepress';
+import { PACKAGE_AREAS } from './packages.ts';
 
 function group(text: string, items: [string, string][]): DefaultTheme.SidebarItem {
     return {
@@ -8,55 +9,7 @@ function group(text: string, items: [string, string][]): DefaultTheme.SidebarIte
     };
 }
 
-/* The packages by area, as `[label, folder]`, in the order the nav and the guide list them. */
-const PACKAGES: [string, [string, string][]][] = [
-    [
-        'Interface',
-        [
-            ['UI', 'ui'],
-            ['Charts', 'charts'],
-            ['Terminal', 'terminal']
-        ]
-    ],
-    [
-        'Agents',
-        [
-            ['Agent contracts', 'agent-contracts'],
-            ['Agents', 'agents'],
-            ['Agent views', 'agents-react'],
-            ['Intelligent UI', 'intelligent-ui']
-        ]
-    ],
-    [
-        'Editor',
-        [
-            ['Editor core', 'editor-core'],
-            ['Editor', 'editor'],
-            ['Editor views', 'editor-react'],
-            ['LSP', 'lsp'],
-            ['Merge', 'merge']
-        ]
-    ],
-    [
-        'Platform',
-        [
-            ['Shell', 'shell'],
-            ['Service', 'service'],
-            ['Database', 'database'],
-            ['Utils', 'utils']
-        ]
-    ],
-    [
-        'Canvas',
-        [
-            ['Drawing', 'drawing'],
-            ['Diagram', 'diagram'],
-            ['Plan', 'plan']
-        ]
-    ]
-];
-
-const folders = PACKAGES.flatMap(([, packages]) => packages.map(([, folder]) => folder));
+const folders = PACKAGE_AREAS.flatMap(({ packages }) => packages.map(({ folder }) => folder));
 
 export const nav: DefaultTheme.NavItem[] = [
     { text: 'Guide', link: '/guide/', activeMatch: '^/guide/' },
@@ -65,9 +18,9 @@ export const nav: DefaultTheme.NavItem[] = [
         activeMatch: `^/(${folders.join('|')})/`,
         items: [
             { text: 'Choosing packages', link: '/guide/packages' },
-            ...PACKAGES.map(([area, packages]) => ({
-                text: area,
-                items: packages.map(([label, folder]) => ({ text: label, link: `/${folder}/` }))
+            ...PACKAGE_AREAS.map(({ title, packages }) => ({
+                text: title,
+                items: packages.map(({ label, folder }) => ({ text: label, link: `/${folder}/` }))
             }))
         ]
     },
@@ -91,10 +44,10 @@ const guide: DefaultTheme.SidebarItem[] = [
 const reference: DefaultTheme.SidebarItem[] = [
     group('Reference', [['All packages', '/reference/']]),
     // Every package keeps its reference at the same place in its folder.
-    ...PACKAGES.map(([area, packages]) =>
+    ...PACKAGE_AREAS.map(({ title, packages }) =>
         group(
-            area,
-            packages.map(([label, folder]): [string, string] => [label, `/${folder}/reference`])
+            title,
+            packages.map(({ label, folder }): [string, string] => [label, `/${folder}/reference`])
         )
     )
 ];
@@ -220,6 +173,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['List selection', '/ui/utilities/list-selection'],
         ['Pointer drag', '/ui/utilities/pointer-drag'],
         ['Shortcuts', '/ui/utilities/shortcuts'],
+        ['Theme preference', '/ui/utilities/theme-preference'],
         ['UIProvider', '/ui/utilities/ui-provider']
     ]),
     group('Formatting', [
@@ -231,6 +185,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
     ]),
     group('Hooks', [
         ['useAsyncAction', '/ui/hooks/use-async-action'],
+        ['useCameraWheel', '/ui/hooks/use-camera-wheel'],
         ['useColumnResize', '/ui/hooks/use-column-resize'],
         ['useContentSize', '/ui/hooks/use-content-size'],
         ['useNow', '/ui/hooks/use-now'],
@@ -255,9 +210,11 @@ const desktopShell: DefaultTheme.SidebarItem[] = [
         ['Quitting', '/shell/quitting'],
         ['Window state', '/shell/window-state'],
         ['Theme', '/shell/theme'],
+        ['Secrets', '/shell/secrets'],
         ['App scheme', '/shell/app-scheme'],
         ['Navigation and links', '/shell/navigation'],
         ['IPC and senders', '/shell/ipc'],
+        ['Login path', '/shell/login-path'],
         ['Bridge', '/shell/bridge']
     ]),
     group('Reference', [['Options and exports', '/shell/reference']])
@@ -405,7 +362,6 @@ export const sidebar: DefaultTheme.SidebarMulti = {
             ['Data', '/intelligent-ui/components/data'],
             ['Structure', '/intelligent-ui/components/structure'],
             ['Content', '/intelligent-ui/components/content'],
-            ['Places', '/intelligent-ui/components/places'],
             ['Host links', '/intelligent-ui/components/links'],
             ['Inputs', '/intelligent-ui/components/inputs'],
             ['Choices', '/intelligent-ui/components/choices']
@@ -438,6 +394,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
             ['Subagents', '/agents-react/chat/subagents'],
             ['Forks', '/agents-react/chat/forks'],
             ['Limits', '/agents-react/chat/limits'],
+            ['Chat list', '/agents-react/chat/chat-list'],
             ['Chat parts', '/agents-react/chat/parts'],
             ['Attachments and mentions', '/agents-react/chat/attachments'],
             ['Intelligent UI', '/agents-react/chat/intelligent-ui'],
@@ -450,12 +407,21 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         ]),
         group('Usage', [
             ['UsagePage', '/agents-react/usage/usage-page'],
-            ['Charts and tiles', '/agents-react/usage/charts'],
             ['Plan limits', '/agents-react/usage/limits']
         ]),
         group('Reference', [['Exports', '/agents-react/reference']])
     ],
     '/utils/': utils,
+    '/dev/': [
+        group('Development scripts', [
+            ['Overview', '/dev/'],
+            ['Starting Electron', '/dev/electron'],
+            ['Linking a checkout', '/dev/link'],
+            ['Module cycles', '/dev/module-cycles'],
+            ['React packages', '/dev/react-compiler']
+        ]),
+        group('Reference', [['Exports', '/dev/reference']])
+    ],
     '/merge/': [
         group('Merge', [
             ['Overview', '/merge/'],

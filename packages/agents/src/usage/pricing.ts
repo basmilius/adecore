@@ -18,7 +18,7 @@ const CACHE_READ_SHARE = 0.1;
 const CACHE_WRITE_SHARE = 1.25;
 const CACHE_WRITE_1H_SHARE = 2;
 
-export interface TokenRates {
+interface TokenRates {
     input: number;
     output: number;
     cacheRead: number;
@@ -27,7 +27,7 @@ export interface TokenRates {
 }
 
 /* The rates of a whole request once its prompt holds more than `above` tokens. */
-export interface LongContextRates extends TokenRates {
+interface LongContextRates extends TokenRates {
     above: number;
 }
 
@@ -52,16 +52,7 @@ const AMBIGUOUS = new Set(['opus', 'sonnet', 'haiku', 'fable', 'gpt', 'codex', '
 const PROVIDERS = new Set(['anthropic', 'openai']);
 const MODES = new Set(['chat', 'responses']);
 
-interface LiteLlmEntry {
-    [key: string]: unknown;
-    input_cost_per_token?: unknown;
-    output_cost_per_token?: unknown;
-    cache_read_input_token_cost?: unknown;
-    cache_creation_input_token_cost?: unknown;
-    litellm_provider?: unknown;
-    mode?: unknown;
-    provider_specific_entry?: unknown;
-}
+type LiteLlmEntry = Record<string, unknown>;
 
 function rate(value: unknown): number | null {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -347,7 +338,7 @@ export class PriceBook {
     }
 
     get pricing(): UsagePricing {
-        return { source: this.table.size === 0 ? 'none' : this.source, fetchedAt: this.fetchedAt, models: this.table.size };
+        return { source: this.source, fetchedAt: this.fetchedAt, models: this.table.size };
     }
 
     look(model: string, serviceTier?: string, timestampMs?: number): PriceLookup {

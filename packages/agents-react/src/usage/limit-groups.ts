@@ -8,13 +8,16 @@ import {
     type UsageProvider,
     type UsageWindow
 } from '@adecore/agent-contracts';
-import { formatAgo } from '@adecore/ui/format';
+import { formatAgo, formatClock, formatWeekdayClock, isSameDay } from '@adecore/ui/format';
 import i18next from 'i18next';
-import { limitsAccountId } from '../agents/account-limits';
+import { currentWindow, limitsAccountId } from '../agents/account-limits';
 import { accountName, accountsOfKind, accountStatusLine } from '../agents/accounts';
 import { PROVIDER_LABELS } from './format';
 
 const MINUTE = 60_000;
+
+/* The host reads an account in use every five minutes, so older numbers missed a read. */
+const OLD_AFTER_MS = 10 * MINUTE;
 
 export interface LimitAccount {
     id: string;
@@ -131,6 +134,53 @@ export function ringWindows(windows: readonly UsageWindow[]): readonly UsageWind
     return windows.filter((window) => fullest.includes(window));
 }
 
+export type UsageLevel = 'spent' | 'low' | 'ok';
+
+/* Decides the color of a window's use wherever it is drawn: red where it is nearly spent, amber where it is worth knowing. */
+export function usageLevel(used: number): UsageLevel {
+    return used >= 0.9 ? 'spent' : used >= 0.7 ? 'low' : 'ok';
+}
+
+/* Room to spare is not news, so it takes the text color. */
+export const TEXT_TONES: Record<UsageLevel, string> = { spent: 'text-status-error', low: 'text-status-needs-you', ok: 'text-text' };
+
+/* When a window resets, by the clock today and with the weekday on another day. */
+export function resetAtLabel(resetsAt: number, now: number): string {
+    return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
+}
+
+/* The windows that hold an account back, as they stand now; none after a failed read, whose numbers are old. */
+function runningWindows({ entry }: LimitAccount, now: number): readonly UsageWindow[] {
+    return entry === null || entry.unavailable !== null ? [] : entry.windows.map((window) => currentWindow(window, now));
+}
+
+/* How many accounts have a window that is nearly spent. */
+export function spentAccounts(groups: readonly LimitGroup[], now: number): number {
+    return groups.flatMap((group) => group.accounts).filter((account) => runningWindows(account, now).some((window) => usageLevel(window.used) === 'spent'))
+        .length;
+}
+
+/* The window nearest its limit across every account, once it is worth knowing; null while there is room everywhere. */
+export function fullestWindow(groups: readonly LimitGroup[], now: number): { name: string; window: UsageWindow } | null {
+    const [fullest] = groups
+        .flatMap((group) =>
+            group.accounts.flatMap((account) =>
+                runningWindows(account, now).map((window) => ({
+                    name: group.accounts.length > 1 ? account.name : PROVIDER_LABELS[group.kind],
+                    window
+                }))
+            )
+        )
+        .sort((a, b) => b.window.used - a.window.used);
+
+    return fullest === undefined || usageLevel(fullest.window.used) === 'ok' ? null : fullest;
+}
+
+/* Whether any account has a plan to speak of; one on an API key has none, and never will. */
+export function hasPlans(groups: readonly LimitGroup[]): boolean {
+    return groups.some((group) => group.accounts.some((account) => account.entry?.unavailable?.reason !== 'no-subscription'));
+}
+
 /* The bar as words for whoever cannot see the mark: how much is used and how that stands against an even pace. */
 export function paceText(window: UsageWindow, now: number): string {
     const percent = Math.round(window.used * 100);
@@ -149,8 +199,32 @@ export function checkedAge(entry: UsageLimitsProvider, now: number): number | nu
     return Math.max(0, now - entry.checkedAt);
 }
 
+/* Whether the numbers may no longer be right, since nobody read them for a while. */
+export function isOld(entry: UsageLimitsProvider, now: number): boolean {
+    return (checkedAge(entry, now) ?? 0) >= OLD_AFTER_MS;
+}
+
+/* The age of numbers that may no longer be right, in words; null while they are recent. */
+export function oldAge(entry: UsageLimitsProvider, now: number): string | null {
+    const age = checkedAge(entry, now);
+
+    return age !== null && isOld(entry, now) ? formatAgo(age) : null;
+}
+
+/* The numbers are from before a read that failed. */
+export function isLastKnown(entry: UsageLimitsProvider | null): boolean {
+    return entry?.unavailable?.reason === 'failed' && entry.windows.length > 0;
+}
+
 export function showsWindows(entry: UsageLimitsProvider | null): boolean {
-    return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || entry.unavailable.reason === 'failed');
+    return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || isLastKnown(entry));
+}
+
+/* A snapshot kept after the host did not answer: every entry reads as one whose own read failed. */
+export function keptLimits(limits: UsageLimitsSnapshot, failed: boolean): UsageLimitsSnapshot {
+    return failed
+        ? { providers: limits.providers.map((entry) => ({ ...entry, unavailable: entry.unavailable ?? { reason: 'failed', message: null } })) }
+        : limits;
 }
 
 /* When the numbers came in and from where: a read of the machine's own, or a turn that reported them. Null before the first read. */
@@ -164,6 +238,13 @@ export function checkedLabel(entry: UsageLimitsProvider, now: number): string | 
     const when = formatAgo(past);
 
     return entry.source === 'event' ? i18next.t('agent-usage:limits.checked.fromTurn', { when }) : when;
+}
+
+/* What the numbers beside a failed read are, and how old. */
+export function lastKnownLabel(entry: UsageLimitsProvider, now: number): string {
+    const age = checkedAge(entry, now);
+
+    return age === null ? `${i18next.t('agent-usage:limits.lastKnown')}.` : i18next.t('agent-usage:limits.lastKnownWhen', { when: formatAgo(age) });
 }
 
 export function explain(provider: UsageLimitsProvider): string | null {

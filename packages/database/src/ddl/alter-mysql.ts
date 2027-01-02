@@ -1,7 +1,7 @@
 import { columnSpecSql } from './column.ts';
 import { foreignKeySql, inlineIndexSql, mysqlOptionsSql } from './create.ts';
 import { columnList, quote, tableName, type Dialect } from './dialect.ts';
-import type { TableDiff } from './diff.ts';
+import type { KeptColumn, TableDiff } from './diff.ts';
 import type { ColumnDraft, TableDraft } from './draft.ts';
 
 function positionSql(dialect: Dialect, after: string | null): string {
@@ -32,6 +32,14 @@ export function mysqlAlterSql(dialect: Dialect, schema: string, original: TableD
     const reusesName = diff.droppedForeignKeys.some((dropped) => dropped.name !== '' && diff.addedForeignKeys.some((added) => added.name === dropped.name));
     const split = (positioned && diff.keptColumns.some((kept) => kept.renamed)) || reusesName;
 
+    // The server refuses a column that counts up without a key, so one whose keys change counts only from the second statement, which adds them.
+    const pausesCounting = ({ original: before, column: after }: KeptColumn): boolean => {
+        const losesKey =
+            (diff.primaryKeyChanged && original.primaryKey.includes(before.name)) || diff.droppedIndexes.some((index) => index.columns.includes(before.name));
+
+        return split && (before.autoIncrement ? losesKey : after.autoIncrement);
+    };
+
     for (const foreignKey of diff.droppedForeignKeys) {
         early.push(`DROP FOREIGN KEY ${quote(dialect, foreignKey.name)}`);
     }
@@ -53,23 +61,26 @@ export function mysqlAlterSql(dialect: Dialect, schema: string, original: TableD
     }
 
     for (const kept of diff.keptColumns) {
-        const verb = kept.renamed ? 'CHANGE' : 'MODIFY';
+        const paused = pausesCounting(kept);
 
-        if (split) {
-            if (kept.renamed || kept.redefined) {
-                early.push(column(verb, kept.column, kept.original.name, null));
-            }
-
-            if (kept.moved) {
-                late.push(column('MODIFY', kept.column, null, positionSql(dialect, kept.after)));
-            }
-        } else if (kept.renamed || kept.redefined || kept.moved) {
-            early.push(column(verb, kept.column, kept.original.name, kept.moved ? positionSql(dialect, kept.after) : null));
+        if (kept.renamed || (kept.redefined && !kept.moved) || (paused && kept.original.autoIncrement)) {
+            const target = paused ? { ...kept.column, autoIncrement: false } : kept.column;
+            early.push(column(kept.renamed ? 'CHANGE' : 'MODIFY', target, kept.original.name, null));
         }
     }
 
-    for (const added of diff.addedColumns) {
-        late.push(column('ADD', added.column, null, added.placed ? positionSql(dialect, added.after) : null));
+    // The server looks a position up among the columns placed so far, so moves and adds go in the order of the draft.
+    for (const target of draft.columns) {
+        const kept = diff.keptColumns.find((candidate) => candidate.column === target);
+        const added = diff.addedColumns.find((candidate) => candidate.column === target);
+
+        if (kept?.moved) {
+            late.push(column('MODIFY', target, null, positionSql(dialect, kept.after)));
+        } else if (kept !== undefined && target.autoIncrement && pausesCounting(kept)) {
+            late.push(column('MODIFY', target, null, null));
+        } else if (added !== undefined) {
+            late.push(column('ADD', target, null, added.placed ? positionSql(dialect, added.after) : null));
+        }
     }
 
     if (diff.primaryKeyChanged && draft.primaryKey.length > 0) {

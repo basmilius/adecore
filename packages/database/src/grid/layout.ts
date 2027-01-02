@@ -22,7 +22,9 @@ const CHARACTER_WIDTH = 8;
 const CELL_PADDING = 24;
 const KEY_ICON_ROOM = 18;
 const GUTTER_MIN_WIDTH = 40;
-const SAMPLE_ROWS = 50;
+
+/* How many rows of a page an estimated width looks at. */
+export const SAMPLE_ROWS = 50;
 
 /* The arrow and the position number a sorted header carries after its name. */
 const SORT_ROOM = 24;

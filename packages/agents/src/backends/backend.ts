@@ -34,12 +34,6 @@ export class ResumeFailedError extends Error {
     }
 }
 
-/*
- * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
- * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
- * Everything a provider does differently lives behind this interface.
- */
-
 /* An MCP server a chat's agent loads beside the ones of its own configuration. */
 export interface ChatMcpServer {
     name: string;
@@ -92,6 +86,9 @@ export interface BackendLaunch {
     folders?: readonly string[];
     // False keeps the CLI from loading configuration out of `cwd` (settings, hooks, MCP servers); absent loads it.
     projectConfig?: boolean;
+    // The folder the agent keeps what it remembers in, absolute, instead of the one its CLI picks for `cwd`. Only Claude
+    // Code has one to move (`autoMemoryDirectory`).
+    memoryFolder?: string;
     // MCP servers the session loads, each in the form its backend's CLI takes them: a session request, an SDK option
     // or arguments on the command line.
     mcpServers?: readonly ChatMcpServer[];
@@ -99,6 +96,8 @@ export interface BackendLaunch {
     promptSuggestions?: boolean;
     // Whether another agent delegated this chat its work, for a CLI that marks such a session as a subagent's.
     subagent?: boolean;
+    // Whether the backend reports the input of a tool call while the model writes it, for a protocol that streams it; absent is no.
+    toolInputs?: boolean;
     // Whether a task the chat gave still owes it a wake, asked at the end of a turn, so a CLI whose goal would send the agent on holds off.
     owesWake?(): boolean | Promise<boolean>;
     spawn?: SpawnChatProcess;
@@ -192,10 +191,24 @@ export type BackendEvent =
     | { type: 'thinking.progress'; tokens: number }
     // The model went on to a tool call, whose input it may take long to write before `tool.started` can say so.
     | { type: 'thinking.ended' }
+    // The input of a main-chain call while the model writes it, only from a launch with `toolInputs`: raw JSON text in pieces,
+    // each under the id `tool.started` names later. `complete` is false for one whose message or turn ended first.
+    | { type: 'input.started'; ref: string; name: string }
+    | { type: 'input.delta'; ref: string; text: string }
+    | { type: 'input.ended'; ref: string; complete: boolean }
     | { type: 'tool.started'; ref: string; name: string; input: unknown; parentRef: string | null; changes?: ChatFileChange[] }
     | { type: 'tool.progress'; ref: string; startedAt: number | null; description: string | null }
     | { type: 'tool.output'; ref: string; text: string }
-    | { type: 'tool.done'; ref: string; output: string | null; state: 'done' | 'error'; changes?: ChatFileChange[]; stopped?: boolean }
+    | {
+          type: 'tool.done';
+          ref: string;
+          output: string | null;
+          state: 'done' | 'error';
+          changes?: ChatFileChange[];
+          stopped?: boolean;
+          // The CLI calls it done, with an outcome nobody here knows.
+          outcomeUnknown?: boolean;
+      }
     | {
           type: 'approval.requested';
           requestId: string;
@@ -237,12 +250,14 @@ export type BackendEvent =
     | { type: 'task.model'; ref: string; model: string }
     // A task the CLI runs beside the turn (a background subagent, a backgrounded command) settled.
     // Its summary is what the CLI says came of it, and what a turn the CLI opens on its own is about.
+    // `stopped` is set beside a false `ok` for one that was stopped and did not fail.
     | {
           type: 'task.done';
           ref: string | null;
           taskId?: string | null;
           summary: string | null;
           ok: boolean;
+          stopped?: boolean;
           usage?: ChatSubagentUsage | null;
           outputFile?: string | null;
       }
@@ -265,7 +280,8 @@ export type BackendEvent =
     | { type: 'goal'; goal: ChatGoal | null }
     // `replaces` is set when the CLI moved the session off that pick for good, so a chat still on it follows to `model`.
     | { type: 'model'; model: string; replaces?: string }
-    | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string }
+    // `limit` is set on a request a limit refused, and `parentRef` names the subagent that made it.
+    | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string; limit?: ChatTurnLimit; parentRef?: string }
     // Every MCP server this process could not use so far, said again as the list grows.
     | { type: 'mcp.unavailable'; servers: readonly UnavailableMcpServer[] }
     // The CLI may go quiet now without ending the turn (a retry it runs itself, a prompt sent); the next event of any kind is word from it.
@@ -283,6 +299,8 @@ export type BackendEvent =
           code?: string;
           native?: { turnId?: string; lastUuid?: string };
           limit?: ChatTurnLimit;
+          // Set beside `limit` when `error` is no refusal by it, or may not be, so a client keeps that error on a line of its own.
+          otherError?: boolean;
           // The next prompt needs fresh process credentials, once native work and requests have settled.
           replaceProcess?: boolean;
           // The API no longer takes the CLI's login, which a person renews by logging in again.
@@ -299,6 +317,11 @@ export interface BackendHost {
 
 export type BackgroundOutput = Omit<ChatBackgroundOutputResult, 'ended'>;
 
+/*
+ * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
+ * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
+ * Everything a provider does differently lives behind this interface.
+ */
 export interface ChatBackend {
     readonly acknowledgesTurns?: boolean;
     readonly running: boolean;

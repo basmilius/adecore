@@ -4,11 +4,29 @@ The host reads what the CLIs cost from their transcripts, and how much of each p
 
 ## Summaries
 
-`UsageService` reads the CLIs' transcripts, keeps an index in the data folder, and answers `usage.summary` for a period in the viewer's time zone. `usage.subscribe` keeps it scanning while a client follows. Every cost is an estimate, and a model without a known price costs `null`. [Storage](/agents/storage#usage) covers the files it keeps.
+`UsageService` reads the CLIs' transcripts, keeps an index in the data folder, and answers `usage.summary` for a period in the viewer's time zone. `usage.subscribe` keeps it scanning while a client follows. The index leaves memory ten minutes after the last question once no client follows, and the next question reads it from disk again. Every cost is an estimate, and a model without a known price costs `null`. [Storage](/agents/storage#usage) covers the files it keeps.
 
 The scanner reads Grok's per-session `usage.json` under `$GROK_HOME/sessions/` (default `~/.grok`) without counting a turn twice. Grok's own cost (`costUsdTicks`) wins over the price table. Grok has no plan reader, so it has no limits.
 
 Codex moves a session it archives to `archived_sessions/` beside `sessions/`. The scanner reads both and counts a file that moved once. It also follows a linked folder inside a transcript folder, except into a folder it reads anyway, such as the sessions of another account.
+
+## Sessions
+
+`UsageService.sessions(asked)` gives what each session spent since it began, over any number of days and resumes. Each `UsageSession` in `asked` is a `provider` with the CLI's own `sessionId`, which a chat keeps.
+
+```ts
+const [spent] = await usage.sessions([{ provider: 'claude', sessionId }]);
+
+if (spent !== undefined) {
+    show(spent.costUsd, spent.partial, spent.totals, spent.models);
+}
+```
+
+The answer is a `SessionUsage` per session, in the order asked for, with a `SessionModelUsage` for every model it used. A session nothing was counted for is left out. `costUsd` is `null` when no call has a known price. `partial` is true when some calls have one and others do not, so the session cost at least `costUsd`.
+
+A session includes its subagents. Codex gives each one a session of its own, which counts for every session above it, so adding up a session and its subagent counts the subagent twice. A fork a person made stands alone. A message that two transcripts hold counts once, for the one that was read first.
+
+The numbers are at most a minute old, like those of a summary. The service lays the calls out by session once after a scan found something new, so ask for all sessions of a list in one call.
 
 ## Prices
 
@@ -69,8 +87,8 @@ const usage = new UsageService({
 | Helper | What it gives |
 | --- | --- |
 | `usageRootsOf(accounts)` | The transcript folders of every account the machine has. |
-| `usageAccountsOf(accounts, nameOf)` | Every account the usage page may filter by, on or off, since what it spent still counts. |
-| `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads: the default account of every CLI and every other one that is on and signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
+| `usageAccountsOf(accounts, nameOf)` | Every account the usage page may filter by, on or off, since what it spent still counts. `UsageService` leaves out a default account no record names, such as that of a CLI that is not installed, unless the request filters by it. |
+| `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads, of the accounts that are on: the default one of every CLI and every other one that is signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
 | `chatSessionAccounts(chats)` | The account each CLI session of a chat ran under, for transcript folders that accounts share. |
 
-`knownProjects` returns the projects your app knows, so the usage page shows a folder under your project's name. `UsageMonitorOptions` lists every option of the monitor. Hand both services to `usageHandlers(usage, limits)` from `@adecore/agents/host` to answer the requests.
+`knownProjects` returns the projects your app knows, so the usage page shows a folder under your project's name. A folder in no git repository counts for the nearest known project above it. `UsageMonitorOptions` lists every option of the monitor. Hand both services to `usageHandlers(usage, limits)` from `@adecore/agents/host` to answer the requests.

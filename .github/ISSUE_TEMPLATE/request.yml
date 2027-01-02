@@ -12,8 +12,10 @@ body:
       label: Which app is this for?
       options:
         - Ruimte
-        - AfterMotion
-        - Command Center
+        - Zegel
+        - Observatory
+        - House Studio
+        - Meteocons Studio
         - Other
     validations:
       required: true
@@ -31,6 +33,7 @@ body:
         - database-linux-arm64
         - database-linux-x64
         - database-win32-x64
+        - dev
         - diagram
         - drawing
         - editor

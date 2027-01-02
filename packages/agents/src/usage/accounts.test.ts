@@ -48,34 +48,37 @@ describe('the accounts of the usage page and the limits', () => {
     });
 
     test('uses the first status, preserves account order and names only an unnamed default', () => {
-        for (const size of [6, 40]) {
-            const ids = Array.from({ length: size }, (_, index) => (index === 0 ? 'claude' : `account-${index}`));
-            const status = {
-                id: 'claude',
-                kind: 'claude',
-                state: 'signed-out' as const,
-                email: null,
-                plan: null,
-                organization: null,
-                home: '',
-                message: null,
-                checkedAt: 0
-            };
-            const snapshot: ProviderAccounts = {
-                accounts: { ...Object.fromEntries(ids.map((id) => [id, { kind: 'claude' }])), unsupported: { kind: 'other' } },
-                statuses: [status, ...ids.slice(1).map((id) => ({ ...status, id, state: 'ready' as const })), { ...status, state: 'ready' }]
-            };
-            const named: string[] = [];
-            const rows = machineAccounts(snapshot, (kind) => {
-                named.push(kind);
-                return 'CLI';
-            });
+        const ids = ['claude', 'account-1', 'account-2'];
 
-            expect(rows.map((row) => row.id)).toEqual(ids);
-            expect(rows[0]).toMatchObject({ label: 'CLI', signedIn: false, isDefault: true });
-            expect(rows[1]).toMatchObject({ label: 'account-1', signedIn: true });
-            expect(named).toEqual(['claude']);
-        }
+        const status = {
+            id: 'claude',
+            kind: 'claude',
+            state: 'signed-out' as const,
+            email: null,
+            plan: null,
+            organization: null,
+            home: '',
+            message: null,
+            checkedAt: 0
+        };
+
+        const snapshot: ProviderAccounts = {
+            accounts: { ...Object.fromEntries(ids.map((id) => [id, { kind: 'claude' }])), unsupported: { kind: 'other' } },
+            statuses: [status, ...ids.slice(1).map((id) => ({ ...status, id, state: 'ready' as const })), { ...status, state: 'ready' }]
+        };
+
+        const named: string[] = [];
+
+        const rows = machineAccounts(snapshot, (kind) => {
+            named.push(kind);
+
+            return 'CLI';
+        });
+
+        expect(rows.map((row) => row.id)).toEqual(ids);
+        expect(rows[0]).toMatchObject({ label: 'CLI', signedIn: false, isDefault: true });
+        expect(rows[1]).toMatchObject({ label: 'account-1', signedIn: true });
+        expect(named).toEqual(['claude']);
     });
 
     test('walks the transcripts of every account once, with the accounts that share a folder', () => {

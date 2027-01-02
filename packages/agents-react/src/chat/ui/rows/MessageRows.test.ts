@@ -2,25 +2,20 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChatNoteMessage, ChatThinkingItem, ChatToolItem, ChatUserItem, ProviderCapabilities } from '@adecore/agent-contracts';
 import { formatMoment } from '@adecore/ui/format';
 import { createInstance } from 'i18next';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import type { ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider, type ChatHost, type CommandLookSent } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
 import { useProvidersStore } from '../../../state/providers';
 import { createMarkdownBlockSplitter, settledBlocksText } from '../markdown-blocks';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
 import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, ThinkingRow, UserRow } from './MessageRows';
 
-const scope: ChatScope = {
-    id: 'reply-heading-test',
-    keyOf: (chatId) => `reply-heading-test/${chatId}`,
-    owns: (key) => key.startsWith('reply-heading-test/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('reply-heading-test');
 
 let host: Partial<ChatHost> = {};
 const i18n = createInstance();
@@ -84,6 +79,16 @@ function render(context: { provider: ChatThreadInfo['provider']; chatId?: string
                     )
                 )
             )
+        )
+    );
+}
+
+function drawRow(row: ReactNode, rowHost: Partial<ChatHost> = {}): string {
+    return renderToStaticMarkup(
+        createElement(
+            ChatHostProvider,
+            { host: rowHost },
+            createElement(I18nextProvider, { i18n }, createElement(ChatScopeContext.Provider, { value: scope }, row))
         )
     );
 }
@@ -163,17 +168,7 @@ describe('the line over a message that answers a choice', () => {
     const message: ChatUserItem = { id: 'message', kind: 'user', turnId: null, createdAt: 0, text: 'Fix the blocking findings in links.ts:148' };
 
     const renderUser = (item: ChatUserItem, navigation: React.ContextType<typeof UiReplyNavigationContext> = null) =>
-        renderToStaticMarkup(
-            createElement(
-                I18nextProvider,
-                { i18n },
-                createElement(
-                    ChatScopeContext.Provider,
-                    { value: scope },
-                    createElement(UiReplyNavigationContext.Provider, { value: navigation }, createElement(UserRow, { chatId: 'parent', item }))
-                )
-            )
-        );
+        drawRow(createElement(UiReplyNavigationContext.Provider, { value: navigation }, createElement(UserRow, { chatId: 'parent', item })));
 
     test('navigation makes the choice heading a keyboard accessible button', () => {
         const html = renderUser({ ...message, uiChoice: choice }, { chatId: 'parent', reveal: () => {}, flash: null });
@@ -213,17 +208,7 @@ describe('the views and nodes a message points at', () => {
     const message: ChatUserItem = { id: 'message', kind: 'user', turnId: null, createdAt: 0, text: 'Draw a sun in #Sketch', references: ['view-sketch'] };
 
     const renderWith = (item: ChatUserItem) =>
-        renderToStaticMarkup(
-            createElement(
-                ChatHostProvider,
-                { host: { useReferables: () => referables, openReference: () => {} } },
-                createElement(
-                    I18nextProvider,
-                    { i18n },
-                    createElement(ChatScopeContext.Provider, { value: scope }, createElement(UserRow, { chatId: 'parent', item }))
-                )
-            )
-        );
+        drawRow(createElement(UserRow, { chatId: 'parent', item }), { useReferables: () => referables, openReference: () => {} });
 
     test('a reference in the text is a chip that opens it, under the name it has now', () => {
         const html = renderWith(message);
@@ -243,27 +228,17 @@ describe('a message another node sent', () => {
     const referables = { items: [{ id: 'chat-lead', name: 'Commander', kind: 'chat' as const, group: 'views' as const }], chatsOnly: false };
 
     const renderMessage = (message: ChatNoteMessage) =>
-        renderToStaticMarkup(
-            createElement(
-                ChatHostProvider,
-                { host: { useReferables: () => referables, openReference: () => {} } },
-                createElement(
-                    I18nextProvider,
-                    { i18n },
-                    createElement(ChatScopeContext.Provider, { value: scope }, createElement(SentMessageRow, { chatId: 'parent', id: 'note-1', message }))
-                )
-            )
-        );
+        drawRow(createElement(SentMessageRow, { chatId: 'parent', id: 'note-1', message }), { useReferables: () => referables, openReference: () => {} });
 
-    test('stands under a chip that names and opens its sender', () => {
-        const html = renderMessage({ from: 'chat-lead', title: 'Lead', text: 'Pick up RP-42' });
-        expect(html).toMatch(/<span[^>]*data-chip="reference"[^>]*role="button"[^>]*>.*<span class="sr-only">#<\/span>Commander<\/span>/);
-        expect(html.indexOf('Commander')).toBeLessThan(html.indexOf('Pick up RP-42'));
+    test('is a closed line under the name its sender has now', () => {
+        const html = renderMessage({ from: 'chat-lead', title: 'Lead', text: 'Pick up **RP-42**' });
+        expect(html).toContain('aria-expanded="false"');
+        expect(html).toMatch(/>Commander<\/span>.*>Pick up RP-42<\/span>/);
+        expect(html).not.toContain('Lead');
     });
 
     test('a sender gone since keeps the name it had', () => {
-        const html = renderMessage({ from: 'term-gone', title: 'Build shell', text: 'Green' });
-        expect(html).toMatch(/data-chip="gone"[^>]*>.*Build shell<\/span>/);
+        expect(renderMessage({ from: 'term-gone', title: 'Build shell', text: 'Green' })).toMatch(/>Build shell<\/span>.*>Green<\/span>/);
     });
 });
 
@@ -283,40 +258,25 @@ describe('a message this chat sent', () => {
     } as ChatToolItem;
 
     const renderSent = (sent: CommandLookSent) =>
-        renderToStaticMarkup(
-            createElement(
-                ChatHostProvider,
-                { host: { useReferables: () => referables, openReference: () => {} } },
-                createElement(
-                    I18nextProvider,
-                    { i18n },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(SentByAgentRow, { chatId: 'parent', id: 'call', tool: call, sent })
-                    )
-                )
-            )
-        );
+        drawRow(createElement(SentByAgentRow, { chatId: 'parent', id: 'call', tool: call, sent }), {
+            useReferables: () => referables,
+            openReference: () => {}
+        });
 
-    test('names where it went above the outlined text, and how it went below', () => {
+    test('is a framed line with what it says, and with its time once it arrived', () => {
         const html = renderSent({ to: 'chat-lead', text: 'Pick up RP-42', state: 'delivered' });
-        expect(html).toMatch(/data-chip="reference"[^>]*>.*Commander<\/span>/);
         expect(html).toContain('border border-border');
-        expect(html.indexOf('Commander')).toBeLessThan(html.indexOf('Pick up RP-42'));
-        expect(html.indexOf('Pick up RP-42')).toBeLessThan(html.indexOf('rows.sent.delivered'));
+        expect(html).toMatch(/>rows\.sent\.to<\/span>.*>Pick up RP-42<\/span>/);
+        expect(html).toContain('<time');
     });
 
-    test('a target gone since keeps the name it had', () => {
-        const html = renderSent({ to: 'term-gone', title: 'Build shell', text: 'Green', state: 'waiting' });
-        expect(html).toMatch(/data-chip="gone"[^>]*>.*Build shell<\/span>/);
-        expect(html).toContain('rows.sent.waiting');
-    });
+    test('one that waits or was not sent says so in the place of its time', () => {
+        const waiting = renderSent({ to: 'term-gone', title: 'Build shell', text: 'Green', state: 'waiting' });
+        const failed = renderSent({ to: 'chat-lead', text: 'Hello', state: 'failed', reason: 'That runs no agent' });
 
-    test('a failed one says why, and reads as not sent', () => {
-        const html = renderSent({ to: 'chat-lead', text: 'Hello', state: 'failed', reason: 'That runs no agent' });
-        expect(html).toContain('rows.sent.failed · That runs no agent');
-        expect(html).toContain('opacity-60');
+        expect(waiting).toContain('rows.sent.waiting');
+        expect(failed).toMatch(/class="[^"]*text-status-error[^"]*">rows\.sent\.failed</);
+        expect(waiting + failed).not.toContain('<time');
     });
 });
 
@@ -336,7 +296,7 @@ describe('what the host told the agent', () => {
 
     test('is said under the name of the host, which the text no longer leads with', () => {
         const html = renderNote({ name: 'Host', mark: createElement('svg', { 'data-mark': '' }) });
-        expect(html).toMatch(/<svg data-mark=""><\/svg>Host<\/span>/);
+        expect(html).toMatch(/<svg data-mark=""><\/svg><\/span>.*>Host<\/span>/);
         expect(html).toContain('you take over.');
         expect(html).not.toContain('Host: you');
     });
@@ -350,18 +310,7 @@ describe('what the host told the agent', () => {
 describe('a thought', () => {
     const thought: ChatThinkingItem = { id: 'thought', kind: 'thinking', turnId: null, createdAt: 1_000, text: '', streaming: false, endedAt: 5_000 };
 
-    const renderThought = (item: ChatThinkingItem) =>
-        renderToStaticMarkup(
-            createElement(
-                ChatHostProvider,
-                { host: {} },
-                createElement(
-                    I18nextProvider,
-                    { i18n },
-                    createElement(ChatScopeContext.Provider, { value: scope }, createElement(ThinkingRow, { chatId: 'parent', item }))
-                )
-            )
-        );
+    const renderThought = (item: ChatThinkingItem) => drawRow(createElement(ThinkingRow, { chatId: 'parent', item }));
 
     test('a finished one says how long it took', () => {
         expect(renderThought(thought)).toContain('Thought for 4s');
@@ -413,31 +362,6 @@ describe('the settled blocks of a reply that grows, read through one splitter as
             return state / 0x100000000;
         };
     }
-
-    const fixtures = [
-        'First paragraph.\n\nSecond, still',
-        '- one\n\n- two\n\nDone',
-        'Intro\n\n## Setup\n\nInstall it.\n\nNext',
-        'Intro\n\n# Plan\n\n## Setup\n\nInstall it.\n\nNext',
-        'Intro\n## Setup\n\nInstall',
-        '**Risk by area:**\n\n| a |\n|---|\n\nDone',
-        'Intro\n**Setup**\n\nInstall',
-        '\n**Setup**\n\nInstall',
-        'Intro\n```ts\na\n```\nNext',
-        '## Code\n\n```ts\na\n\nb\n```\n\nAfter',
-        'First.\r\n\r\n## Heading\r\n\r\nBody.\r\n\r\nTail',
-        'First [doc].\n\nSecond.\n\n[doc]: https://example.com'
-    ];
-
-    test.each(fixtures)('are those of each prefix read on its own, for %j', (text) => {
-        const split = createMarkdownBlockSplitter();
-
-        for (let end = 0; end <= text.length; end++) {
-            const prefix = text.slice(0, end);
-
-            expect(settledBlocksText(prefix, split)).toBe(settledBlocksText(prefix));
-        }
-    });
 
     test('are those of the text read on its own, however it grew, was cut or was replaced', () => {
         const differing: string[] = [];

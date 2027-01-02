@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatTurnItem } from '@adecore/agent-contracts';
 import { z } from 'zod';
+import { chatWatch } from '../chat/chat-session.fixture.test.ts';
 import { chatOpener } from '../chat/wake-chat.ts';
 import { AgentHost } from '../host/agent-host.ts';
 import { DeliverMessageWorkSchema, deliverMessageHandler, type DeliverMessageWork } from '../messages/deliver-message.ts';
@@ -34,27 +35,7 @@ let host: AgentHost;
 let tasks: TaskStore;
 let worker: OutboxWorker<Work>;
 let wiring: TaskWiring;
-let watchers: Array<{ check(): boolean; resolve(): void }>;
-
-/* Settles once `check` holds, looked at after every chat event and every task written; no clock is involved. */
-function until(check: () => boolean): Promise<void> {
-    if (check()) {
-        return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-        watchers.push({ check, resolve });
-    });
-}
-
-function look(): void {
-    for (const watcher of [...watchers]) {
-        if (watcher.check()) {
-            watchers.splice(watchers.indexOf(watcher), 1);
-            watcher.resolve();
-        }
-    }
-}
+let until: ReturnType<typeof chatWatch>['until'];
 
 beforeEach(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'agents-relocate-wake-'));
@@ -71,7 +52,6 @@ beforeEach(async () => {
     await tasks.load();
     const outbox = new OutboxStore<Work>({ dataDir, work: WorkSchema });
     await outbox.load();
-    watchers = [];
 
     wiring = wireTasks({
         tasks,
@@ -108,8 +88,10 @@ beforeEach(async () => {
     });
 
     worker.start();
-    host.chats.observe(() => queueMicrotask(look));
-    tasks.onChange(() => queueMicrotask(look));
+    const watch = chatWatch();
+    until = watch.until;
+    watch.observe(host.chats);
+    tasks.onChange(watch.look);
     await host.chats.create({ chatId: 'lead', provider: 'claude', cwd: join(dataDir, 'before') });
     await host.chats.create({ chatId: 'child', provider: 'claude', cwd: dataDir });
 });

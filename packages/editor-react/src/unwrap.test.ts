@@ -3,13 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mountEditor } from '@adecore/editor/testing';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
+import { shownWithCaret } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const open: Array<{ dispose(): void }> = [];
 
@@ -49,12 +44,7 @@ async function setup(marked: string, languageId = 'typescript') {
         await settle();
     };
 
-    const shown = (): string => {
-        const at = mounted.editor.offsetAt(mounted.editor.getCaret());
-        const current = mounted.editor.getText();
-
-        return `${current.slice(0, at)}|${current.slice(at)}`;
-    };
+    const shown = () => shownWithCaret(mounted.editor);
 
     return { ...mounted, language, timers, labels, choose, shown };
 }

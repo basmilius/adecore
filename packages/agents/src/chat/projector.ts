@@ -1,6 +1,7 @@
 import type {
     ChatBackgroundTask,
     ChatEvent,
+    ChatInfo,
     ChatItem,
     ChatNoteItem,
     ChatSubagentItem,
@@ -14,7 +15,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
-import type { ChatThread } from './thread.ts';
+import { refreshStatus, type ChatThread } from './thread.ts';
 
 /*
  * Content of the main conversation, which the CLI only writes inside a turn it closes with a `result`.
@@ -137,7 +138,9 @@ const THINKING_COUNT_MS = 1_000;
 export interface ProjectorCarry {
     taskSummary: string | null;
     taskToolUseId: string | null;
+    taskFailed: boolean;
     budgets: [string, { items: number; textBytes: number }][];
+    handedOver: [string, string][];
     pendingMetadata: [string, { model?: string; start?: Extract<BackendEvent, { type: 'task.started' }> }][];
     backgroundCalls: string[];
     backgroundTasks: [string, BackgroundTaskSource][];
@@ -145,6 +148,7 @@ export interface ProjectorCarry {
     wokenRows: [string, string][];
     thinking: { id: string; refs: string[]; last: string | null } | null;
     stretch: { startedAt: number; tokens: number; saidAt: number | null } | null;
+    costBeforeTurn: number | null;
 }
 
 function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
@@ -162,6 +166,11 @@ function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
         ...(failed === '' ? [] : [`Failed to start: ${failed}.`]),
         ...(logins === '' ? [] : [`Needs a login: ${logins}. Run /mcp in Claude Code in a terminal to log in.`])
     ].join(' ');
+}
+
+/* An agent that was woken has more than one row, all under the CLI's own id of it. */
+function agentKey(row: ChatSubagentItem): string {
+    return row.native?.agentId ?? row.id;
 }
 
 interface ProjectorOptions {
@@ -186,8 +195,12 @@ export class ThreadProjector {
     private taskSummary: string | null = null;
     // The subagent that turn is about, so its header can point at the row.
     private taskToolUseId: string | null = null;
+    // Whether that subagent failed, when its error is no name for the turn.
+    private taskFailed = false;
     // Per subagent item: how much of its own work the thread already keeps.
     private readonly budgets = new Map<string, { items: number; textBytes: number }>();
+    // What an agent handed over in a call of its own, by `agentKey`, until it settles; the thread may keep no row of that call.
+    private readonly handedOver = new Map<string, string>();
     private readonly pendingMetadata = new Map<string, { model?: string; start?: Extract<BackendEvent, { type: 'task.started' }> }>();
     // Calls whose command runs on past the turn that made them, so settling that turn leaves their rows running.
     private readonly backgroundCalls = new Set<string>();
@@ -201,6 +214,8 @@ export class ThreadProjector {
     private thinking: { id: string; refs: Set<string>; last: string | null } | null = null;
     // The same stretch from its first block, which may hold no text: when it began, and the estimate of its tokens with when the thread last said it.
     private stretch: { startedAt: number; tokens: number; saidAt: number | null } | null = null;
+    // What the chat had cost when the running turn first reported a cost of its own; null while it reported none.
+    private costBeforeTurn: number | null = null;
 
     constructor(thread: ChatThread, options: ProjectorOptions) {
         this.thread = thread;
@@ -213,14 +228,17 @@ export class ThreadProjector {
         return {
             taskSummary: this.taskSummary,
             taskToolUseId: this.taskToolUseId,
+            taskFailed: this.taskFailed,
             budgets: [...this.budgets],
+            handedOver: [...this.handedOver],
             pendingMetadata: [...this.pendingMetadata],
             backgroundCalls: [...this.backgroundCalls],
             backgroundTasks: [...this.backgroundTasks],
             unplacedCalls: [...this.unplacedCalls],
             wokenRows: [...this.wokenRows],
             thinking: this.thinking === null ? null : { ...this.thinking, refs: [...this.thinking.refs] },
-            stretch: this.stretch === null ? null : { ...this.stretch }
+            stretch: this.stretch === null ? null : { ...this.stretch },
+            costBeforeTurn: this.costBeforeTurn
         };
     }
 
@@ -228,7 +246,9 @@ export class ThreadProjector {
     takeUp(carry: ProjectorCarry): void {
         this.taskSummary = carry.taskSummary;
         this.taskToolUseId = carry.taskToolUseId;
+        this.taskFailed = carry.taskFailed;
         carry.budgets.forEach(([id, budget]) => this.budgets.set(id, budget));
+        carry.handedOver.forEach(([key, report]) => this.handedOver.set(key, report));
         carry.pendingMetadata.forEach(([id, metadata]) => this.pendingMetadata.set(id, metadata));
         carry.backgroundCalls.forEach((id) => this.backgroundCalls.add(id));
         carry.backgroundTasks.forEach(([id, source]) => this.backgroundTasks.set(id, source));
@@ -236,19 +256,23 @@ export class ThreadProjector {
         carry.wokenRows.forEach(([ref, id]) => this.wokenRows.set(ref, id));
         this.thinking = carry.thinking === null ? null : { ...carry.thinking, refs: new Set(carry.thinking.refs) };
         this.stretch = carry.stretch;
+        this.costBeforeTurn = carry.costBeforeTurn;
     }
 
     /* Forgets what it kept about items of a thread that was just emptied. */
     reset(): void {
         this.taskSummary = null;
         this.taskToolUseId = null;
+        this.taskFailed = false;
         this.budgets.clear();
+        this.handedOver.clear();
         this.pendingMetadata.clear();
         this.backgroundCalls.clear();
         this.backgroundTasks.clear();
         this.unplacedCalls.clear();
         this.thinking = null;
         this.stretch = null;
+        this.costBeforeTurn = null;
     }
 
     project(generation: number, event: BackendEvent): ChatEvent[] {
@@ -372,6 +396,8 @@ export class ThreadProjector {
                     break;
                 }
 
+                this.keepReport(generation, event);
+
                 if (event.parentRef === null) {
                     this.closeThinking(events);
                 } else if (this.insideNested(generation, event.parentRef)) {
@@ -489,6 +515,11 @@ export class ThreadProjector {
 
                 break;
             case 'task.started':
+                // An agent that goes to work again has yet to say what comes of it. One that only moved to the background says so with `resumed` false.
+                if (event.taskId && event.resumed !== false) {
+                    this.handedOver.delete(event.taskId);
+                }
+
                 this.patchSubagentStart(generation, event, events);
 
                 break;
@@ -514,18 +545,27 @@ export class ThreadProjector {
                     this.unplacedCalls.delete(event.ref);
                 }
 
-                const line = event.summary === null ? '' : summaryLine(event.summary);
+                // An agent that left no word still has a name, so the turn it wakes says what it was about.
+                const report = this.reportOf(row, event);
+                const line = report === '' ? (row?.description ?? '') : summaryLine(report);
+                const failed = row !== null && !event.ok && event.stopped !== true;
 
                 if (line !== '' && (!nested || this.taskSummary === null)) {
-                    this.taskSummary = line;
+                    this.taskSummary = failed ? row.description : line;
+                    this.taskFailed = failed;
                 }
 
                 if (row && (!nested || this.taskToolUseId === null)) {
                     this.taskToolUseId = row.toolUseId;
                 }
 
-                this.settleBackgroundSubagent(row, event, events);
-                this.settleOtherRuns(row, event, events);
+                this.settleBackgroundSubagent(row, event, report, events);
+                this.settleOtherRuns(row, event, report, events);
+
+                if (row !== null) {
+                    this.handedOver.delete(agentKey(row));
+                }
+
                 this.settleLaunchedCall(generation, event, events);
 
                 break;
@@ -548,6 +588,11 @@ export class ThreadProjector {
                 const contextTokens = event.contextTokens ?? usage.contextTokens;
                 // Only a real count ends the wait a compaction without a size left; a turn that reports 0 has counted nothing.
                 const pending = contextPending === true && !(event.contextTokens !== undefined && event.contextTokens > 0);
+
+                // A cost without a context is the result of a turn the CLI ran beside this one, which this one does not pay for.
+                if (event.costUsd !== undefined && event.contextTokens !== undefined && info.activeTurnId !== null) {
+                    this.costBeforeTurn ??= usage.costUsd;
+                }
 
                 const next = {
                     ...usage,
@@ -623,7 +668,12 @@ export class ThreadProjector {
                 break;
             }
             case 'note':
-                events.push(this.note(event.level, event.text));
+                events.push(
+                    this.note(event.level, event.text, {
+                        ...(event.limit === undefined ? {} : { limit: event.limit }),
+                        ...(event.parentRef === undefined ? {} : { parentToolUseId: event.parentRef })
+                    })
+                );
 
                 break;
             case 'mcp.unavailable':
@@ -634,7 +684,7 @@ export class ThreadProjector {
                 if (event.state === 'error' && event.signIn === true) {
                     events.push(this.signInNote(event.error));
                 } else if (event.error) {
-                    events.push(this.note('error', event.error));
+                    events.push(this.note('error', event.error, event.limit === undefined || event.otherError === true ? {} : { limit: event.limit }));
                 }
 
                 this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
@@ -644,7 +694,7 @@ export class ThreadProjector {
                 events.push(this.note('error', event.message));
                 this.settleOpenItems(events, !event.processAlive, true);
                 this.closeTurn('error', 0, events);
-                events.push(this.thread.patchInfo({ status: 'error', activeTurnId: null }));
+                events.push(this.thread.patchInfo({ status: 'error', activeTurnId: null, ...this.failureOf('error') }));
 
                 break;
             case 'exit':
@@ -664,8 +714,10 @@ export class ThreadProjector {
         const turnId = `turn-${now}-${Math.random().toString(36).slice(2, 8)}`;
         const label = this.taskSummary;
         const taskToolUseId = this.taskToolUseId;
+        const taskFailed = this.taskFailed;
         this.taskSummary = null;
         this.taskToolUseId = null;
+        this.taskFailed = false;
 
         // No `selection`: the process that woke may still run on an older pick than the chat's.
         events.push(
@@ -678,6 +730,7 @@ export class ThreadProjector {
                 origin: 'agent',
                 ...(label ? { label } : {}),
                 ...(taskToolUseId ? { taskToolUseId } : {}),
+                ...(taskFailed ? { taskFailed } : {}),
                 endedAt: null,
                 costUsd: 0
             })
@@ -688,13 +741,18 @@ export class ThreadProjector {
 
     /*
      * Whatever was open when the turn or the process ended: nobody is going to answer it now. A
-     * background subagent is the exception, since it outlives the turn that launched it on purpose;
-     * only a process that is gone takes it down too. A request is another: the CLI takes one of its own
-     * turn back itself, and one of work running beside the turn waits until a person stops the turn.
+     * background subagent stays open with the calls it makes, since it outlives its turn on purpose;
+     * only a process that is gone takes it down too. A request stays open as well: the CLI takes one
+     * of its own turn back itself, and one of work running beside the turn waits until a person stops
+     * the turn.
      */
     private settleOpenItems(events: ChatEvent[], processGone = false, dropRequests = processGone): void {
         this.thinking = null;
         this.stretch = null;
+
+        if (processGone) {
+            this.handedOver.clear();
+        }
 
         for (const item of this.thread.list()) {
             if (item.kind === 'assistant' && item.streaming) {
@@ -705,22 +763,25 @@ export class ThreadProjector {
                 events.push(this.thread.upsert({ ...item, decision: 'cancelled' }));
             } else if (item.kind === 'question' && item.state === 'pending' && dropRequests) {
                 events.push(this.thread.upsert({ ...item, state: 'cancelled' }));
-            } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.backgroundCalls.has(item.id))) {
-                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+            } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.callOutlivesTurn(item))) {
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
             } else if (item.kind === 'subagent' && item.status === 'running' && (processGone || !this.outlivesTurn(item))) {
-                events.push(this.thread.upsert({ ...item, status: 'failed', finishedAt: this.now() }));
+                events.push(this.thread.upsert({ ...item, status: 'failed', stopped: true, finishedAt: this.now() }));
             }
         }
     }
 
     /* A background agent, or one working for an agent that still does, since the turn ending does not end its parent either. */
     private outlivesTurn(item: ChatSubagentItem): boolean {
-        if (item.background) {
-            return true;
-        }
+        return item.background || this.parentOutlivesTurn(item.parentToolUseId);
+    }
 
-        const parentRef = item.parentToolUseId;
-        const parent = parentRef === undefined ? undefined : this.thread.find('subagent', (candidate) => candidate.toolUseId === parentRef);
+    private callOutlivesTurn(call: ChatToolItem): boolean {
+        return this.backgroundCalls.has(call.id) || this.parentOutlivesTurn(call.parentToolUseId);
+    }
+
+    private parentOutlivesTurn(parentRef: string | null | undefined): boolean {
+        const parent = parentRef ? this.thread.find('subagent', (candidate) => candidate.toolUseId === parentRef) : undefined;
 
         return parent?.status === 'running' && this.outlivesTurn(parent);
     }
@@ -878,6 +939,14 @@ export class ThreadProjector {
             item.outputRef = previous.outputRef;
         }
 
+        if (previous?.stopped) {
+            item.stopped = previous.stopped;
+        }
+
+        if (previous?.outcomeUnknown) {
+            item.outcomeUnknown = previous.outcomeUnknown;
+        }
+
         const changes = event.changes ?? previous?.changes;
 
         if (changes) {
@@ -904,8 +973,21 @@ export class ThreadProjector {
             }
         }
 
-        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state, ...(event.stopped ? { stopped: true } : {}) };
+        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state };
         delete settled.progress;
+
+        // Only this answer says whether the call was cut off, also for one that was marked so before it answered.
+        if (event.stopped) {
+            settled.stopped = true;
+        } else {
+            delete settled.stopped;
+        }
+
+        if (event.outcomeUnknown) {
+            settled.outcomeUnknown = true;
+        } else {
+            delete settled.outcomeUnknown;
+        }
 
         // A stored whole of an earlier output would answer for this one.
         if (event.output != null) {
@@ -1026,6 +1108,7 @@ export class ThreadProjector {
             prompt: previous?.prompt ?? str(input.prompt),
             background: previous?.background ?? input.run_in_background === true,
             status: previous?.status ?? 'running',
+            ...(previous?.stopped ? { stopped: true } : {}),
             startedAt: previous?.startedAt ?? now,
             finishedAt: previous?.finishedAt ?? null,
             summary: previous?.summary ?? null,
@@ -1084,7 +1167,7 @@ export class ThreadProjector {
                 subagentType: item.subagentType ?? event.subagentType,
                 prompt: item.prompt ?? event.prompt,
                 background: event.background,
-                ...(resumed ? { status: 'running', startedAt: this.now(), finishedAt: null } : {}),
+                ...(resumed ? { status: 'running', stopped: undefined, startedAt: this.now(), finishedAt: null } : {}),
                 ...(event.taskId || event.threadId
                     ? {
                           native: {
@@ -1117,7 +1200,7 @@ export class ThreadProjector {
             return;
         }
 
-        if (item && item.model !== event.model) {
+        if (item.model !== event.model) {
             events.push(this.thread.upsert({ ...item, model: event.model }));
         }
     }
@@ -1150,22 +1233,21 @@ export class ThreadProjector {
         const id = this.itemId(generation, ref);
         const existing = this.thread.get(id);
 
-        if (!existing && !this.takeChildSlot(parent, text.length, events)) {
-            return;
+        if (existing || this.takeChildSlot(parent, text.length, events)) {
+            events.push(
+                this.thread.upsert({
+                    id,
+                    kind: 'assistant',
+                    createdAt: existing?.createdAt ?? this.now(),
+                    turnId: parent.turnId,
+                    text,
+                    streaming: false,
+                    parentToolUseId: parentRef
+                })
+            );
         }
 
-        events.push(
-            this.thread.upsert({
-                id,
-                kind: 'assistant',
-                createdAt: existing?.createdAt ?? this.now(),
-                turnId: parent.turnId,
-                text,
-                streaming: false,
-                parentToolUseId: parentRef
-            })
-        );
-
+        // Past the cap as well, or an early remark would stand as the report.
         const open = this.subagent(generation, parentRef);
 
         if (open && text.trim() !== '') {
@@ -1178,7 +1260,7 @@ export class ThreadProjector {
         const output = event.output ?? '';
 
         if (output.startsWith(LAUNCH_PLACEHOLDER)) {
-            const outputFile = /output_file:\s*(\S+)/.exec(output)?.[1];
+            const outputFile = /output_file: *(\S.*)/.exec(output)?.[1];
             events.push(this.thread.upsert({ ...item, background: true, ...(outputFile ? { outputFile } : {}) }));
 
             return;
@@ -1190,6 +1272,7 @@ export class ThreadProjector {
             this.thread.upsert({
                 ...item,
                 status: event.state === 'error' ? 'failed' : 'done',
+                ...(event.stopped ? { stopped: true } : {}),
                 finishedAt: this.now(),
                 result: report.text ?? item.result,
                 usage: report.usage ?? item.usage
@@ -1197,17 +1280,41 @@ export class ThreadProjector {
         );
     }
 
+    /* Keeps the report of a `SubagentHandback` call, also where the thread draws no more of what its agent does. */
+    private keepReport(generation: number, event: Extract<BackendEvent, { type: 'tool.started' }>): void {
+        const agent = event.name === 'SubagentHandback' && event.parentRef !== null ? this.subagent(generation, event.parentRef) : null;
+        const message = isRecord(event.input) ? event.input.message : undefined;
+
+        if (agent !== null && typeof message === 'string') {
+            this.handedOver.set(agentKey(agent), message.trim());
+        }
+    }
+
+    /* What a task that ended has to say: the summary it came with, or else the report its agent handed over in a call of its own. */
+    private reportOf(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>): string {
+        const summary = event.summary?.trim() ?? '';
+
+        return summary === '' && row !== null ? (this.handedOver.get(agentKey(row)) ?? '') : summary;
+    }
+
     /* The notification a background agent settles with; its report is the last text it wrote. */
-    private settleBackgroundSubagent(item: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, events: ChatEvent[]): void {
+    private settleBackgroundSubagent(
+        item: ChatSubagentItem | null,
+        event: Extract<BackendEvent, { type: 'task.done' }>,
+        full: string,
+        events: ChatEvent[]
+    ): void {
         if (!item) {
             return;
         }
 
-        const full = event.summary?.trim() ?? '';
+        this.settleCallsOf(item, events);
         const line = full === '' ? null : summaryLine(full);
         // The row says in one line what the agent did. When the CLI put its whole report in the
         // summary, that report is the best one this row will ever get: it goes behind the fold.
-        const result = item.result ?? (line !== null && full !== line ? full : null);
+        // One it handed over in a call beats its last text, which then only points at that.
+        const handedOver = full !== '' && !event.summary?.trim();
+        const result = handedOver ? full : (item.result ?? (line !== null && full !== line ? full : null));
 
         // A resumed agent notifies more than once; one that already settled only learns what came of it.
         if (item.status !== 'running') {
@@ -1220,6 +1327,7 @@ export class ThreadProjector {
             this.thread.upsert({
                 ...item,
                 status: event.ok ? 'done' : 'failed',
+                ...(event.stopped ? { stopped: true } : {}),
                 finishedAt: this.now(),
                 summary: line ?? item.summary,
                 result,
@@ -1229,11 +1337,20 @@ export class ThreadProjector {
         );
     }
 
+    /* The calls a background agent that ended, as one that was stopped, left open; the end of a turn passed them by. */
+    private settleCallsOf(agent: ChatSubagentItem, events: ChatEvent[]): void {
+        for (const item of this.thread.list()) {
+            if (item.kind === 'tool' && item.state === 'running' && item.parentToolUseId === agent.toolUseId && !this.backgroundCalls.has(item.id)) {
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
+            }
+        }
+    }
+
     /*
      * A message that wakes an agent whose row still runs, as one waiting on an agent of its own, opens a
      * second row, and the CLI names only that one when the agent ends. The end is the agent's, so every row of it settles.
      */
-    private settleOtherRuns(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, events: ChatEvent[]): void {
+    private settleOtherRuns(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, report: string, events: ChatEvent[]): void {
         const agentId = event.taskId ?? row?.native?.agentId;
 
         if (!agentId) {
@@ -1248,7 +1365,7 @@ export class ThreadProjector {
             );
 
         for (const other of others) {
-            this.settleBackgroundSubagent(other, event, events);
+            this.settleBackgroundSubagent(other, event, report, events);
         }
     }
 
@@ -1308,14 +1425,14 @@ export class ThreadProjector {
 
         if (approval?.kind === 'approval' && approval.decision === 'pending') {
             events.push(this.thread.upsert({ ...approval, decision: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
 
         const question = this.thread.get(`question-${requestId}`);
 
         if (question?.kind === 'question' && question.state === 'pending') {
             events.push(this.thread.upsert({ ...question, state: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
     }
 
@@ -1341,7 +1458,8 @@ export class ThreadProjector {
                 activeTurnId: null,
                 usage: { ...usage, costUsd: costUsd || usage.costUsd, turns: usage.turns + 1 },
                 // A result outside a turn (a background subagent that failed) says nothing about the limit the last turn stopped on.
-                ...(activeTurnId === null ? {} : { limit: state === 'error' ? limit : undefined })
+                ...(activeTurnId === null ? {} : { limit: state === 'error' ? limit : undefined }),
+                ...this.failureOf(state, limit)
             })
         );
     }
@@ -1366,6 +1484,7 @@ export class ThreadProjector {
                 running: false,
                 status: busy ? 'error' : 'idle',
                 activeTurnId: null,
+                ...this.failureOf(busy ? 'error' : 'done'),
                 ...(this.thread.info.background?.length ? { background: [] } : {})
             })
         );
@@ -1380,6 +1499,8 @@ export class ThreadProjector {
     ): void {
         const turnId = this.thread.info.activeTurnId;
         const turn = turnId ? this.thread.get(turnId) : undefined;
+        const costBefore = this.costBeforeTurn ?? this.thread.info.usage.costUsd;
+        this.costBeforeTurn = null;
 
         if (turn?.kind !== 'turn') {
             return;
@@ -1391,11 +1512,19 @@ export class ThreadProjector {
                 ...turn,
                 state,
                 endedAt: this.now(),
-                costUsd: Math.max(0, costUsd - this.thread.info.usage.costUsd),
+                costUsd: Math.max(0, costUsd - costBefore),
                 ...(native === undefined ? {} : { native }),
                 ...(limit === undefined || state !== 'error' ? {} : { limit })
             })
         );
+    }
+
+    /* What the chat says about the turn `closeTurn` just settled; nothing when the error came outside a turn. */
+    private failureOf(state: 'done' | 'aborted' | 'error', limit?: ChatTurnLimit): Pick<ChatInfo, 'failure'> {
+        const turnId = this.thread.info.activeTurnId;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+
+        return state === 'error' && turn?.kind === 'turn' ? { failure: { at: turn.endedAt ?? this.now(), kind: limit?.kind ?? 'error' } } : {};
     }
 
     /* One note per process, which names more servers as they fail, and leaves out those an earlier process already named. */
@@ -1434,7 +1563,11 @@ export class ThreadProjector {
               });
     }
 
-    private note(level: 'info' | 'warning' | 'error', text: string, extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers'>> = {}): ChatEvent {
+    private note(
+        level: 'info' | 'warning' | 'error',
+        text: string,
+        extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers' | 'limit' | 'parentToolUseId'>> = {}
+    ): ChatEvent {
         const item: ChatItem = {
             id: `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
             kind: 'note',

@@ -4,7 +4,7 @@ import type {
     ChatAttachResult,
     ChatBookmark,
     ChatPreferencesPayload,
-    ChatQuoteSource,
+    ChatQuote,
     ChatSkill,
     ChatVisual,
     ModelSelection,
@@ -34,6 +34,8 @@ interface ChatOpenOptions {
 
 export interface ChatSendExtras {
     delivery?: 'steer' | 'queue';
+    /* Puts the message on the list also where it would go to the agent; a machine that does not know the field drops it. */
+    listed?: boolean;
     /* Paths picked with `@`; they also sit in the text, this is what the timeline highlights. */
     mentions?: string[];
     /* Skills picked with `$`; they also sit in the text, this is what the timeline chips. */
@@ -41,14 +43,18 @@ export interface ChatSendExtras {
     /* Chats of the project picked with `@`; only their ids travel, the agent reads them itself. */
     chats?: string[];
     /* The reply a quote at the head of the text was taken from. */
-    quoteSource?: ChatQuoteSource;
+    quotes?: ChatQuote[];
     attachments?: ChatAttachmentUpload[];
     /* Views and nodes picked with `#`; a machine that does not know the field drops it. */
     references?: string[];
+    /* The name the text spells each of `chats` and `references` by, by id; a machine that does not know the field drops it. */
+    referenceNames?: Record<string, string>;
 }
 
 interface Mounted extends ChatOpenOptions, MountedEntry {
     observerOnly?: boolean;
+    // How the host stands to an observed chat it did not have when asked: `named` once it told of the chat since that request, `missing` once it refused.
+    presence?: 'named' | 'missing';
     // The last place in the chat's stream the store holds, so a reattach asks only for what came after.
     seq?: number;
 }
@@ -91,11 +97,15 @@ export class ChatClient {
                 this.sink.apply(chatId, event);
 
                 if (previous !== undefined || (!this.sink.historyIdentity && this.mounted.get(chatId)?.attached)) {
-                    this.rememberSequence(chatId, seq);
+                    // A transient info or a preview has no place in the stream, so the last place still holds.
+                    this.rememberSequence(chatId, seq ?? previous);
                 }
             }),
             // Every chat on the machine, attached or not, so a node waiting on a person says so on a view nobody has open.
-            transport.on('chat.status', ({ chatId, info }) => this.sink.status(chatId, info)),
+            transport.on('chat.status', ({ chatId, info }) => {
+                this.sink.status(chatId, info);
+                this.attachNamed(chatId);
+            }),
             transport.on('chat.bookmarks', ({ chatId, bookmarks }) => this.sink.bookmarks(chatId, bookmarks)),
             transport.on('chat.visuals', ({ chatId, visuals }) => this.sink.visuals(chatId, visuals)),
             transport.on('chat.suggestion', ({ chatId, suggestion }) => this.sink.suggestion?.(chatId, suggestion)),
@@ -135,7 +145,7 @@ export class ChatClient {
 
         if (!this.mounted.has(chatId)) {
             this.mounted.set(chatId, { attached: false, observerOnly: true });
-            void this.attach(chatId).catch(() => undefined);
+            this.attachObserved(chatId);
         }
 
         let released = false;
@@ -160,6 +170,31 @@ export class ChatClient {
                 void this.detach(chatId);
             }
         };
+    }
+
+    private attachObserved(chatId: string): void {
+        this.attach(chatId).catch((e: unknown) => {
+            // After a lost link the reconnect attaches the chat again, and a chat the host has yet to make attaches once it is named.
+            if (!isConnectionError(e) && errorCode(e) !== 'chat-not-found') {
+                console.warn('The chat host refused to attach an observed chat', chatId, e);
+            }
+        });
+    }
+
+    /* A host tells of the agent a chat opened before it made that agent's chat, so the first attach of its observer can come too early. */
+    private attachNamed(chatId: string): void {
+        const entry = this.mounted.get(chatId);
+
+        if (!entry?.observerOnly || entry.attached) {
+            return;
+        }
+
+        const missing = entry.presence === 'missing';
+        entry.presence = 'named';
+
+        if (missing) {
+            this.attachObserved(chatId);
+        }
     }
 
     /* Answers false when the transport is not connected; the chat opens once it is. */
@@ -194,9 +229,16 @@ export class ChatClient {
         // The account belonged to the CLI the chat leaves, and the seq to its stream: the new chat's
         // stream starts over, so offering it the old seq would read as nothing missed and reset nothing.
         const { attached: _attached, account: _account, seq: _seq, observerOnly: _observerOnly, ...options } = entry;
-        this.rememberSequence(chatId, undefined);
+
+        // The chat stays mounted until the host answers, so a reconnect after a failed kill attaches it again.
+        try {
+            await this.transport.request('chat.kill', { chatId });
+        } finally {
+            // A kill whose answer got lost may still have ended the stream.
+            this.rememberSequence(chatId, undefined);
+        }
+
         this.mounted.delete(chatId);
-        await this.transport.request('chat.kill', { chatId });
 
         try {
             await this.open(chatId, { ...options, provider, selection });
@@ -248,12 +290,14 @@ export class ChatClient {
             chatId,
             text,
             delivery: extras.delivery,
+            ...(extras.listed === true ? { listed: true } : {}),
             mentions: extras.mentions,
             skills: extras.skills,
             chats: extras.chats,
-            quoteSource: extras.quoteSource,
+            quotes: extras.quotes,
             attachments: extras.attachments,
             references: extras.references,
+            referenceNames: extras.referenceNames,
             requestId: crypto.randomUUID()
         };
 
@@ -353,6 +397,12 @@ export class ChatClient {
         try {
             const { chats, sendsOnce } = await this.transport.request('chat.list', { omitCommands: true });
             this.sendsOnce = sendsOnce === true;
+
+            if (this.sink.statusList !== undefined) {
+                this.sink.statusList(chats);
+
+                return;
+            }
 
             for (const info of chats) {
                 this.sink.status(info.chatId, info);
@@ -510,7 +560,9 @@ export class ChatClient {
         const read = { chatId, historyLimit: HISTORY_PAGE, ...(since === undefined ? {} : { since }) };
 
         if (entry.observerOnly) {
-            return this.transport.request('chat.attach', read);
+            entry.presence = undefined;
+
+            return this.readObserved(entry, read);
         }
 
         const create = {
@@ -538,6 +590,24 @@ export class ChatClient {
 
         if (this.mounted.get(chatId) !== entry) {
             return null;
+        }
+
+        return this.transport.request('chat.attach', read);
+    }
+
+    private async readObserved(entry: Mounted, read: ChatRequestMap['chat.attach']['payload']): Promise<ChatRequestMap['chat.attach']['result']> {
+        try {
+            return await this.transport.request('chat.attach', read);
+        } catch (e) {
+            if (errorCode(e) !== 'chat-not-found') {
+                throw e;
+            }
+
+            if (entry.presence !== 'named') {
+                entry.presence = 'missing';
+
+                throw e;
+            }
         }
 
         return this.transport.request('chat.attach', read);

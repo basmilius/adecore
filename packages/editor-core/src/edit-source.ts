@@ -19,6 +19,11 @@ export interface EditSource {
     closerOf(offset: number): number | undefined;
 }
 
+/* The text that replaces `[from, to)` and where the caret lands in it. */
+export interface CaretEdit extends TextEdit {
+    caret: number;
+}
+
 /* Edits to apply together and the selections that stand after them. */
 export interface EditPlan {
     edits: TextEdit[];

@@ -218,6 +218,8 @@ describe('execute, cancel and the session methods', () => {
         expect(rejection(request('execute', { session: 's', sql: 'x', limit: 10001 }))).toContain('limit');
         expect(parseRequest(request('execute', { session: 's', sql: 'x', maxBytes: 1048576 })).ok).toBe(true);
         expect(rejection(request('execute', { session: 's', sql: 'x', maxBytes: 1.5 }))).toContain('maxBytes');
+        expect(parseRequest(request('execute', { session: 's', sql: 'x', needsTransaction: true })).ok).toBe(true);
+        expect(rejection(request('execute', { session: 's', sql: 'x', needsTransaction: 1 }))).toContain('needsTransaction');
         expect(rejection(request('execute', { session: 's', sql: 'x', extra: true }))).toContain('"extra"');
     });
 
@@ -232,6 +234,9 @@ describe('execute, cancel and the session methods', () => {
         expect(rejection(request('schemas', {}))).toContain('"session"');
         expect(rejection(request('tables', { session: 's' }))).toContain('"schema"');
         expect(parseRequest(request('tables', { session: 's', schema: 'main' })).ok).toBe(true);
+        expect(rejection(request('structures', { session: 's' }))).toContain('"schema"');
+        expect(rejection(request('structures', { session: 's', schema: 'main', table: 'users' }))).toContain('"table"');
+        expect(parseRequest(request('structures', { session: 's', schema: 'main' })).ok).toBe(true);
     });
 });
 

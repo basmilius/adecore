@@ -31,16 +31,16 @@ export function draftsOf(env: readonly ProviderAccountVariable[] | undefined): V
     }));
 }
 
-export function emptyDraft(sensitive: boolean): VariableDraft {
-    return { key: nextKey(), name: '', value: '', sensitive, kept: null };
+export function emptyDraft(): VariableDraft {
+    return { key: nextKey(), name: '', value: '', sensitive: false, kept: null };
 }
 
 /*
  * A value the keychain holds only counts under the name it was kept under, and only while it stays
  * sensitive: the machine finds it by that name, and never hands it out to be stored in plain text.
  */
-function keepsValue(draft: VariableDraft): boolean {
-    return draft.value === '' && draft.sensitive && draft.kept === draft.name;
+export function keepsValue(draft: VariableDraft): boolean {
+    return draft.value === '' && draft.sensitive && draft.kept === draft.name.trim();
 }
 
 /* The first thing that keeps these from being saved, in a sentence; null when they can be. */
@@ -66,7 +66,7 @@ export function variablesProblem(drafts: readonly VariableDraft[]): string | nul
 
         seen.add(name);
 
-        if (draft.value === '' && !keepsValue({ ...draft, name })) {
+        if (draft.value === '' && !keepsValue(draft)) {
             return words('noValue', name);
         }
     }
@@ -79,7 +79,7 @@ export function variablesOf(drafts: readonly VariableDraft[]): ProviderAccountVa
     return drafts.map((draft) => {
         const name = draft.name.trim();
 
-        if (keepsValue({ ...draft, name })) {
+        if (keepsValue(draft)) {
             return { name, value: '', sensitive: true, valueRedacted: true };
         }
 

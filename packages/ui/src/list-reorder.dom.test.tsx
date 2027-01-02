@@ -102,6 +102,45 @@ describe('a list a person reorders', () => {
         expect(lines()).toEqual([null, null, null]);
     });
 
+    test.each([false, true])('drags the pressed row when the first move is already on another row (handle: %p)', async (handle) => {
+        const { rows, send } = await mount(handle);
+        const pressed = handle ? rows[0]!.querySelector<HTMLElement>('.handle')! : rows[0]!;
+        const captured: HTMLElement[] = [];
+
+        for (const element of container.querySelectorAll<HTMLElement>('.row, .handle')) {
+            element.setPointerCapture = () => captured.push(element);
+        }
+
+        await send(pointer('pointerdown', 50, 18), pressed);
+        await send(pointer('pointermove', 50, 35), rows[1]!);
+        expect(captured).toEqual([pressed]);
+        expect(lines()).toEqual([null, null, 'before']);
+
+        await send(pointer('pointerup', 50, 35), pressed);
+        expect(moves).toEqual([[0, 1]]);
+    });
+
+    test('drags the pressed row when the pointer leaves the list before the threshold', async () => {
+        const { rows, send } = await mount();
+
+        await send(pointer('pointerdown', 50, 5), rows[0]!);
+        await send(pointer('pointermove', 50, 65), document.body);
+        expect(lines()).toEqual([null, null, 'after']);
+
+        await send(pointer('pointerup', 50, 65), rows[0]!);
+        expect(moves).toEqual([[0, 2]]);
+    });
+
+    test('a release on another row before the threshold does not turn a later hover into a drag', async () => {
+        const { rows, send } = await mount();
+
+        await send(pointer('pointerdown', 50, 19), rows[0]!);
+        await send(pointer('pointerup', 50, 21), rows[1]!);
+        await send(Object.assign(pointer('pointermove', 50, 55), { buttons: 0 }), rows[2]!);
+        await send(pointer('pointermove', 50, 55), rows[0]!);
+        expect(lines()).toEqual([null, null, null]);
+    });
+
     test('does not move the replacement row when the list changes during a drag', async () => {
         const { rows, send } = await mount();
 

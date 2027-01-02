@@ -51,14 +51,22 @@ export {
     type ChatUiAnswer,
     ChatQuoteSourceSchema,
     type ChatQuoteSource,
+    ChatQuoteSchema,
+    type ChatQuote,
     ChatQueuedMessageSchema,
     type ChatQueuedMessage,
+    steeredItemId,
+    CHAT_STARTED_TASK_LIMITS,
+    ChatStartedTaskSchema,
+    type ChatStartedTask,
     ChatBackgroundTaskSchema,
     type ChatBackgroundTask,
     scheduledWakeupId,
     scheduledWakeupAt,
     ChatTurnLimitSchema,
     type ChatTurnLimit,
+    ChatFailureSchema,
+    type ChatFailure,
     ChatGoalStatusSchema,
     type ChatGoalStatus,
     ChatGoalSchema,
@@ -92,8 +100,6 @@ export {
     type ChatUiLinkReading,
     ChatUiDiffReadingSchema,
     type ChatUiDiffReading,
-    ChatUiPlaceReadingSchema,
-    type ChatUiPlaceReading,
     ChatUiQueryStateSchema,
     type ChatUiQueryState,
     ChatAssistantItemSchema,
@@ -249,6 +255,12 @@ export {
     type ChatEditQueuedPayload,
     ChatEditQueuedResultSchema,
     type ChatEditQueuedResult,
+    ChatMoveQueuedPayloadSchema,
+    type ChatMoveQueuedPayload,
+    ChatMoveQueuedResultSchema,
+    type ChatMoveQueuedResult,
+    ChatStopQueuePayloadSchema,
+    type ChatStopQueuePayload,
     ChatApprovePayloadSchema,
     type ChatApprovePayload,
     ChatDismissPayloadSchema,
@@ -305,6 +317,7 @@ export {
     numberedFiles,
     numberedImages
 } from './chat.ts';
+export { type ChatMessagePart, QUOTE_BREAK, messageLine, messageParts, quotedText, standingQuotes } from './chat-quotes.ts';
 export {
     ErrorSchema,
     type WireError,
@@ -426,6 +439,7 @@ export {
     type OpenWords,
     type UnknownWord
 } from './tolerance.ts';
+export { mcpOutcomeOf } from './mcp-outcome.ts';
 export { type ToolFileEdit, type ToolFileEditPiece, toolFileEdit } from './tool-edits.ts';
 export {
     UsageProviderSchema,
@@ -448,6 +462,16 @@ export {
     type UsageModel,
     UsageProjectSchema,
     type UsageProject,
+    UsageProjectModelSchema,
+    type UsageProjectModel,
+    UsageAccountTotalsSchema,
+    type UsageAccountTotals,
+    UsageProviderTotalsSchema,
+    type UsageProviderTotals,
+    UsageSlotProjectSchema,
+    type UsageSlotProject,
+    UsageSlotSchema,
+    type UsageSlot,
     UsageSummaryPayloadSchema,
     type UsageSummaryPayload,
     UsageScanSchema,

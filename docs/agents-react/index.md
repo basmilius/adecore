@@ -13,10 +13,10 @@ The demos run on an in-memory host with two CLIs, three accounts and a chat two 
 ## What it does
 
 - Draws a chat: the [timeline](/agents-react/chat/timeline) of its thread, the [composer](/agents-react/chat/composer) that writes to it, and the [prompts](/agents-react/chat/prompts) for the approvals and questions it waits on.
-- Offers the parts for a layout of your own: [messages and code](/agents-react/chat/messages), [diffs](/agents-react/chat/diffs), [subagents](/agents-react/chat/subagents), [limits](/agents-react/chat/limits) and [smaller parts](/agents-react/chat/parts).
+- Offers the parts for a layout of your own: [messages and code](/agents-react/chat/messages), [diffs](/agents-react/chat/diffs), [subagents](/agents-react/chat/subagents), [limits](/agents-react/chat/limits), a [list of chats](/agents-react/chat/chat-list) and [smaller parts](/agents-react/chat/parts).
 - Draws what an agent publishes in a reply: [UI blocks](/agents-react/chat/intelligent-ui) and [visuals](/agents-react/chat/visuals).
 - Shows the settings of the CLIs and their accounts in the [providers pane](/agents-react/providers/providers-pane), with [marks](/agents-react/providers/marks) and a [model picker](/agents-react/providers/model-picker).
-- Shows what the CLIs cost on the [usage page](/agents-react/usage/usage-page), with its [charts and tiles](/agents-react/usage/charts) and the [plan limits](/agents-react/usage/limits).
+- Shows what the CLIs cost on the [usage page](/agents-react/usage/usage-page), with the [plan limits](/agents-react/usage/limits).
 - Keeps drafts and preferences across a reload.
 
 ## How it fits together
@@ -44,9 +44,9 @@ The package starts no process and registers no channel. The app hands it a port 
 - [Chat client and state](/agents-react/guide/chat-client) covers opening, sending, reconnecting and reading the stores.
 - [Persistence](/agents-react/guide/persistence) covers drafts, preferences and their storage keys.
 - [Testing](/agents-react/guide/testing) shows a host in memory like the one these demos use.
-- [Timeline](/agents-react/chat/timeline), [Composer](/agents-react/chat/composer), [Prompts](/agents-react/chat/prompts), [Messages and code](/agents-react/chat/messages), [Diffs](/agents-react/chat/diffs), [Subagents](/agents-react/chat/subagents), [Limits](/agents-react/chat/limits), [Chat parts](/agents-react/chat/parts), [Attachments and mentions](/agents-react/chat/attachments), [Intelligent UI](/agents-react/chat/intelligent-ui) and [Visuals](/agents-react/chat/visuals) cover the views of a chat.
+- [Timeline](/agents-react/chat/timeline), [Composer](/agents-react/chat/composer), [Prompts](/agents-react/chat/prompts), [Messages and code](/agents-react/chat/messages), [Diffs](/agents-react/chat/diffs), [Subagents](/agents-react/chat/subagents), [Limits](/agents-react/chat/limits), [Chat list](/agents-react/chat/chat-list), [Chat parts](/agents-react/chat/parts), [Attachments and mentions](/agents-react/chat/attachments), [Intelligent UI](/agents-react/chat/intelligent-ui) and [Visuals](/agents-react/chat/visuals) cover the views of a chat.
 - [Providers pane](/agents-react/providers/providers-pane), [Model picker](/agents-react/providers/model-picker) and [Agent marks](/agents-react/providers/marks) cover the CLIs and their accounts.
-- [Usage page](/agents-react/usage/usage-page), [Charts and tiles](/agents-react/usage/charts) and [Plan limits](/agents-react/usage/limits) cover what the CLIs cost.
+- [Usage page](/agents-react/usage/usage-page) and [Plan limits](/agents-react/usage/limits) cover what the CLIs cost.
 - [Reference](/agents-react/reference) lists every export of every entry point.
 
 The package is licensed under [FSL-1.1-MIT](https://github.com/basmilius/adecore/blob/main/packages/agents-react/LICENSE).

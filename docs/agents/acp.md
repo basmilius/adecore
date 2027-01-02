@@ -152,8 +152,8 @@ Two agents ask questions outside the protocol. Both become a `question.requested
 | --- | --- |
 | `agent_message_chunk` | `text.delta`, then one `text.done` per message. Images and resources are left out. |
 | `agent_thought_chunk` | `thinking.delta` and `thinking.done` |
-| `tool_call`, `tool_call_update` | `tool.started` on each change, `tool.done` once `completed` or `failed`. A completed command whose `rawOutput.exit_code` is not 0 ends as an error. The kind names the row (`execute` is `Bash`, `read` is `Read`, `search` is `Grep`, `fetch` is `WebFetch` or `WebSearch`). A one-file diff draws as `Edit`, `Write` or `MultiEdit`, several files as unified changes. A call the agent marks as an MCP tool is named `mcp__<server>__<tool>`, with only the tool's arguments as its input. Any other call keeps its title in `description`, also when the tool has an argument of that name. |
-| `plan` | A `TodoWrite` row with the whole plan |
+| `tool_call`, `tool_call_update` | `tool.started` on each change, `tool.done` once `completed` or `failed`. A completed command whose `rawOutput.exit_code` is not 0 ends as an error, and so does a completed call whose `rawOutput` is an MCP result with `isError` or Grok's envelope of an error (`mcpOutcomeOf` of `@adecore/agent-contracts`). The kind names the row (`execute` is `Bash`, `read` is `Read`, `search` is `Grep`, `fetch` is `WebFetch` or `WebSearch`). A one-file diff draws as `Edit`, `Write` or `MultiEdit`, several files as unified changes. A call the agent marks as an MCP tool is named `mcp__<server>__<tool>`, with only the tool's arguments as its input. Any other call keeps its title in `description`, also when the tool has an argument of that name. |
+| `plan` | A `TodoWrite` call with the whole plan, which the thread draws as one to-do list per turn |
 | `available_commands_update` | The chat's slash commands |
 | `current_mode_update` | `permissions`, with the runtime mode that agent mode falls under |
 | `config_option_update` | `model` and `permissions` for the model and mode options |

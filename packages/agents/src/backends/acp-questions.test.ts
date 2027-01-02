@@ -2,64 +2,26 @@ import { describe, expect, test } from 'bun:test';
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import antigravityQuestion from '../chat/fixtures/antigravity-1.4.1-question.json';
 import grokQuestion from '../chat/fixtures/grok-1.0.62-question.json';
+import { run, turn } from '../testing/acp-backend.fixture.test.ts';
 import { fakeAcpCapture, type AcpCapture } from '../testing/fake-acp-capture.ts';
-import { inProcess } from '../testing/fake-cli.ts';
-import { createAcpBackend } from './acp-backend.ts';
-import type { BackendEvent, ChatBackend } from './backend.ts';
+import type { BackendEvent } from './backend.ts';
 
 type QuestionEvent = Extract<BackendEvent, { type: 'question.requested' }>;
 
 async function open(capture: AcpCapture, runtimeMode: RuntimeMode = 'supervised') {
-    const events: BackendEvent[] = [];
     const answers: unknown[] = [];
-    const waiters: Array<{ type: BackendEvent['type']; resolve(event: BackendEvent): void }> = [];
-    const fake = inProcess(fakeAcpCapture(capture, answers));
 
-    const backend: ChatBackend = createAcpBackend({ name: 'Agent' })(
-        {
-            command: ['agent'],
-            cwd: '/tmp',
-            env: {},
-            selection: { model: 'default', options: {} },
-            modelName: 'Default',
-            runtimeMode,
-            resume: null,
-            generation: 1,
-            instructions: null,
-            resumeNote: null,
-            spawn: fake.spawn
-        },
-        {
-            onEvent: (event) => {
-                events.push(event);
-
-                for (const waiter of waiters.splice(0)) {
-                    if (waiter.type === event.type) {
-                        waiter.resolve(event);
-                    } else {
-                        waiters.push(waiter);
-                    }
-                }
-            }
-        }
+    const fake = run(
+        {},
+        { selection: { model: 'default', options: {} }, modelName: 'Default', runtimeMode },
+        { name: 'Agent' },
+        fakeAcpCapture(capture, answers)
     );
 
-    const next = <T extends BackendEvent['type']>(type: T): Promise<Extract<BackendEvent, { type: T }>> => {
-        const raised = events.find((event) => event.type === type);
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('Set it up.'));
 
-        if (raised) {
-            return Promise.resolve(raised as Extract<BackendEvent, { type: T }>);
-        }
-
-        return new Promise((resolve) => {
-            waiters.push({ type, resolve: (event) => resolve(event as Extract<BackendEvent, { type: T }>) });
-        });
-    };
-
-    await backend.start();
-    backend.sendTurn({ promptId: 'prompt-1', text: 'Set it up.', preamble: null, attachments: [], mentions: [], skills: [] });
-
-    return { backend, events, answers, next };
+    return { ...fake, answers };
 }
 
 describe('Grok 1.0.62', () => {

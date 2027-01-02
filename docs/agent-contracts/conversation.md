@@ -20,12 +20,16 @@ The fields a client reads most:
 | `status`                                | `running`, `needs-you`, `idle`, `error` or `exited`.                                                     |
 | `running`, `activeTurnId`               | Whether the CLI process is alive, and the turn in flight. A live process can be idle between turns.      |
 | `queue`, `queuePaused`                  | Messages sent during a turn, in send order, each a `ChatQueuedMessage`.                                  |
-| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. |
+| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. Set too while the last task of a list still has subagents or a workflow at work. |
+| `queueStarted`                          | The list so far: each message that went out of the queue while others wait, and the one the list began behind, oldest first, as a `ChatStartedTask` (`ChatStartedTaskSchema`) with its `state`. Absent without a list. Its text is cut at `CHAT_STARTED_TASK_LIMITS.text`. |
+| `queueStops`                            | A person paused the queue: the running turn goes on, and nothing goes out after it.                      |
+| `queueAsked`                            | The turn whose reply ended with a question, while the queue waits for the answer.                        |
 | `background`, `delegating`              | Shell commands and monitors the CLI keeps running, each a `ChatBackgroundTask` (`ChatBackgroundTaskSchema`), and whether its own subagent still works. |
-| `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. A nested one names the call of its parent in `parentToolUseId`. |
+| `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. Past that number the oldest settled ones go first. A nested one names the call of its parent in `parentToolUseId`. A running one has `native` once its CLI named it. |
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
+| `failure`                               | `ChatFailure` (`ChatFailureSchema`): set while the last turn is one that ended on an error. See [Failures](#failures). |
 | `goal`                                  | `ChatGoal`: the objective, its status and progress. Absent without a goal.                               |
 | `thinking`                              | `{ tokens }` while the model thinks: the CLI's running estimate, also for thinking it shows no text of. Absent otherwise, and from a CLI that gives no estimate. |
 | `forkOf`, `hidden`, `suggestedTitle`    | Where a fork came from, a chat no list should show, and the CLI's session title.                         |
@@ -67,19 +71,26 @@ The parts of an item have their own types:
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
 - A note about a turn that failed because the CLI's login no longer works has `signIn`, with the `account` id the turn ran under. Its text names the account and says to log in again. Offer that login where the client can start one.
+- A note about a request a limit refused has that `limit`, a `ChatTurnLimit`, and the `parentToolUseId` of the subagent that made the request. Many can come at once, so gather them.
 - A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
+
+`mcpOutcomeOf(answer)` reads how a call of an MCP tool ended from the envelope around its answer, an MCP result or Grok's: `ok`, `failed`, or `unknown` for an outcome of Grok's that it does not know. An agent may report such a call as completed either way.
 
 `toolFileEdit(name, input)` reads the file an `Edit`, `Write` or `MultiEdit` call changes from its `input`, as a `ToolFileEdit`: the `path`, whether the call is a `write` of the whole file, and its `pieces` (`ToolFileEditPiece`, `{ before, after }`, one per edit). It returns `null` for any other tool, for a call without a `file_path` and for a `MultiEdit` without an `edits` list. It does not read the diffs a provider reports in `changes`. The thread's diffs, the summary of an approval and a host that tracks who wrote which line all read their edits through it, and `@adecore/agents/chat` re-exports it.
 
 A running tool's `progress.output` holds only the last `TOOL_OUTPUT_TAIL` UTF-16 units. A tool `delta` carries only the new text, so grow the output with `appendToolOutput(output, text)`, which cuts it as the host does. Once the call settles, `output` replaces the progress.
 
-A tool in `error` with `stopped` ended because a person stopped the turn while it ran, not because it failed. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+A tool in `error` with `stopped` was cut off: a person stopped it, or its turn or process ended while it ran. It did not fail. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+
+A tool in `done` with `outcomeUnknown` ended with an outcome the host does not know. It is no failure, but nothing says it went well either.
+
+A subagent in `failed` with `stopped` was cut off the same way, on its item and in `ChatInfo.subagents`. Draw it as stopped and leave it out of a count of failures. A canceled task of the host carries no `stopped`; the task itself says it was canceled.
 
 A `thinking` item with `stopped` was cut off: the turn was stopped or failed, or the process ended, before the thought finished. Say so where it shows how long it thought; a client that ignores the field shows it as a finished thought.
 
 An `assistant` or `tool` item with a `parentToolUseId` is a subagent's work. Draw it under that subagent, not as the chat's answer. A subagent item's `itemsTruncated` means the thread holds only the start, and `chat.subagent` reads the rest. A workflow's agent has no call of its own, so `chat.subagent` names it as `workflowAgentRef(agentId)`. `workflowAgentIdOf(ref)` reads the id back, or returns `null`.
 
-A person started every turn without `origin`. An agent turn with `wakeup` is one a wakeup the agent scheduled for itself started; a turn that ran before the wakeup's time gets it only once its end shows the wakeup started it. The host aborts a turn a restart could not resume and adds a warning note from `notResumedNote(reason)`. `abortedByMachine(turn, items)` tells it from a person's stop. A turn the host ended because the opening agent was stopped gets a note whose id starts with `ENDED_NOTE_PREFIX`, which `abortedByEnd(turn, items)` recognizes.
+A person started every turn without `origin`. An agent turn with `taskFailed` was woken by a subagent that failed, and its `label` is that subagent's description. An agent turn with `wakeup` is one a wakeup the agent scheduled for itself started; a turn that ran before the wakeup's time gets it only once its end shows the wakeup started it. The host aborts a turn a restart could not resume and adds a warning note from `notResumedNote(reason)`. `abortedByMachine(turn, items)` tells it from a person's stop. A turn the host ended because the opening agent was stopped gets a note whose id starts with `ENDED_NOTE_PREFIX`, which `abortedByEnd(turn, items)` recognizes.
 
 
 ## Attachments
@@ -95,7 +106,9 @@ A client sends an upload, a `ChatAttachmentUpload` `{ name, mime, data }`, with 
 | `mentions`                             | At most 64                            |
 | `skills`, `chats`                      | At most 16 each                       |
 
-The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one.
+The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one. `listed: true` puts the message on the list wherever a message would go to the agent otherwise: behind a turn the CLI opened itself, and behind a queue that waits for the person.
+
+A queued message with `steering` set was sent into a turn and is no task of the list. It has no item in the thread until the agent has it, and then one with the id `steeredItemId(message.id)`, so a client can draw one row before and after. `undelivered` says that it goes out only when the person sends it: `unsent` after a stop, an error or a limit, `unsure` where the agent may have it already. A client that knows neither field shows it as a queued message.
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
@@ -116,6 +129,26 @@ attachmentTokenRanges(text, { images: 2, files: 1 }); // [{ from, to, n, kind }]
 `attachmentTokenRanges(text, { images, files })` returns every whole label in the text (`ChatAttachmentTokenRange`: UTF-16 offsets, the number and the kind), in reading order, whose number names one of the attachments of its kind. Anything else, such as `[File #3]` beside two files or `[File #1]` beside pictures alone, stays text: a mismatch never refuses a message. A label after a backslash, `\[Image #1]`, is text as well; a composer sends a label a person typed that way. That is all a machine needs to tell a model which file a label means.
 
 Where a label is drawn as a pill is up to the reader that draws the message as Markdown, from its own parse of the text: never in code, a quote or a link. A name spelled like a label, such as `[Image #2]: https://example.com`, defines nothing, so a label never turns into a link by a number that changes with the order the files are named in.
+
+### Quotes in a message
+
+A message that quotes carries `quotes`, a list of `ChatQuote` (`ChatQuoteSchema`), on a send, an edit of a queued message, a queued message and a user item. The text stays the whole message as Markdown, so a reader that does not know `quotes` shows everything. One that does never has to guess what a blockquote is.
+
+```ts
+const text = '> Which port?\n\nKeep 4210.\n\n---\n\nThe rest is fine.';
+const quotes: ChatQuote[] = [{ from: 0, to: 13, answer: { from: 15, to: 25 }, source: { kind: 'reply', itemId: 'item-7' } }];
+
+messageParts(text, quotes); // the quote with its words, then { kind: 'text', from: 32, to: 49 }
+quotedText(text, quotes[0]); // 'Which port?'
+```
+
+- `from` and `to` are UTF-16 offsets of the blockquote. `answer` is the text that answers it, and is absent for a quote without one.
+- `source` (`ChatQuoteSourceSchema`, `ChatQuoteSource`) says what the quote is from. The only `kind` is `reply`, an assistant item of the chat by its `itemId`. A reader drops a source of a kind it does not know and keeps the quote.
+- `QUOTE_BREAK` is the rule (`---`) between an answer and text that answers no quote. `messageParts(text, quotes)` returns the message in reading order as `ChatMessagePart`s, without that rule.
+- `messageLine(text, quotes)` is the message for one line of a list: its first answer, or its first question while none is answered. A `ChatStartedTask` has that line as its `text`.
+- `standingQuotes(text, quotes)` returns the quotes whose ranges fit the text and do not overlap. The host stores no others, and removes a source that names no assistant item of the chat. A wrong quote never refuses a message.
+
+A host reads stored chats and queues that still have `quoteSource` as `quotes`, and writes only `quotes`.
 
 ## Approvals and questions
 
@@ -152,6 +185,10 @@ A host may store values past `CHAT_PAYLOAD_INLINE_BYTES` apart from the thread. 
 
 A usage limit or an overloaded model is an `error` turn with `limit: { kind: 'usage' | 'overload', resetsAt? }`. `resetsAt` is absent when the CLI named no time. `ChatInfo.limit` repeats it for the header until the next turn opens.
 
+## Failures
+
+A turn that ends on an error leaves its chat `idle` while the CLI still runs, so the status alone reads as finished. `ChatInfo.failure` says otherwise: `at` is when the turn ended, and `kind` is `usage` or `overload` for a turn that stopped on a limit and `error` for anything else. It goes when the next turn opens. A turn a person stopped leaves none, and neither does an error outside a turn. A client gets it with `chat.status`, and it survives a restart of the host.
+
 ## Goals
 
 `/goal` gives a CLI an objective it pursues over turns until met. `ChatInfo.goal` is a `ChatGoal` (`ChatGoalSchema`) with:
@@ -166,9 +203,7 @@ A usage limit or an overloaded model is an `error` turn with `limit: { kind: 'us
 
 A tool named `ImageGeneration` stores a `GeneratedImageInput` (`GeneratedImageInputSchema`): an optional attachment, the revised prompt and whether the image is transparent. `generatedImageAttachment(item)` returns the attachment or `null`. A failed generation keeps its error in the tool output. Image bytes never go in a chat item. An attachment may carry `width` and `height` in pixels. An assistant item may carry the provider's `phase`, such as `commentary` or `final_answer`.
 
-## Quoted replies and waiting notes
-
-`ChatQuoteSourceSchema` and `ChatQuoteSource` name the assistant item a quote came from, as an optional `quoteSource` on a send, a queued message and a user item. The host keeps it only when that item is an assistant item of the chat. Forks keep it.
+## Waiting notes
 
 `WAITING_NOTE_PREFIX` starts the note a parent gets when a delegated child waits on a question or approval. Recognize such notes by this prefix.
 

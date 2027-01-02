@@ -42,11 +42,26 @@ function text(tokens: number): string {
 }
 
 describe('estimateContextBreakdown', () => {
+    test('counts an output the thread keeps only the beginning of by its whole size', () => {
+        const item = { ...tool('b1', 'Bash', text(500)), outputRef: { id: '0'.repeat(64), bytes: 20_000 } } as ChatItem;
+
+        expect(estimateContextBreakdown([item], 20_000).toolOutput).toBe(5001);
+    });
+
+    test('counts an output the same before and after the thread keeps only its beginning', () => {
+        const output = 'é→'.repeat(4_000);
+        const whole = tool('b1', 'Bash', output);
+        const stored = { ...tool('b1', 'Bash', output.slice(0, 100)), outputRef: { id: '0'.repeat(64), bytes: Buffer.byteLength(output) } } as ChatItem;
+
+        expect(estimateContextBreakdown([stored], 100_000)).toEqual(estimateContextBreakdown([whole], 100_000));
+    });
+
     test('counts read tools as files read, other tools as tool output and messages as conversation', () => {
         const items = [
             user('u1', text(100)),
             tool('r1', 'Read', text(5000)),
-            tool('r2', 'filesystem/read_file', text(2000)),
+            tool('r2', 'filesystem/read_file', text(1000)),
+            tool('r3', 'mcp__filesystem__read_file', text(999)),
             tool('b1', 'Bash', text(1000)),
             assistant('a1', text(200))
         ];

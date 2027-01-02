@@ -5,6 +5,7 @@ import { createPage } from '@adecore/editor/testing';
 import { diffDocument, patchOf, type DiffDocument } from '@adecore/merge';
 import { act, createElement, StrictMode, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { lendPage } from '../../page-globals.fixture.test';
 import type { DiffSyntaxRuntime } from './diff-syntax';
 import { useDiffSourceTokens } from './use-diff-source-tokens';
 
@@ -21,7 +22,6 @@ function controlledRuntime() {
                     new Promise((resolve) => {
                         entry.reply = resolve;
                     }),
-                cancel: () => entry.reply?.(null),
                 dispose() {
                     entry.disposed = true;
                     entry.reply?.(null);
@@ -52,11 +52,7 @@ function documentOf(old: string, fresh: string): DiffDocument {
 
 test('source hook opens only on committed reads, survives StrictMode replay and isolates definition changes', async () => {
     const page = createPage();
-    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
     const { runtime, sessions, reply } = controlledRuntime();
     let current!: DiffSourceTokens;
@@ -146,12 +142,6 @@ test('source hook opens only on committed reads, survives StrictMode replay and 
         expect(current.get('old', 0)).toEqual([{ length: 3, color: '#336699', fontStyle: 0 }]);
     } finally {
         await act(async () => root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-
-        if (previousWindow === undefined) {
-            Reflect.deleteProperty(globalThis, 'window');
-        } else {
-            Object.defineProperty(globalThis, 'window', previousWindow);
-        }
+        restoreGlobals();
     }
 });

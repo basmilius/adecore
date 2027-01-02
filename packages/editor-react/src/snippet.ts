@@ -248,31 +248,36 @@ function indentLines(value: string, before: string): string {
     return prefix === '' ? value : value.replace(/(\r\n|\r|\n)(?=[^\r\n])/g, `$1${prefix}`);
 }
 
+/* Visits every node before the nodes of its body. */
+function visitNodes(nodes: readonly Node[], visit: (node: Node) => void): void {
+    for (const node of nodes) {
+        visit(node);
+
+        if (node.kind !== 'text' && node.body !== undefined) {
+            visitNodes(node.body, visit);
+        }
+    }
+}
+
 function renderSnippet(nodes: readonly Node[], variableTransforms?: readonly string[]): ParsedSnippet {
     const definitions = new Map<number, FieldNode>();
 
-    const collect = (nodes: readonly Node[]): void => {
-        for (const node of nodes) {
-            if (node.kind === 'field') {
-                const known = definitions.get(node.index);
-
-                if (
-                    known === undefined ||
-                    (known.body === undefined &&
-                        known.choices === undefined &&
-                        (node.body !== undefined || node.choices !== undefined || (known.transform !== undefined && node.transform === undefined)))
-                ) {
-                    definitions.set(node.index, node);
-                }
-            }
-
-            if (node.kind !== 'text' && node.body !== undefined) {
-                collect(node.body);
-            }
+    visitNodes(nodes, (node) => {
+        if (node.kind !== 'field') {
+            return;
         }
-    };
 
-    collect(nodes);
+        const known = definitions.get(node.index);
+
+        if (
+            known === undefined ||
+            (known.body === undefined &&
+                known.choices === undefined &&
+                (node.body !== undefined || node.choices !== undefined || (known.transform !== undefined && node.transform === undefined)))
+        ) {
+            definitions.set(node.index, node);
+        }
+    });
 
     const fields = new Map<
         number,
@@ -440,21 +445,13 @@ function variableIndices(nodes: readonly Node[]): ReadonlyMap<string, number> {
     let highest = 0;
     const names = new Set<string>();
 
-    const scan = (nodes: readonly Node[]): void => {
-        for (const node of nodes) {
-            if (node.kind === 'field') {
-                highest = Math.max(highest, node.index);
-            } else if (node.kind === 'variable' && !SNIPPET_VARIABLES.has(node.name)) {
-                names.add(node.name);
-            }
-
-            if (node.kind !== 'text' && node.body !== undefined) {
-                scan(node.body);
-            }
+    visitNodes(nodes, (node) => {
+        if (node.kind === 'field') {
+            highest = Math.max(highest, node.index);
+        } else if (node.kind === 'variable' && !SNIPPET_VARIABLES.has(node.name)) {
+            names.add(node.name);
         }
-    };
-
-    scan(nodes);
+    });
 
     return new Map(
         [...names].map((name) => {
@@ -479,34 +476,29 @@ function resolveVariables(nodes: readonly Node[], indices: ReadonlyMap<string, n
         return values.get(name);
     };
 
-    const collect = (nodes: readonly Node[]): void => {
-        for (const node of nodes) {
-            if (node.kind === 'variable' && valueOf(node.name) === undefined && !SNIPPET_VARIABLES.has(node.name)) {
-                const previous = unknown.get(node.name);
-
-                if (previous === undefined) {
-                    unknown.set(node.name, {
-                        index: indices.get(node.name)!,
-                        body: node.body ?? [{ kind: 'text', text: node.name }],
-                        defaulted: node.body !== undefined,
-                        definition: node
-                    });
-                } else if (node.body !== undefined && !previous.defaulted) {
-                    previous.body = node.body;
-                    previous.defaulted = true;
-                    previous.definition = node;
-                } else if (!previous.defaulted && node.transform === undefined && previous.definition.transform !== undefined) {
-                    previous.definition = node;
-                }
-            }
-
-            if (node.kind !== 'text' && node.body !== undefined) {
-                collect(node.body);
-            }
+    visitNodes(nodes, (node) => {
+        if (node.kind !== 'variable' || valueOf(node.name) !== undefined || SNIPPET_VARIABLES.has(node.name)) {
+            return;
         }
-    };
 
-    collect(nodes);
+        const previous = unknown.get(node.name);
+
+        if (previous === undefined) {
+            unknown.set(node.name, {
+                index: indices.get(node.name)!,
+                body: node.body ?? [{ kind: 'text', text: node.name }],
+                defaulted: node.body !== undefined,
+                definition: node
+            });
+        } else if (node.body !== undefined && !previous.defaulted) {
+            previous.body = node.body;
+            previous.defaulted = true;
+            previous.definition = node;
+        } else if (!previous.defaulted && node.transform === undefined && previous.definition.transform !== undefined) {
+            previous.definition = node;
+        }
+    });
+
     // Resolved empty variables retain their defaults without adding a navigable field.
     let work = 0;
 
@@ -638,24 +630,16 @@ export function tabOrder(parsed: ParsedSnippet): SnippetStop[] {
 export function snippetVariables(source: string): ReadonlySet<string> {
     const names = new Set<string>();
 
-    const scan = (nodes: readonly Node[]): void => {
-        for (const node of nodes) {
-            if (node.kind === 'variable') {
-                names.add(node.name);
-            }
-
-            if (node.kind !== 'text' && node.body !== undefined) {
-                scan(node.body);
-            }
-        }
-    };
-
     if (source.length > MAX_SNIPPET_TEXT) {
         return names;
     }
 
     try {
-        scan(new SnippetParser(source).parse());
+        visitNodes(new SnippetParser(source).parse(), (node) => {
+            if (node.kind === 'variable') {
+                names.add(node.name);
+            }
+        });
     } catch {
         return new Set();
     }

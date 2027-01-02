@@ -251,6 +251,7 @@ Call `client.dispose()` when the page goes away, to close its sessions. The view
 | `onNotice`       | `(notice: DatabaseNotice) => void` |              | Receives passing news, such as a finished export. Without it each view shows its own. See [Notices](#notices). |
 | `storage`        | `DatabaseStorage`                  |              | Keeps what a person set. Without it the views start fresh every time. |
 | `files`          | `DatabaseFiles`                    |              | The app's file dialogs. Without them there is no export or import. See [Files](/database/guide/files). |
+| `selectionAction` | `DatabaseSelectionAction` | | Something the app does with selected rows or a failed statement. See [Selections](#selections). |
 | `numberNotation` | `NumberNotation`                   | `'database'` | How cells draw numbers. See [Number notation](#number-notation).                                                                                                                |
 | `children`       | `ReactNode`                        |              | Required.                                                                                                                                                                       |
 
@@ -267,6 +268,32 @@ A `DatabaseNotice` has a `tone` (`'success'` or `'error'`), a short `title`, a `
 ```
 
 State of a view stays in the view: a submit conflict, why a table is read only, a changed table with Reload, a running export with Cancel, a failed apply in the designer, and the result of Test connection.
+
+### Selections
+
+`selectionAction` adds one item of the app's own to the menu of every grid, under Copy as, and a button to the error of a statement in the console. Use it to hand what a person selected to another part of the app.
+
+```tsx
+const share: DatabaseSelectionAction = {
+    label: (selection) => (selection.kind === 'rows' ? `Share ${selection.rowCount} rows` : 'Share error'),
+    icon: Share2,
+    shortcut: shortcut('Mod+Alt+K'),
+    run: async (selection, anchor) => {
+        if (selection.kind === 'rows') {
+            const { text, previews } = await selection.text('csv', { maxRows: 200 });
+            openShare(anchor, selection.origin, text, previews > 0);
+        }
+    }
+};
+
+<DatabaseProvider client={client} selectionAction={share}>
+```
+
+A `DatabaseSelection` of kind `'rows'` has the `connection` (a `SelectionConnection` of `id`, `name` and `engine`, without the config that can hold a password), the `columns`, the `rowCount` and an `origin`, a `SelectionOrigin`: a `table` with its `schema` and the `where` and `orderBy` on it, or the `sql` of a `statement`. `text(format, { maxRows })` writes the cells in a `CopyFormat` (`'tsv'`, `'csv'`, `'json'`, `'sql'` or `'list'`) and answers a `SelectionText`. It loads the whole of a value that is only a preview, and `previews` counts the values that are still cut off in the `text`: all previews of a console result, a value that failed to load, and every preview when together they pass 16 MiB. After a pick of rows the selection is those rows with every shown column, else the block of cells. The cells are what the grid shows, edits that are not submitted included. One of kind `'error'` has the `connection`, the `schema`, the `sql`, the `message` and the `sqlState`.
+
+When `run` throws or its promise rejects, the view shows the error as a [notice](#notices).
+
+The shortcut works while the grid has the focus. `anchor` is the focused cell or the pressed button, to open a menu next to.
 
 `DatabaseStorage` is `get(key)`, returning a string or `null`, and `set(key, value)`, where `null` removes the key. Both are synchronous, so `localStorage` fits:
 

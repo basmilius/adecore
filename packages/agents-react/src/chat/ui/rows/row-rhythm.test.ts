@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatToolItem, ChatTurnItem, ChatUserItem, ChatVisual } from '@adecore/agent-contracts';
 import type { TimelineRow } from '../../../host/timeline-row';
-import { replyHeader, rowRhythm, saidToChat } from './row-rhythm';
+import { replyGoesOn, replyHeader, rowRhythm, saidToChat } from './row-rhythm';
 
 function user(id: string, createdAt = 0): TimelineRow {
     return { kind: 'user', id, item: { id, kind: 'user', createdAt } as ChatUserItem };
@@ -27,10 +27,67 @@ function card(id: string): TimelineRow {
     return { kind: 'app-card', id, card: { id, at: 0, render: () => null } };
 }
 
+function message(id: string, opens = false): TimelineRow {
+    return { kind: 'message', id, message: { from: 'chat-b', title: 'Reviewer', text: 'hi' }, createdAt: 0, ...(opens ? { opens } : {}) };
+}
+
+function sent(id: string): TimelineRow {
+    return { kind: 'sent', id, tool: { id, kind: 'tool' } as ChatToolItem, sent: { to: 'chat-b', text: 'hi', state: 'delivered' } };
+}
+
+function run(id: string): TimelineRow {
+    return { kind: 'work-card', id, card: { takes: () => true, Card: () => null }, items: [], expanded: false, toggleId: id };
+}
+
 describe('the gaps a row wears', () => {
-    test('a question makes room for the answer under it', () => {
-        expect(rowRhythm(user('u1'), null)).toContain('pb-(--chat-answer-gap)');
-        expect(rowRhythm(prose('a1'), null)).toBe('');
+    test("the answer to a message another node opened a turn with gets the answer gap, and under a person's their actions are there", () => {
+        expect(rowRhythm(prose('a1'), message('m1', true))).toBe('pt-(--chat-answer-gap)');
+        expect(rowRhythm(prose('a1'), user('u1'))).toBe('');
+        expect(rowRhythm(prose('a1'), user('u1'), false, false)).toBe('pt-(--chat-answer-gap)');
+    });
+
+    test('the actions of the closing answer make room for what the turn leaves under it', () => {
+        const forks: TimelineRow = { kind: 'forks', id: 'k1', turnId: 't1' };
+
+        expect(rowRhythm(forks, prose('a1'))).toBe('');
+        expect(rowRhythm(forks, run('r1'))).toBe('pt-(--chat-block-gap)');
+    });
+
+    test('what opens a turn gets the turn gap, whatever stands above it', () => {
+        for (const opening of [user('u2'), opener('t2', 0), message('m2', true)]) {
+            expect(rowRhythm(opening, null)).toBe('');
+            expect(rowRhythm(opening, prose('a1'))).toBe('pt-(--chat-turn-gap)');
+            expect(rowRhythm(opening, run('r1'))).toBe('pt-(--chat-turn-gap)');
+            expect(rowRhythm(opening, call('w1'))).toBe('pt-(--chat-turn-gap)');
+        }
+    });
+
+    test('two blocks never touch, whatever they are', () => {
+        const login: TimelineRow = { kind: 'note', id: 'n1', level: 'error', text: 'The login no longer works', signIn: { account: 'claude' } };
+        const image: TimelineRow = { kind: 'work', id: 'i1', tool: { id: 'i1', kind: 'tool', name: 'ImageGeneration' } as ChatToolItem };
+
+        const blocks: TimelineRow[] = [
+            prose('a1'),
+            visual('v1'),
+            card('c1'),
+            run('r1'),
+            sent('s1'),
+            message('m1'),
+            login,
+            image,
+            { kind: 'report', id: 'p1', text: 'Done' },
+            { kind: 'todos', id: 'l1', tool: { id: 'l1', kind: 'tool' } as ChatToolItem, todos: [], running: false, expanded: false, toggleId: 'l1' },
+            { kind: 'changed-files', id: 'f1', turnId: 't1', tools: [], diff: null, checkpoint: false }
+        ];
+
+        for (const previous of blocks) {
+            expect(rowRhythm(call('w1'), previous)).toBe('pt-(--chat-block-gap)');
+            expect(rowRhythm(previous, call('w1'))).toBe('pt-(--chat-block-gap)');
+
+            for (const row of blocks) {
+                expect(rowRhythm(row, previous, false, false)).toContain('--chat-block-gap');
+            }
+        }
     });
 
     test('the seam where tool lines meet prose gets the block gap', () => {
@@ -38,33 +95,26 @@ describe('the gaps a row wears', () => {
         expect(rowRhythm(call('w2'), prose('a1'))).toBe('pt-(--chat-block-gap)');
     });
 
-    test('two rows of one rhythm sit tight against each other', () => {
+    test('lines of work sit tight against each other, and under the line that opens a turn', () => {
         expect(rowRhythm(call('w2'), call('w1'))).toBe('');
-        expect(rowRhythm(prose('a2'), prose('a1'))).toBe('');
+        expect(rowRhythm(call('w1'), opener('t1', 0))).toBe('');
     });
 
-    test('the row under a visual gets the block gap', () => {
-        expect(rowRhythm(prose('a1'), visual('v1'))).toBe('pt-(--chat-block-gap)');
-        expect(rowRhythm(visual('v1'), prose('a1'))).toBe('');
+    test('a text floats its actions only while the reply goes on after it', () => {
+        expect(replyGoesOn(prose('a1'), call('w1'))).toBe(true);
+        expect(replyGoesOn(prose('a1'), null)).toBe(false);
+        expect(replyGoesOn(prose('a1'), user('u2'))).toBe(false);
+        expect(replyGoesOn(prose('a1'), opener('t2', 0))).toBe(false);
+        expect(replyGoesOn(user('u1'), prose('a1'))).toBe(false);
     });
 
-    test('the row under an app card gets the block gap, as under a visual', () => {
-        expect(rowRhythm(prose('a1'), card('c1'))).toBe('pt-(--chat-block-gap)');
-        expect(rowRhythm(call('w1'), card('c1'))).toBe('pt-(--chat-block-gap)');
-        expect(rowRhythm(card('c1'), call('w1'))).toBe('pt-(--chat-block-gap)');
-    });
+    test('a note the host opened a turn with is a question where the host draws it as a message, and a note line where it does not', () => {
+        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, opens: true };
 
-    // A question already carries the gap before it, and the row after one is its answer.
-    test('nothing around a question counts as a seam', () => {
-        expect(rowRhythm(prose('a1'), user('u1'))).toBe('');
-        expect(rowRhythm(user('u1'), prose('a1'))).toBe('pb-(--chat-answer-gap)');
-    });
-
-    test('a note the host said is a question where the host draws it as a message, and a note line where it does not', () => {
-        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true };
-
-        expect(rowRhythm(said, prose('a0'), true)).toBe('pb-(--chat-answer-gap)');
-        expect(rowRhythm(call('w1'), said, true)).toBe('');
+        expect(saidToChat({ kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true }, true)).toBe(false);
+        expect(rowRhythm(said, prose('a0'), true)).toBe('pt-(--chat-turn-gap)');
+        expect(rowRhythm(call('w1'), said, true)).toBe('pt-(--chat-answer-gap)');
+        expect(rowRhythm({ ...said, opens: undefined } as TimelineRow, call('w0'), true)).toBe('pt-(--chat-block-gap)');
         expect(rowRhythm(said, prose('a0'))).toBe('pt-(--chat-block-gap)');
         expect(saidToChat(said)).toBe(false);
     });
@@ -91,21 +141,29 @@ describe('where a reply gets its header', () => {
         expect(replyHeader(user('u1'), null)).toBeNull();
     });
 
+    test('under a note the host said, dated by it, where the host draws that note as a message', () => {
+        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, opens: true, createdAt: 3000 };
+
+        expect(replyHeader(said, opener('t1', 2000), true)).toBeNull();
+        expect(replyHeader(said, null, true)).toBeNull();
+        expect(replyHeader(prose('a1'), said, true)).toEqual({ at: 3000 });
+        expect(replyHeader(said, opener('t1', 2000))).toEqual({ at: 2000 });
+        expect(replyHeader(prose('a1'), said)).toBeNull();
+    });
+
     test('without a time on a thread that starts halfway through a reply', () => {
         expect(replyHeader(prose('a1'), null)).toEqual({ at: null });
     });
 });
 
-describe('a run of sent messages', () => {
-    const sent = (id: string): TimelineRow => ({
-        kind: 'sent',
-        id,
-        tool: { id, kind: 'tool' } as ChatToolItem,
-        sent: { to: 'chat-b', text: 'hi', state: 'delivered' }
-    });
+describe('a run of messages', () => {
+    test('sits closer together inside and takes a whole gap at each end', () => {
+        const half = 'pt-[calc(var(--chat-block-gap)/2)]';
 
-    test('sits tight inside and takes the block gap at each end', () => {
-        expect(rowRhythm(sent('b'), sent('a'))).toBe('');
+        expect(rowRhythm(sent('b'), sent('a'))).toBe(half);
+        expect(rowRhythm(message('b'), sent('a'))).toBe(half);
+        expect(rowRhythm(message('b', true), message('a', true))).toBe(half);
+        expect(rowRhythm(message('b', true), message('a'))).toBe('pt-(--chat-turn-gap)');
         expect(rowRhythm(sent('a'), prose('p'))).toContain('chat-block-gap');
         expect(rowRhythm(prose('p'), sent('a'))).toContain('chat-block-gap');
         expect(rowRhythm(sent('a'), call('c'))).toContain('chat-block-gap');

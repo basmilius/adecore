@@ -239,3 +239,17 @@ test('a CLI left for a chat that is gone is ended', async () => {
     expect(cli.ended).toBe(true);
     expect(core.list()).toEqual([]);
 });
+
+test('a host that closes while it loads the chat leaves the CLI for the next one', async () => {
+    const runner = new OutsideRunner();
+    const first = coreOn(runner);
+    const cli = await working(first, runner);
+    await first.shutdown();
+    runner.left.set('chat', cli);
+
+    const closing = coreOn(runner);
+    const loading = closing.create({ chatId: 'chat' });
+    await closing.shutdown();
+    await expect(loading).rejects.toMatchObject({ code: 'host-closing' });
+    expect(cli.ended).toBe(false);
+});

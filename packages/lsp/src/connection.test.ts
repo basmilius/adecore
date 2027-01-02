@@ -113,6 +113,37 @@ describe('JSON-RPC lifecycle', () => {
         await expect(rpc.request('second')).rejects.toThrow('closed');
     });
 
+    it('gives a request its partial result when the response follows in the same chunk', async () => {
+        const transport = new ScriptedTransport();
+        const rpc = new JsonRpcConnection(transport);
+        const parts: unknown[] = [];
+        rpc.onNotification('$/progress', () => undefined);
+        const request = rpc.request('stream', {}, { onPartialResult: (part) => parts.push(part) });
+        await flush();
+        const { partialResultToken } = transport.request('stream').params as { partialResultToken: string };
+        transport.emit({ jsonrpc: '2.0', method: '$/progress', params: { token: partialResultToken, value: ['last'] } });
+        transport.respond('stream', []);
+        expect(await request).toEqual([]);
+        expect(parts).toEqual([['last']]);
+        await rpc.close();
+    });
+
+    it('keeps the reason of a transport that had already closed', async () => {
+        const transport = new ScriptedTransport();
+
+        transport.onClose = (listener) => {
+            listener(new Error('spawn ENOENT'));
+
+            return { dispose: () => undefined };
+        };
+
+        const rpc = new JsonRpcConnection(transport);
+        const closed = jest.fn();
+        rpc.onClose(closed);
+        expect(closed).toHaveBeenCalledWith(new Error('spawn ENOENT'));
+        await expect(rpc.request('initialize')).rejects.toThrow('LSP connection is closed: spawn ENOENT');
+    });
+
     it('reports a malformed message to the error listeners and keeps going', async () => {
         const transport = new ScriptedTransport();
         const rpc = new JsonRpcConnection(transport);

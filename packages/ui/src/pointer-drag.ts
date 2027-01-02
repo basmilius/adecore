@@ -33,6 +33,11 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>): PointerDragHa
 
     const handlersOf = usePointerPress<null>({
         start: () => {
+            // One store holds the drag of the page, so a second finger on another source would take over its target.
+            if (pointerDragStore().snapshot() !== null) {
+                return false;
+            }
+
             const payload = options.payload();
 
             if (payload === null) {

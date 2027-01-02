@@ -47,7 +47,7 @@ export function createSnippetResolver(
         CURRENT_MINUTE: pad(now.getMinutes()),
         CURRENT_SECOND: pad(now.getSeconds()),
         CURRENT_SECONDS_UNIX: String(Math.floor(now.getTime() / 1000)),
-        CURRENT_TIMEZONE_OFFSET: (timezone < 0 ? '-' : '+') + pad(Math.floor(Math.abs(timezone) / 60)) + pad(Math.abs(timezone) % 60)
+        CURRENT_TIMEZONE_OFFSET: (timezone < 0 ? '-' : '+') + pad(Math.floor(Math.abs(timezone) / 60)) + ':' + pad(Math.abs(timezone) % 60)
     };
 
     const builtins = new Map(Object.entries(values));
@@ -72,7 +72,7 @@ export function createSnippetResolver(
                             .toString(16)
                             .padStart(6, '0')
                       : name === 'UUID'
-                        ? (sources.uuid?.() ?? globalThis.crypto?.randomUUID())
+                        ? (sources.uuid?.() ?? globalThis.crypto?.randomUUID?.())
                         : builtins.get(name));
 
             cache.set(name, value);

@@ -21,8 +21,8 @@ export default {
         times: '{{times}}×',
         mention: 'Name in the text',
         undo: 'Undo',
-        draftGone_one: 'A file that was still being read was not added: the box holds another message now',
-        draftGone_other: '{{count}} files that were still being read were not added: the box holds another message now',
+        draftGone_one: 'A file was not added, because the box has another message now',
+        draftGone_other: '{{count}} files were not added, because the box has another message now',
         file: {
             label: 'File {{n}}',
             titled: 'File {{n}}, {{name}}',
@@ -124,7 +124,7 @@ export default {
             pillReset: 'Limit reset',
             title: 'Stopped on a usage limit',
             resets: 'The limit resets at {{time}}.',
-            reset: 'The limit has reset. Send a message to go on.',
+            reset: 'The limit has reset. Send a message to continue.',
             resumes: 'Resumes at {{time}}.'
         },
         overload: {
@@ -134,7 +134,29 @@ export default {
             sendAgain: 'Send a message to try again.',
             retries: 'Retries at {{time}}.'
         },
+        run: {
+            usage: 'Hit the usage limit',
+            overload: 'Model too busy',
+            other: 'Hit a limit',
+            recovered_one: '{{count}} request failed, the next one went through',
+            recovered_other: '{{count}} requests failed, the next one went through',
+            agents_one: '{{count}} sub-agent failed',
+            agents_other: '{{count}} sub-agents failed',
+            tries_one: '{{count}} try failed',
+            tries_other: '{{count}} tries failed',
+            requests_one: '{{count}} request failed',
+            requests_other: '{{count}} requests failed',
+            chat: 'This chat',
+            agent: 'Sub-agent',
+            request: 'A request',
+            failed: 'failed',
+            failedAfter: 'failed after {{duration}}',
+            requestFailed: 'a request failed',
+            requestFailedAfter: 'a request failed after {{duration}}',
+            wentOnFor: 'continued for "{{label}}", failed after {{duration}}'
+        },
         toggle: 'Resume at reset',
+        toggleFailed: 'Could not change Resume at reset',
         machineOff: 'Turned off for this machine. Turn it on in Settings, Agents.',
         continueOn: 'Continue on',
         continueOnAria: 'Continue on {{account}}',
@@ -165,25 +187,31 @@ export default {
             heading: 'You',
             showAll: 'Show all',
             showLess: 'Show less',
-            quoteGone: 'Quoted reply no longer in this chat.'
+            quoteGone: 'Quoted reply no longer in this chat.',
+            delivery: {
+                waiting: 'Waiting for the agent to pick this up',
+                unsent: 'Not sent to the agent',
+                unsure: 'The agent may not have this message',
+                send: 'Send'
+            }
         },
         message: {
             heading: 'Message from {{name}}',
             unnamed: 'another node',
-            waiting: 'Waiting for the next turn',
-            dropped: 'Expired before the agent read it',
-            limited: 'Waiting. Messages may not wake this chat again this hour.',
+            waiting: 'Waiting for the next turn.',
+            dropped: 'Expired before the agent read it.',
+            limited: 'Messages may not wake this chat again this hour.',
             deliverNow: 'Deliver now',
             deliverPrompt: 'Read the waiting messages and act on them.',
-            deliverFailed: 'Could not deliver the messages'
+            deliverFailed: 'Could not deliver the messages',
+            waits: 'waiting',
+            expired: 'expired'
         },
         sent: {
             heading: 'Message to {{name}}',
-            to: 'To',
-            sending: 'Sending',
-            delivered: 'Delivered',
-            waiting: 'Waiting for its next turn',
-            failed: 'Not sent',
+            to: 'To {{name}}',
+            waiting: 'waiting',
+            failed: 'not sent',
             showCall: 'Show the call',
             hideCall: 'Hide the call'
         },
@@ -191,15 +219,13 @@ export default {
             heading: 'Report'
         },
         reply: {
-            agent: 'Agent',
-            writing: 'Writing…'
+            agent: 'Agent'
         },
         thinking: {
             live: 'Thinking…',
             thoughtFor: 'Thought for {{duration}}',
             stoppedFor: 'Stopped thinking after {{duration}}',
-            stoppedAfter: 'Stopped after {{duration}}',
-            thought: 'Thought'
+            stoppedAfter: 'stopped after {{duration}}'
         },
         unknown: {
             item: 'Update the app to see this.',
@@ -220,86 +246,104 @@ export default {
             summary: 'Everything above reaches the agent only as a summary'
         },
         selectionSwitch: {
-            label: '{{from}} → {{to}}',
+            label: '{{from}} switched to {{to}}',
             summary: 'The model or reasoning effort changed before this turn'
         },
         approval: {
             allow: 'Allowed',
             'allow-always': 'Always allowed',
-            deny: 'Denied',
-            cancelled: 'No longer needed'
+            deny: 'denied',
+            cancelled: 'no longer needed'
         },
         question: {
-            notAnswered: '(not answered)',
-            dismissed: '(dismissed)'
+            notAnswered: 'not answered',
+            dismissed: 'dismissed'
         },
         secret: {
-            saved: 'Saved',
-            declined: 'Declined',
-            'timed-out': 'Not answered in time',
-            cancelled: 'No longer needed'
+            saved: 'saved',
+            declined: 'declined',
+            'timed-out': 'not answered in time',
+            cancelled: 'no longer needed'
         },
         subagent: {
             task: 'Task',
             label: 'Sub-agent',
             background: 'background',
-            doneIn: 'done in {{duration}}',
-            failedIn: 'failed in {{duration}}',
+            failedIn: 'failed after {{duration}}',
             nothingYet: 'Nothing to show yet.',
             truncated: 'Only the start is kept.',
-            showResult: 'Show result',
-            hideResult: 'Hide result'
+            openChat: 'Open chat'
+        },
+        todos: {
+            title: 'To-do',
+            progress: '{{done}} of {{total}}',
+            done_one: '{{count}} done',
+            done_other: '{{count}} done',
+            more_one: '{{count}} more',
+            more_other: '{{count}} more',
+            state: {
+                open: 'To do',
+                active: 'In progress',
+                paused: 'Stopped here',
+                done: 'Done'
+            }
         },
         task: {
-            named: '{{model}}: {{title}}',
-            running: 'Running',
-            waiting: 'Waiting for you',
-            paused: 'Paused',
-            pausedUntil: 'Paused until {{time}}',
-            done: 'Done',
-            failed: 'Failed',
-            cancelled: 'Canceled'
+            waiting: 'waiting for you',
+            paused: 'paused',
+            pausedUntil: 'paused until {{time}}',
+            cancelled: 'canceled',
+            waitsThere: 'It waits for an answer in its own chat.'
         },
         workflow: {
             notStarted: 'not started',
             waiting: 'waiting',
             stopped: 'stopped',
-            stalled: 'No progress for five minutes. It is still running, and you can stop it.',
+            stalled: 'no progress for 5 minutes',
             running: 'Workflow running',
             done: 'Workflow done',
             failed: 'Workflow failed',
             agents_one: '{{count}} agent',
             agents_other: '{{count}} agents',
-            working: '{{count}} working',
-            finished: '{{count}} done',
-            failedCount: '{{count}} failed'
+            title: 'Workflow',
+            phase: '{{phase}}, {{done}} of {{total}}',
+            settled: '{{done}} of {{total}}',
+            stalledHint: 'It is still running, and you can stop it.'
         }
     },
     work: {
+        tools: {
+            agent: 'Agent',
+            command: 'Command',
+            edit: 'Edit',
+            fetch: 'Fetch',
+            plan: 'Plan',
+            read: 'Read',
+            search: 'Search',
+            skill: 'Skill',
+            webSearch: 'Web search',
+            workflow: 'Workflow',
+            write: 'Write'
+        },
         moreCharacters_one: '[{{count}} more character]',
         moreCharacters_other: '[{{count}} more characters]',
         diffLabel: 'Changes in {{path}}',
         showDiff: 'Show diff',
         loadingDiff: 'Loading diff',
         diffUnavailable: 'Could not load this diff',
-        runningFor: 'running for {{elapsed}}',
-        failed: 'Failed',
+        failed: 'failed',
         awaitingApproval: 'waiting for you',
-        forksAfter_one: 'Forked after this turn',
+        forksAfter_one: '{{count}} fork after this turn',
         forksAfter_other: '{{count}} forks after this turn',
         omitted: {
             binary: 'Binary file, no diff',
             tooLarge: 'Too large to show'
         },
-        changedFiles_one: '{{count}} changed file',
-        changedFiles_other: '{{count}} changed files',
-        folderChanges_one: '{{count}} folder change this turn',
-        folderChanges_other: '{{count}} folder changes this turn',
-        baseMoved: 'The branch moved this turn, from {{from}} to {{to}}. The changes that came in with it count too.',
-        andMore: 'and more',
+        changedFiles_one: '{{count}} file changed',
+        changedFiles_other: '{{count}} files changed',
+        baseMoved: 'The branch moved from {{from}} to {{to}} this turn. Changes that came in with it count too.',
         edits_one: '{{count}} edit',
         edits_other: '{{count}} edits',
-        workingFor: 'Working for',
         thinkingTokens: 'thinking, ~{{tokens}} tokens',
         exitCode: 'Exit code {{code}}',
         alsoRan: '+ {{programs}}',
@@ -311,7 +355,12 @@ export default {
         wholeSize: '{{size}} in total',
         fullOutputFailed: 'Could not load the full output',
         fullDiffFailed: 'Could not load the full diff',
-        retry: 'Try again'
+        retry: 'Try again',
+        exit: 'exit {{code}}',
+        interrupted: 'interrupted',
+        changedFilesAtLeast_one: '{{count}}+ files changed',
+        changedFilesAtLeast_other: '{{count}}+ files changed',
+        branchMoved: 'the branch moved'
     },
     timeline: {
         welcome: {
@@ -328,6 +377,7 @@ export default {
         },
         loading: 'Loading conversation',
         loadingEarlier: 'Loading earlier messages',
+        earlierFailed: 'Could not load earlier messages',
         stripFailed: 'Could not show the messages',
         cardFailed: 'Could not show this card',
         actions: {
@@ -342,64 +392,74 @@ export default {
             openInPreview: 'Open in preview',
             openLink: 'Open link',
             copyLink: 'Copy link',
+            copyTable: 'Copy table',
             download: 'Download'
         }
     },
     group: {
-        running_one: '{{count}} running',
-        running_other: '{{count}} running',
         failed_one: '{{count}} failed',
         failed_other: '{{count}} failed',
+        running_one: '{{count}} running',
+        running_other: '{{count}} running',
         tools: {
-            Read_one: 'Read {{count}} file',
-            Read_other: 'Read {{count}} files',
-            Write_one: 'Wrote {{count}} file',
-            Write_other: 'Wrote {{count}} files',
-            NotebookEdit_one: 'Edited {{count}} notebook',
-            NotebookEdit_other: 'Edited {{count}} notebooks',
-            Bash_one: 'Ran {{count}} command',
-            Bash_other: 'Ran {{count}} commands',
-            Grep_one: 'Searched {{count}} pattern',
-            Grep_other: 'Searched {{count}} patterns',
-            Glob_one: 'Listed {{count}} pattern',
-            Glob_other: 'Listed {{count}} patterns',
-            WebFetch_one: 'Fetched {{count}} page',
-            WebFetch_other: 'Fetched {{count}} pages',
-            WebSearch_one: 'Ran {{count}} web search',
-            WebSearch_other: 'Ran {{count}} web searches',
-            Task_one: 'Delegated {{count}} task',
-            Task_other: 'Delegated {{count}} tasks',
-            Agent_one: 'Delegated {{count}} task',
-            Agent_other: 'Delegated {{count}} tasks',
-            Skill_one: 'Used {{count}} skill',
-            Skill_other: 'Used {{count}} skills',
-            TodoWrite_one: 'Updated {{count}} plan',
-            TodoWrite_other: 'Updated {{count}} plans'
+            Read_one: '{{count}} file',
+            Read_other: '{{count}} files',
+            NotebookEdit_one: '{{count}} notebook edited',
+            NotebookEdit_other: '{{count}} notebooks edited',
+            Bash_one: '{{count}} command',
+            Bash_other: '{{count}} commands',
+            Grep_one: '{{count}} search',
+            Grep_other: '{{count}} searches',
+            WebFetch_one: '{{count}} page',
+            WebFetch_other: '{{count}} pages',
+            Agent_one: '{{count}} sub-agent',
+            Agent_other: '{{count}} sub-agents',
+            Skill_one: '{{count}} skill',
+            Skill_other: '{{count}} skills',
+            TodoWrite_one: '{{count}} plan update',
+            TodoWrite_other: '{{count}} plan updates'
         },
-        calls_one: '{{name}} {{count}} call',
-        calls_other: '{{name}} {{count}} calls',
-        edited_one: 'Edited {{count}} file',
-        edited_other: 'Edited {{count}} files',
-        sent_one: 'Sent {{count}} message',
-        sent_other: 'Sent {{count}} messages',
-        toolCalls_one: '{{count}} tool call',
-        toolCalls_other: '{{count}} tool calls',
-        otherCalls_one: '{{count}} other tool call',
-        otherCalls_other: '{{count}} other tool calls'
+        edited_one: '{{count}} file edited',
+        edited_other: '{{count}} files edited',
+        toolCalls_one: '{{count}} tool',
+        toolCalls_other: '{{count}} tools',
+        images_one: '{{count}} image',
+        images_other: '{{count}} images',
+        background_one: '{{count}} in the background',
+        background_other: '{{count}} in the background'
     },
     turn: {
-        about: '{{what}}: {{label}}',
-        wokenByTask_one: 'Woken by a task',
-        wokenByTask_other: 'Woken by {{count}} tasks',
-        wokenByMessage_one: 'Woken by a message',
-        wokenByMessage_other: 'Woken by {{count}} messages',
-        subagentFinished: 'Sub-agent finished: {{label}}',
-        backgroundFinished: 'Background task finished: {{label}}',
-        continued: 'Continued on its own',
+        wokenByTask_one: 'Continued, {{count}} task is done',
+        wokenByTask_other: 'Continued, {{count}} tasks are done',
+        wokenByMessage_one: 'Continued after a message',
+        wokenByMessage_other: 'Continued after {{count}} messages',
+        subagentFinished: 'Continued, "{{label}}" is done',
+        subagentFailed: 'Continued, "{{label}}" failed',
+        backgroundFinished: 'Continued, {{label}}',
+        continued: 'Continued by itself',
         stopped: 'Stopped after {{duration}}',
-        youStopped: 'You stopped after {{duration}}',
+        youStopped: 'Stopped by you after {{duration}}',
         failed: 'Failed after {{duration}}',
-        worked: 'Worked for {{duration}}'
+        worked: 'Worked, {{duration}}',
+        working: 'Working, {{elapsed}}',
+        waiting: 'Waiting for you, {{elapsed}}',
+        wokenByWakeup: 'Continued at a scheduled wake-up',
+        counts: {
+            steps_one: '{{count}} step',
+            steps_other: '{{count}} steps',
+            thoughts_one: '{{count}} thought',
+            thoughts_other: '{{count}} thoughts',
+            questions_one: '{{count}} question',
+            questions_other: '{{count}} questions',
+            subagents_one: '{{count}} sub-agent',
+            subagents_other: '{{count}} sub-agents',
+            tasks_one: '{{count}} task',
+            tasks_other: '{{count}} tasks',
+            messages_one: '{{count}} message',
+            messages_other: '{{count}} messages',
+            errors_one: '{{count}} error',
+            errors_other: '{{count}} errors'
+        }
     },
     composer: {
         slotFailed: 'Could not show this control',
@@ -433,22 +493,25 @@ export default {
             stashChatsDropped_one: 'Left out 1 chat from another project',
             stashChatsDropped_other: 'Left out {{count}} chats from other projects',
             compactFailed: 'Could not compact context',
+            expandFailed: 'Could not fill in /{{name}}',
             noAttachments: '{{agent}} takes no attachments',
             thisAgent: 'This agent',
             rejected: '{{name}}: {{reason}}',
             queuedDoesNotFit: '{{name}} does not fit beside this draft ({{reason}}). The message stays queued.',
             thatFile: 'That file',
             unreadable: 'Could not read that file',
-            filesUnstored_one: 'There is no room to keep this file with your draft. It is gone once you reload or close this window.',
-            filesUnstored_other: 'There is no room to keep these files with your draft. They are gone once you reload or close this window.',
+            draftUnstored: 'No room to save this draft. You lose it when you reload or close this window.',
+            filesUnstored_one: 'No room to save this file. You lose it when you reload or close this window.',
+            filesUnstored_other: 'No room to save these files. You lose them when you reload or close this window.',
             notSent: 'Not sent. Your message is back in the box.',
             notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
             notSentWaits: 'Not sent. Your message waits here until you put it back.',
-            maybeSent: 'The answer never came, so this message may have been sent. Check the conversation before you put it back.',
-            maybeQueued: 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.',
+            maybeSent: 'This message may already be sent. Check the conversation before you put it back.',
+            maybeQueued: 'This message may still be in the queue. Check the queue before you put it back.',
             queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
+            offeredUnderEdit: 'Added to your draft, not to this queued message.',
             heldWaits: 'This message waits here until you put it back.',
-            heldDoesNotFit: 'This message waits here: its files do not fit beside the ones in the box.',
+            heldDoesNotFit: 'This message waits here, because its files do not fit with the ones in the box.',
             heldWhileEditing: 'A message waits here until you are done with the queued one.',
             restoreDoesNotFit_one: 'Take 1 file out first to put the message back',
             restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back'
@@ -471,13 +534,15 @@ export default {
             files: 'Files',
             noMatch: 'No files match',
             empty: 'No files here',
+            failed: 'Could not search files',
             models: 'Models',
             accounts: 'Accounts'
         },
         references: {
             canvas: 'On this canvas',
             views: 'Views',
-            noMatch: 'No view or node matches',
+            output: 'Output',
+            noMatch: 'Nothing matches',
             currentProject: 'This project',
             kinds: {
                 canvas: 'canvas',
@@ -498,16 +563,55 @@ export default {
             attachments_other: '{{count}} attachments',
             alreadySent: 'Already sent',
             editFailed: 'Could not edit message',
-            editing: 'Editing a queued message. Escape cancels.',
+            removeFailed: 'Could not remove message',
+            sendNowFailed: 'Could not send message',
+            editing: 'Editing a task. Escape cancels.',
             sendNow: 'Send now',
             paused: 'Queue paused. Send a message or choose Send now.',
             heldBy: 'Waiting for {{command}} to end',
             heldByWork: 'Waiting for work in the background to end'
         },
+        tasks: {
+            title: 'Tasks',
+            progress: '{{number}} of {{total}}',
+            waiting_one: '{{number}} waiting',
+            waiting_other: '{{number}} waiting',
+            next: 'Next: {{task}}',
+            pause: 'Stop after this task',
+            resume: 'Continue with the list',
+            stopsAfter: 'Stops after this task',
+            paused: 'Paused',
+            asked: 'Task {{number}} ended with a question. The list waits for your answer.',
+            askedNow: 'The agent ended with a question. The list waits for your answer.',
+            goOn: 'Continue with task {{number}}',
+            move: 'Move task {{number}}',
+            moveHint: 'Drag to reorder, or press Option or Alt with an arrow key',
+            moveUp: 'Move up',
+            moveDown: 'Move down',
+            moved: 'Moved to place {{number}} of {{total}}',
+            sendNowOf: 'Send task {{number}} now',
+            editOf: 'Edit task {{number}}',
+            removeOf: 'Remove task {{number}}',
+            moreFiles: '+{{number}}',
+            moveFailed: 'Could not move the task',
+            pauseFailed: 'Could not pause the list',
+            resumeFailed: 'Could not continue with the list',
+            state: {
+                running: 'Task {{number}}, running',
+                done: 'Task {{number}}, done',
+                asked: 'Task {{number}}, ended with a question',
+                stopped: 'Task {{number}}, stopped',
+                failed: 'Task {{number}}, failed'
+            }
+        },
         quote: {
             add: 'Quote',
-            remove: 'Remove quote',
-            goToSource: 'Go to reply'
+            perPoint: 'Reply per point',
+            goToSource: 'Go to reply',
+            noneAnswered: 'No point has an answer yet. Send again to send them as they are.',
+            unanswered_one: '1 point has no answer. Send again to leave it out.',
+            unanswered_other: '{{count}} points have no answer. Send again to leave them out.',
+            show: 'Show'
         },
         plus: {
             label: 'Add to the message',
@@ -523,20 +627,27 @@ export default {
         },
         tooLong: 'characters, too long to send',
         stop: 'Stop. Shift-click stops sub-agents too',
-        queueButton: 'Queue',
         continue: 'Continue',
         continueHint: 'Continue the stopped turn',
-        continueUnsure: 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.',
+        continueUnsure: 'Continue may already be sent. Check the conversation before you try again.',
         send: 'Send',
+        sendTo: {
+            agent: 'Send',
+            agentOrList: 'Send. Hold Option or Alt to add it to the list.',
+            answer: 'Answer',
+            answerOrList: 'Answer. Hold Option or Alt to add it to the list.',
+            list: 'Add to the list',
+            listOrAgent: 'Add to the list. Hold Option or Alt to send it now.',
+            steer: 'Steer now',
+            steerOrList: 'Steer now. Hold Option or Alt to add it to the list.'
+        },
         save: 'Save',
         clear: {
             title: 'Clear thread?',
             description: 'A turn is running.',
             confirm: 'Stop and clear'
         },
-        waitingBelow: 'Answer below',
-        steerButton: 'Send now. Hold Option or Alt to queue.',
-        queueWithSteerButton: 'Queue after this turn. Hold Option or Alt to send now.'
+        waitingBelow: 'Answer below'
     },
     activity: {
         subagents_one: '{{count}} sub-agent',
@@ -682,6 +793,26 @@ export default {
         strip: 'Messages',
         tasks: 'Tasks'
     },
+    chatList: {
+        label: 'Chats',
+        none: 'No chats yet',
+        noneOpen: 'No open chats',
+        actions: 'Actions for {{title}}',
+        archive: 'Archived',
+        archived: 'Archived ({{total}})',
+        day: {
+            today: 'Today',
+            yesterday: 'Yesterday',
+            thisWeek: 'This week',
+            earlier: 'Earlier'
+        },
+        state: {
+            'needs-you': 'Needs you',
+            failed: 'Failed',
+            paused: 'Paused',
+            working: 'Working'
+        }
+    },
     bookmarks: {
         menu: 'Bookmarks',
         add: 'Bookmark message',
@@ -708,6 +839,9 @@ export default {
         renderFailed: 'Could not show this visual'
     },
     image: {
+        copy: 'Copy image',
+        copied: 'Copied',
+        copyFailed: 'Could not copy the image',
         zoomIn: 'Zoom in',
         zoomOut: 'Zoom out',
         reset: 'Reset',
@@ -716,13 +850,12 @@ export default {
         position: '{{index}} of {{count}}'
     },
     generatedImage: {
-        label: 'Generated image',
-        generating: 'Generating image',
-        failed: 'Could not generate image',
+        label: 'Image',
+        generating: 'Make an image',
         empty: 'Image is empty',
         notImage: 'Not an image',
         tooLarge: 'Larger than {{size}}',
-        dimensions: '{{width}} × {{height}}',
+        dimensions: '{{width}} by {{height}}',
         transparent: 'transparent',
         actions: 'Image actions',
         more: 'More actions',
@@ -762,6 +895,8 @@ export default {
         copyFailed: 'Could not copy code.',
         mermaid: {
             diagram: 'Diagram',
+            copyPng: 'Copy as PNG',
+            copySvg: 'Copy as SVG',
             showSource: 'Show source',
             showDiagram: 'Show diagram',
             failed: 'Could not show diagram. Showing its source.',
@@ -770,6 +905,16 @@ export default {
     },
     blocks: {
         label: 'Interactive block',
+        head: {
+            alternatives_one: '{{count}} option considered',
+            alternatives_other: '{{count}} options compared',
+            changes_one: '{{count}} file changed',
+            changes_other: '{{count}} files changed',
+            compare: 'Before and after',
+            checks: 'Checked',
+            findings_one: '{{count}} finding',
+            findings_other: '{{count}} findings'
+        },
         progress: {
             label: 'Progress',
             of: '{{value}} of {{max}}'
@@ -779,7 +924,77 @@ export default {
             running: 'Running',
             pending: 'Waiting',
             failed: 'Failed',
-            skipped: 'Skipped'
+            skipped: 'Skipped',
+            until: 'Done when {{until}}',
+            count: '{{done}} of {{total}} done'
+        },
+        checks: {
+            done_one: '{{count}} done',
+            done_other: '{{count}} done',
+            open_one: '{{count}} not done',
+            open_other: '{{count}} not done',
+            left: 'Not done',
+            yes: 'Done:',
+            no: 'Not done:'
+        },
+        findings: {
+            state: {
+                confirmed: 'Confirmed',
+                unexplained: 'Unexplained',
+                accepted: 'Left as is',
+                fixed: 'Fixed'
+            },
+            tally: {
+                unexplained_one: '{{count}} unexplained',
+                unexplained_other: '{{count}} unexplained',
+                fixed_one: '{{count}} fixed',
+                fixed_other: '{{count}} fixed'
+            },
+            fix: 'Fix',
+            where: 'Where',
+            size: 'Size'
+        },
+        countdown: {
+            days_one: '{{count}} day left',
+            days_other: '{{count}} days left',
+            hours_one: '{{count}} hour left',
+            hours_other: '{{count}} hours left',
+            minutes_one: '{{count}} minute left',
+            minutes_other: '{{count}} minutes left',
+            today: 'Today',
+            passed: 'Passed',
+            course: 'Progress of the period'
+        },
+        run: {
+            planned: 'Planned',
+            running: 'Running',
+            done: 'Done',
+            failed: 'Failed',
+            paused: 'Paused'
+        },
+        playing: {
+            paused: 'Paused',
+            left: '{{time}} left'
+        },
+        timeline: {
+            today: 'Today',
+            yesterday: 'Yesterday'
+        },
+        weather: {
+            clear: 'Clear',
+            partly: 'Partly cloudy',
+            cloudy: 'Cloudy',
+            fog: 'Fog',
+            drizzle: 'Drizzle',
+            rain: 'Rain',
+            snow: 'Snow',
+            thunder: 'Thunder',
+            wind: 'Windy'
+        },
+        shifts: {
+            before: 'before',
+            after: 'after',
+            pair: 'from {{before}} to {{after}}'
         },
         event: {
             tone: {
@@ -792,7 +1007,7 @@ export default {
         },
         stat: {
             change: '{{change}} from {{previous}}',
-            from: 'from {{previous}}',
+            was: 'was {{previous}}',
             trend: 'Trend from {{first}} to {{last}}'
         },
         node: {
@@ -805,7 +1020,7 @@ export default {
         meter: {
             label: 'Meter',
             reading: '{{value}} of {{max}}',
-            of: 'of {{max}}',
+            limit: 'of {{max}}',
             mark: 'mark at {{mark}}'
         },
         parts: {
@@ -814,7 +1029,10 @@ export default {
         },
         table: {
             label: 'Table of {{columns}}',
-            showAll: 'Show all {{total}} rows'
+            showAll: 'Show all {{total}} rows',
+            yes: 'Yes',
+            partly: 'Partly',
+            no: 'No'
         },
         changes: {
             label_one: '{{count}} changed file',
@@ -841,6 +1059,10 @@ export default {
             label_one: '{{count}} option',
             label_other: '{{count}} options',
             recommended: 'Recommended',
+            pros_one: '{{count}} for',
+            pros_other: '{{count}} for',
+            cons_one: '{{count}} against',
+            cons_other: '{{count}} against',
             pro: 'For:',
             con: 'Against:'
         },
@@ -857,6 +1079,10 @@ export default {
             values: 'Values',
             summary: '{{count}} values, highest {{label}} at {{value}}',
             summarySeries: '{{count}} categories, highest {{series}} for {{label}} at {{value}}',
+            now: 'now',
+            below: 'Below {{target}}',
+            above: 'Above {{target}}',
+            withTarget: '{{summary}}, with a line at {{target}}',
             rowsLeftOut: 'Showing {{shown}} of {{total}} rows.',
             seriesLeftOut_one: '{{series}} not shown.',
             seriesLeftOut_other: '{{series}} not shown.',
@@ -867,26 +1093,6 @@ export default {
         gallery: {
             label_one: '{{count}} image',
             label_other: '{{count}} images'
-        },
-        map: {
-            label_one: 'Map of {{count}} place',
-            label_other: 'Map of {{count}} places',
-            omitted_one: '{{count}} more place not shown',
-            omitted_other: '{{count}} more places not shown',
-            show: 'Show map',
-            waiting: 'Waiting to draw the map. Only a few maps show at once.',
-            contextLost: 'Could not show the map. The places stay listed.',
-            lookingUp: 'Looking up',
-            notFound: 'Not on the map',
-            zoomIn: 'Zoom in',
-            zoomOut: 'Zoom out',
-            showAll: 'Show all places',
-            scrollHint: 'Hold ⌘ or Ctrl and scroll to zoom',
-            touchHint: 'Use two fingers to move the map',
-            offline: 'No map tiles offline. The places stay listed.',
-            disabled: 'Map tiles are off.',
-            signedOut: 'Sign in to show map tiles.',
-            unavailable: 'Map tiles unavailable.'
         },
         compare: {
             label: 'Compare {{before}} and {{after}}',
@@ -927,14 +1133,18 @@ export default {
         notes_one: '{{count}} note',
         notes_other: '{{count}} notes',
         shownAsText: 'Shown as text',
+        partsAsText_one: 'One part shown as text',
+        partsAsText_other: '{{count}} parts shown as text',
         unknownComponent: 'This version cannot show {{component}}',
         renderFailed: 'Could not show this part',
         unreadable: 'Could not read block',
+        openFailed: 'Could not open this link',
         live: {
-            label: 'Live',
-            read: 'read {{time}}',
+            read: 'Read at {{time}}',
+            readFrom: 'Read at {{time}} from {{sources}}',
+            kept: 'Last read at {{time}}.',
             sources: 'Reads {{sources}}',
-            failed: 'Could not read {{source}}',
+            failed: 'Could not read {{source}}.',
             refused: 'Not allowed to read {{source}}',
             notRead: 'Not read',
             reasons: {

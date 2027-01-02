@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT } from './drafts.ts';
 import { uploadKey } from './image-refs.ts';
+import type { DraftQuote } from './quote.ts';
 import {
     CHAT_STASH_KEY,
     forgetStashed,
@@ -70,6 +71,9 @@ describe('withStashed', () => {
     });
 });
 
+// `One.` with `Why?` under it.
+const ONE: DraftQuote = { from: 0, to: 4, answer: { from: 5, to: 9 }, source: { kind: 'reply', itemId: 'answer-1' } };
+
 describe('stashedFrom', () => {
     test('keeps the text, the mentions, the skills and what the files were', () => {
         const draft = {
@@ -78,8 +82,6 @@ describe('stashedFrom', () => {
             skills: ['unslop'],
             chats: ['chat-b'],
             attachments: [{ name: 'shot.png', mime: 'image/png', data: 'AAAA' }],
-            quote: '',
-            quoteSource: null,
             references: ['view-a']
         };
 
@@ -95,24 +97,23 @@ describe('stashedFrom', () => {
         });
     });
 
-    test('keeps a quote as the blockquote it would have been sent as', () => {
-        expect(stashedFrom({ ...EMPTY_DRAFT, text: 'Why?', quote: 'One.' }, 'id-1', 5, 'chat-a')?.text).toBe('> One.\n\nWhy?');
+    test('keeps the quotes with the chat they came from, also through storage', () => {
+        const stashed = stashedFrom({ ...EMPTY_DRAFT, text: 'One.\nWhy?', quotes: [ONE] }, 'id-1', 5, 'chat-a');
+
+        expect(stashed).toMatchObject({ text: 'One.\nWhy?', quotes: [ONE], chatId: 'chat-a' });
+        expect(parseStash(JSON.stringify([stashed]))).toEqual([stashed!]);
     });
 
-    test('keeps a quote with a source apart, with the chat it came from', () => {
-        const stashed = stashedFrom({ ...EMPTY_DRAFT, text: 'Why?', quote: 'One.', quoteSource: 'answer-1' }, 'id-1', 5, 'chat-a');
-        expect(stashed).toMatchObject({ text: 'Why?', quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } });
-    });
-
-    test('a stashed quote survives parsing, and a broken one falls away', () => {
+    test('reads the quote an entry used to hold apart from its text as a point, and lets a broken one fall away', () => {
         const raw = JSON.stringify([
-            { id: 'a', text: 'x', quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } },
+            { id: 'a', text: 'Why?', quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } },
             { id: 'b', text: 'x', quote: { text: 'One.' } }
         ]);
 
         const [first, second] = parseStash(raw);
-        expect(first?.quote).toEqual({ text: 'One.', chatId: 'chat-a', itemId: 'answer-1' });
-        expect(second).not.toHaveProperty('quote');
+        expect(first).toMatchObject({ text: 'One.\nWhy?', quotes: [ONE], chatId: 'chat-a' });
+        expect(second?.text).toBe('x');
+        expect(second).not.toHaveProperty('quotes');
     });
 
     test('a draft with nothing in it is not worth a slot', () => {
@@ -145,45 +146,64 @@ describe('restorableChats', () => {
 describe('unstashInto', () => {
     const stashed: StashedPrompt = { ...prompt('stash-1'), text: 'Then $review', skills: ['review'], references: ['view-b'] };
 
-    test('takes an empty box over, quote and all', () => {
-        const quoted = { ...stashed, quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } };
+    test('takes an empty box over, its quotes with a way back only in the chat they came from', () => {
+        const quoted = { ...stashed, text: 'One.\nWhy?', quotes: [ONE], chatId: 'chat-a' };
 
         expect(unstashInto(EMPTY_DRAFT, quoted, ['chat-b'], 'chat-a')).toMatchObject({
-            text: 'Then $review',
+            text: 'One.\nWhy?',
             skills: ['review'],
             chats: ['chat-b'],
             references: ['view-b'],
-            quote: 'One.',
-            quoteSource: 'answer-1'
+            quotes: [ONE]
         });
 
-        expect(unstashInto(EMPTY_DRAFT, quoted, [], 'chat-c')).toMatchObject({ text: '> One.\n\nThen $review', quote: '', quoteSource: null });
+        const { source: _source, ...plain } = ONE;
+        expect(unstashInto(EMPTY_DRAFT, quoted, [], 'chat-c').quotes).toEqual([plain]);
     });
 
-    test('goes under a draft and leaves its picks, files, pills and quote as they were', () => {
+    test('goes under a draft and leaves its picks, files, pills and quotes as they were', () => {
         const shot = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
 
         const draft = {
             ...EMPTY_DRAFT,
-            text: 'see [image] in #A',
+            text: 'see [image] in #A\nTwo.\n',
             skills: ['test'],
             references: ['view-a'],
             referenceNames: { 'view-a': 'A' },
             attachments: [shot],
             imageRefs: [{ from: 4, to: 11, key: uploadKey(shot) }],
-            quote: 'Two.',
-            quoteSource: 'answer-2'
+            quotes: [{ from: 18, to: 22, answer: { from: 23, to: 23 } }]
         };
 
-        const quoted = { ...stashed, quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } };
+        const quoted = { ...stashed, text: 'One.\nWhy?', quotes: [ONE], chatId: 'chat-a' };
 
         expect(unstashInto(draft, quoted, ['chat-b'], 'chat-a')).toEqual({
             ...draft,
-            text: 'see [image] in #A\n\n> One.\n\nThen $review',
+            text: 'see [image] in #A\nTwo.\n\nOne.\nWhy?',
+            quotes: [...draft.quotes, { ...ONE, from: 24, to: 28, answer: { from: 29, to: 33 } }],
             skills: ['test', 'review'],
             chats: ['chat-b'],
             references: ['view-a', 'view-b']
         });
+    });
+});
+
+test('a numbered name keeps its view on the shelf, and gets another number where the draft has one', () => {
+    const planned = {
+        ...EMPTY_DRAFT,
+        text: '#Plan and #Plan 2',
+        references: ['view-a', 'view-b'],
+        referenceNames: { 'view-a': 'Plan', 'view-b': 'Plan 2' }
+    };
+
+    const [shelved] = parseStash(JSON.stringify([stashedFrom(planned, 'id-1', 5, 'chat-a')]));
+    expect(unstashInto(EMPTY_DRAFT, shelved!, [], 'chat-a')).toEqual(planned);
+
+    const typed = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['view-c'], referenceNames: { 'view-c': 'Plan' } };
+
+    expect(unstashInto(typed, shelved!, [], 'chat-a')).toMatchObject({
+        text: 'see #Plan\n\n#Plan 3 and #Plan 2',
+        referenceNames: { 'view-c': 'Plan', 'view-a': 'Plan 3', 'view-b': 'Plan 2' }
     });
 });
 
@@ -307,13 +327,13 @@ test('a draft with pills goes on the shelf as the labels a person can read, its 
     const b = { name: 'b.png', mime: 'image/png', data: 'AAAA' };
 
     const stashed = stashedFrom(
-        { ...EMPTY_DRAFT, text: 'see [image]', attachments: [a, b], imageRefs: [{ from: 4, to: 11, key: uploadKey(b) }], quote: 'One.' },
+        { ...EMPTY_DRAFT, text: 'see [image]', attachments: [a, b], imageRefs: [{ from: 4, to: 11, key: uploadKey(b) }] },
         'id-1',
         5,
         'chat-a'
     )!;
 
-    expect(stashed.text).toBe('> One.\n\nsee [Image #1]');
+    expect(stashed.text).toBe('see [Image #1]');
     expect(stashed.attachments.map((file) => file.name)).toEqual(['b.png', 'a.png']);
     expect(JSON.stringify(stashed)).not.toContain(uploadKey(b));
 });

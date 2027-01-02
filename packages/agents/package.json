@@ -29,6 +29,11 @@
             "types": "./dist/host/index.d.ts",
             "default": "./dist/host/index.js"
         },
+        "./mcp": {
+            "source": "./src/mcp/index.ts",
+            "types": "./dist/mcp/index.d.ts",
+            "default": "./dist/mcp/index.js"
+        },
         "./providers": {
             "source": "./src/providers/index.ts",
             "types": "./dist/providers/index.d.ts",
@@ -97,14 +102,23 @@
         "@adecore/intelligent-ui": "workspace:*",
         "@adecore/merge": "workspace:*",
         "@adecore/utils": "workspace:*",
-        "@anthropic-ai/claude-agent-sdk": "0.3.354",
+        "@anthropic-ai/claude-agent-sdk": "0.3.358",
         "remark-gfm": "^4.0.1",
         "remark-parse": "^11.0.0",
         "unified": "^11.0.5",
         "zod": "^4.6.7"
     },
+    "peerDependencies": {
+        "@modelcontextprotocol/server": "^2.6.0"
+    },
+    "peerDependenciesMeta": {
+        "@modelcontextprotocol/server": {
+            "optional": true
+        }
+    },
     "devDependencies": {
-        "@types/bun": "^1.4.5",
+        "@modelcontextprotocol/server": "^2.6.0",
+        "@types/bun": "^1.5.0",
         "@types/node": "^26.6.12",
         "typescript": "^7.1.2"
     },

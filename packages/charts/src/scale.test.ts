@@ -131,6 +131,10 @@ describe('the axes of a point chart', () => {
         expect(pointXScale('linear', [13, 47], [0, 100], { min: 0 }).domain).toEqual([0, 50]);
     });
 
+    test('a time x axis ends where the caller fixed it', () => {
+        expect(pointXScale('time', [10, 20], [0, 100], { min: 0, max: 100 }).domain).toEqual([0, 100]);
+    });
+
     test.each([
         [1e16, 1e16 + 4, 1],
         [0, 1e12, 0.001],
@@ -153,6 +157,10 @@ describe('the axes of a point chart', () => {
         expect(yScaleOf('linear', [23, 71], { step: 10 }, [100, 0], 5).domain).toEqual([0, 80]);
         expect(extentOf([{ base: [0, 0], top: [23, 71] }], 'linear', false)).toEqual([23, 71]);
     });
+});
+
+test('a log axis of buckets reaches to the ends the caller fixed, in whole decades', () => {
+    expect(continuousXScale('log', [10, 100], [0, 100], 0, { min: 0.5, max: 10_000 }).domain).toEqual([0.1, 10_000]);
 });
 
 describe('the buckets of a time scale', () => {

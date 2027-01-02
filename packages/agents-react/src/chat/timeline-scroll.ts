@@ -15,6 +15,9 @@ const scrollers = new Map<string, Scroller>();
 
 /* The timeline owns following; the composer subscribes here to show its jump-to-end button. */
 const ends = new Map<string, boolean>();
+const readBacks = new Map<string, boolean>();
+
+const READ_BACK_PX = 160;
 const listeners = new Set<() => void>();
 
 /* The timeline hands its scroller over so the composer, which never sees it, can page through it. */
@@ -34,6 +37,7 @@ export function registerTimeline(
         if (scrollers.get(chatId)?.element === element) {
             scrollers.delete(chatId);
             ends.delete(chatId);
+            readBacks.delete(chatId);
         }
     };
 }
@@ -48,6 +52,45 @@ export function setTimelineAtEnd(chatId: string, atEnd: boolean): void {
     for (const listener of listeners) {
         listener();
     }
+}
+
+/* Where a thread stands, as its last scroll event left it. */
+export interface ScrollGeometry {
+    top: number;
+    height: number;
+    viewport: number;
+    width: number;
+}
+
+export function scrollGeometryOf(element: HTMLElement): ScrollGeometry {
+    return { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight, width: element.clientWidth };
+}
+
+/*
+ * Whether a person reads back in this thread. It starts further from the end than `timelineAtEnd` turns, since a
+ * composer that folds on it makes the thread shorter, and that alone must not count as being back at the end. Only a
+ * move up starts it: a thread that gets narrower wraps its text, and its end goes further away with nobody scrolling.
+ */
+export function noteReadBack(chatId: string, previous: ScrollGeometry, current: ScrollGeometry): void {
+    const atEnd = timelineAtEnd(chatId);
+    const before = timelineReadBack(chatId);
+    const movedUp = current.top < previous.top && current.width === previous.width;
+    const distance = current.height - current.top - current.viewport;
+    const next = !atEnd && (before || (movedUp && distance > READ_BACK_PX));
+
+    if (next === before) {
+        return;
+    }
+
+    readBacks.set(chatId, next);
+
+    for (const listener of listeners) {
+        listener();
+    }
+}
+
+export function timelineReadBack(chatId: string): boolean {
+    return readBacks.get(chatId) ?? false;
 }
 
 export function subscribeTimelineEnd(listener: () => void): () => void {

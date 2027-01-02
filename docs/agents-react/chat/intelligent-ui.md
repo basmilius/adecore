@@ -6,7 +6,7 @@ An agent can answer with a block of components: a summary, a table, a checklist,
 
 ## Drawing a reply
 
-The assistant row of the `Timeline` draws a reply with UI blocks. It splits the text, so prose stays Markdown and each block becomes a card. A reply item carries its `ui` blocks, its `uiAnswers` and its `uiQueries`.
+The assistant row of the `Timeline` draws a reply with UI blocks. It splits the text, so prose stays Markdown and each block becomes one card. A Summary at the start of a block is the head of the card, hairlines separate the parts under it, and Choices are its foot. A block that holds only words, links, images or a callout stands in the text without a card. A reply item carries its `ui` blocks, its `uiAnswers` and its `uiQueries`.
 
 The persisted answers are `ChatUiAnswer` records; an answered block shows its choice and closes its inputs. The queries hold the first readings of a live block. Input state lasts for the page's lifetime.
 
@@ -22,32 +22,8 @@ A renderer never sends a message, reads a path or opens an address itself. Every
 | `openLink(scopeId, reading)` | A link chip draws but does nothing. |
 | `diff(scopeId, payload)` | An [open Diff](/intelligent-ui/host/links#open-diffs) stays a chip. |
 | `openUrl(scopeId, url)` | A source cannot be opened. |
+| `useProjects(scopeId)` | A Project is its name in plain words. It answers a function from an id to a `UiProject`, or null. |
 | `subscribe(scopeId, chatId, changed)` | Visible blocks only refresh on their own interval. |
-
-## Maps
-
-A `Map` reads its tiles from `ChatHost.maps.useSource(scopeId)`, which returns a `UiMapSource`. The host owns the tile service, its key and its access checks.
-
-| Source | Fields |
-| --- | --- |
-| `{ state: 'tiles' }` | `styleUrl(theme)` returns the style document for `light` or `dark`. `transformRequest(url)` may add a ticket to a request's address or `headers`; return any other origin's `url` untouched, so the ticket stays with your service. `labelField(language)` names the feature property with labels in that language. `attribution` is drawn under the map. |
-| `{ state: 'off' }` | `reason` is `disabled`, `signed-out` or `unavailable`, shown under the map. |
-
-Without `maps`, or when tiles fail or the page is offline, a map draws a built-in world outline and says why. The block always draws the list of places, for screen readers too.
-
-MapLibre GL JS (`maplibre-gl` 6, BSD-3-Clause) draws the map in a lazy chunk of about 300 kB gzipped plus a worker. Each map holds a WebGL context, so at most `MAX_LIVE_MAPS` draw at once; another waits behind a Show map button.
-
-Set `ChatHost.maps.workerUrl`, since the Vite dev server's pre-bundle breaks the package's own worker address. Write it in your app, with `maplibre-gl` as a dependency:
-
-```ts
-const workerUrl = new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).href;
-```
-
-A checkout linked through the `source` condition needs no `workerUrl`. A Content Security Policy needs `worker-src` for the page's origin (`blob:` for a worker from another origin), `img-src` and `connect-src` for the tile service, and `data:` images. It needs no `'unsafe-eval'`.
-
-Markers are numbered like the list, and clicking one picks its place. The map ignores the wheel and one finger until a person holds Ctrl or Command or uses two fingers. The tokens `--map-land` and `--map-water` paint the outline, `--map-marker` and `--map-marker-text` the numbers; see [Places](/intelligent-ui/components/places).
-
-A visible block refreshes its live data on an interval and shortly after an input changes. Choices stay closed until the reading matches the inputs on screen. [Live queries](/intelligent-ui/host/queries) and [links](/intelligent-ui/host/links) cover the backend side.
 
 ## Models
 
@@ -79,11 +55,11 @@ A renderer gets `UiRendererProps`: the evaluated `UiViewNode`, its rendered `chi
 
 A renderer is a component for the props of its catalog entry. In the context, `link` answers a `chip` it can open or `plain` text, with a label, `diff(nodeId)` answers what the host read for an open Diff (`reading`, the `patch`, or `refused` with its reason) and is undefined where the Diff stays a chip, a Place's point is in decimal degrees, and `answer` is the choice and whether it is `sending`, `sent` or `queued`. A live value comes with the previous reading and whether it changed or went stale. `liveNode` answers a `UiLiveNodeState` for a node that reads live data: `live`, or `stale` while a failed read left its last value. The block dims every stale node itself, so a renderer only lights a value that changed.
 
-`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
+`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. It takes the evaluated top-level nodes as `nodes` and lays them out itself, so it asks for the drawing with `draw(nodes, parent)`: some nodes to draw, and the type of the component they stand in, `$block` for the block itself. Pass the renderers' `context` too, so a fold is remembered and an open Diff has its patch. `children` stand in place of the nodes, for a block shown as its Markdown. Set `bare` where the block stands in a card of your own: it then has no border, no head and no fold. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
 
 A few helpers draw the data of a block for a renderer of your own:
 
-- `uiChartData(data, kind)` returns the series a chart can draw as `UiChartData`: the labels, a series per numeric key (the first six), and the axis range. It returns `null` without rows or series. `UiChartValues` is the labels and series alone.
+- `uiChartData(data, kind, target?)` returns the series a chart can draw as `UiChartData`: the labels, a series per numeric key (the first six), and the axis range, which holds the `target`. It returns `null` without rows or series. `UiChartValues` is the labels and series alone.
 - `uiTableColumns(node)` returns the `UiTableColumn`s a table can draw, each with its key, title, unit and kind.
 - `uiNodeLabel(node)` returns a node's text on one line, for a control or a screen reader that needs a string.
 

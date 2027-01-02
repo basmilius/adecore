@@ -30,10 +30,6 @@ function work(node: 'chat' | 'terminal' = 'chat'): TestWork {
     return { kind: 'start', payload: { node } };
 }
 
-function unused(): never {
-    throw new Error('this kind is not owed in this test');
-}
-
 let home: string;
 let store: OutboxStore<TestWork>;
 let clock: ManualClock;
@@ -55,21 +51,16 @@ async function filesOnDisk(): Promise<string[]> {
 test('an entry is on disk until its work is done, and then it is gone', async () => {
     const seen: string[] = [];
 
-    let release: () => void = () => undefined;
+    const release = Promise.withResolvers<void>();
 
     const worker = new OutboxWorker({
         store,
         clock,
         handlers: {
-            resume: unused,
-            wake: unused,
-            end: unused,
             start: (entry) => {
                 seen.push(entry.target);
 
-                return new Promise((resolve) => {
-                    release = resolve;
-                });
+                return release.promise;
             }
         }
     });
@@ -78,7 +69,7 @@ test('an entry is on disk until its work is done, and then it is gone', async ()
     await worker.enqueue('project', 'chat-1', work());
     expect(seen).toEqual(['chat-1']);
     expect(await filesOnDisk()).toHaveLength(1);
-    release();
+    release.resolve();
     await worker.settled();
     expect(await filesOnDisk()).toEqual([]);
     expect(store.list()).toEqual([]);
@@ -98,9 +89,6 @@ test('what an earlier run owed is started once after a restart, and not again af
             store: reloaded,
             clock,
             handlers: {
-                resume: unused,
-                wake: unused,
-                end: unused,
                 start: async (entry) => {
                     runs.push(entry.target);
                 }
@@ -122,26 +110,18 @@ test('what an earlier run owed is started once after a restart, and not again af
 test('entries for one target run one after the other, oldest first, while other targets do not wait', async () => {
     const order: string[] = [];
     const releases = new Map<string, () => void>();
-
-    let secondStarted: () => void = () => undefined;
-
-    const second = new Promise<void>((resolve) => {
-        secondStarted = resolve;
-    });
+    const second = Promise.withResolvers<void>();
 
     const worker = new OutboxWorker({
         store,
         clock,
         handlers: {
-            resume: unused,
-            wake: unused,
-            end: unused,
             start: (entry) => {
                 const key = `${entry.target}:${entry.payload.node}`;
                 order.push(key);
 
                 if (key === 'node-a:terminal') {
-                    secondStarted();
+                    second.resolve();
                 }
 
                 return new Promise((resolve) => {
@@ -160,7 +140,7 @@ test('entries for one target run one after the other, oldest first, while other 
     expect(order).toEqual(['node-a:chat', 'node-b:chat']);
 
     releases.get('node-a:chat')!();
-    await second;
+    await second.promise;
     expect(order).toEqual(['node-a:chat', 'node-b:chat', 'node-a:terminal']);
     releases.get('node-a:terminal')!();
     releases.get('node-b:chat')!();
@@ -215,9 +195,6 @@ test('a failure waits 1, 5 and 30 seconds on the clock and is then given up on',
         store,
         clock,
         handlers: {
-            resume: unused,
-            wake: unused,
-            end: unused,
             start: async () => {
                 attempts += 1;
 
@@ -252,9 +229,6 @@ test('a retry that was waiting survives a restart with its attempts', async () =
         store,
         clock,
         handlers: {
-            resume: unused,
-            wake: unused,
-            end: unused,
             start: async () => {
                 throw new Error('no');
             }
@@ -281,9 +255,6 @@ test('a kind with no retries is given up on at its first failure, and the parked
         retries: { start: 0 },
         onParked: (entry, error) => parked.push(`${entry.kind}: ${(error as Error).message}`),
         handlers: {
-            resume: unused,
-            wake: unused,
-            end: unused,
             start: async () => {
                 throw new Error('no');
             }
@@ -302,14 +273,14 @@ test('a kind with no retries is given up on at its first failure, and the parked
 
 test('a handler added after construction runs, once, and start names the kinds that have none', async () => {
     const seen: string[] = [];
-    const worker = new OutboxWorker({ store, clock, kinds: ['start', 'wake'], handlers: { start: unused, resume: unused, end: unused } });
+    const worker = new OutboxWorker({ store, clock, kinds: ['start', 'wake'], handlers: { start: async () => undefined } });
 
     expect(() => worker.start()).toThrow('wake');
 
     worker.handle('wake', async (entry) => {
         seen.push(entry.payload.taskId);
     });
-    expect(() => worker.handle('wake', unused)).toThrow('already has a handler for wake');
+    expect(() => worker.handle('wake', async () => undefined)).toThrow('already has a handler for wake');
 
     worker.start();
     await worker.enqueue('project', 'chat-1', wakeWork('task-1'));
@@ -372,8 +343,6 @@ test('an entry that waits keeps its file, costs no attempt, holds no lane and ru
         store,
         clock,
         handlers: {
-            end: unused,
-            start: unused,
             wake: async (entry) => {
                 runs.push(entry.payload.taskId);
 
@@ -489,27 +458,17 @@ test('a wake on a child lane never carries over to the next handler on that chil
 });
 
 test('a wake that lands while the entry is still deciding to wait runs it again instead of losing it', async () => {
-    let decide: (outcome: 'wait' | undefined) => void = () => undefined;
-
+    const decision = Promise.withResolvers<'wait' | undefined>();
     let calls = 0;
 
     const worker = new OutboxWorker({
         store,
         clock,
         handlers: {
-            start: unused,
-            end: unused,
-            resume: unused,
             wake: () => {
                 calls += 1;
 
-                if (calls > 1) {
-                    return Promise.resolve();
-                }
-
-                return new Promise((resolve) => {
-                    decide = resolve;
-                });
+                return calls > 1 ? Promise.resolve() : decision.promise;
             }
         }
     });
@@ -518,7 +477,7 @@ test('a wake that lands while the entry is still deciding to wait runs it again 
     await worker.enqueue('project', 'chat-1', wakeWork('task-1'));
     // The chat ends its turn while the handler still believes it busy.
     worker.wake('chat-1');
-    decide('wait');
+    decision.resolve('wait');
     await worker.settled();
     expect(calls).toBe(2);
     expect(store.list()).toEqual([]);
@@ -526,25 +485,13 @@ test('a wake that lands while the entry is still deciding to wait runs it again 
 
 test('ending children waits for a start of one of them that runs, and holds back one that is only owed', async () => {
     const order: string[] = [];
-    const calls = new Map<string, { started: Promise<void>; begin(): void; release(): void; done: Promise<void> }>();
+    const calls = new Map<string, Record<'started' | 'done', ReturnType<typeof Promise.withResolvers<void>>>>();
 
     const call = (key: string) => {
         let entry = calls.get(key);
 
         if (!entry) {
-            let begin: () => void = () => undefined;
-
-            let release: () => void = () => undefined;
-
-            const started = new Promise<void>((resolve) => {
-                begin = resolve;
-            });
-
-            const done = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-
-            entry = { started, begin, release, done };
+            entry = { started: Promise.withResolvers(), done: Promise.withResolvers() };
             calls.set(key, entry);
         }
 
@@ -553,17 +500,15 @@ test('ending children waits for a start of one of them that runs, and holds back
 
     const hold = (key: string): Promise<void> => {
         order.push(key);
-        call(key).begin();
+        call(key).started.resolve();
 
-        return call(key).done;
+        return call(key).done.promise;
     };
 
     const worker = new OutboxWorker({
         store,
         clock,
         handlers: {
-            resume: unused,
-            wake: unused,
             start: (entry) => hold(`start ${entry.target}`),
             end: (entry) => hold(`end ${entry.payload.nodeIds.join(',')}`)
         }
@@ -577,12 +522,12 @@ test('ending children waits for a start of one of them that runs, and holds back
     await worker.enqueue('project', 'child-b', work());
     // The start of child-a was running first; the ending waits for it, and child-b's start waits behind the ending.
     expect(order).toEqual(['start child-a']);
-    call('start child-a').release();
-    await call('end child-a,child-b').started;
+    call('start child-a').done.resolve();
+    await call('end child-a,child-b').started.promise;
     expect(order).toEqual(['start child-a', 'end child-a,child-b']);
-    call('end child-a,child-b').release();
-    await call('start child-b').started;
-    call('start child-b').release();
+    call('end child-a,child-b').done.resolve();
+    await call('start child-b').started.promise;
+    call('start child-b').done.resolve();
     await worker.settled();
     expect(order).toEqual(['start child-a', 'end child-a,child-b', 'start child-b']);
 });
@@ -606,9 +551,7 @@ test('work due at a later time runs then, and the work owed after it for the sam
             },
             wake: async () => {
                 runs.push('wake');
-            },
-            end: unused,
-            start: unused
+            }
         }
     });
 

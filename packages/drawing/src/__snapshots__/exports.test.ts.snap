@@ -19,6 +19,7 @@ exports[`the public API . exports these names 1`] = `
   "boundsOf",
   "boundsOfElements",
   "drawingScene",
+  "drawnBoundsOfElements",
   "elementAt",
   "elementsIn",
   "escapeXml",

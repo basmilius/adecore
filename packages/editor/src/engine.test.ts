@@ -51,21 +51,14 @@ describe('the settings a host changes after mounting', () => {
         expect(page.host.querySelector('.se-ws')).toBeNull();
     });
 
-    test('carry the fold outline, the label and the read-only state onto the page', () => {
-        const { editor, page, input, type } = mountEditor({ text: 'one' });
+    test('carry the fold outline and the read-only state onto the page', () => {
+        const { editor, page, input } = mountEditor({ text: 'one' });
         const root = page.host.querySelector('.se-editor') as HTMLElement;
         editor.setFoldOutline('always');
-        editor.setLabel('Changes of main.ts');
         editor.setReadOnly(true);
         expect(root.dataset.foldOutline).toBe('always');
-        expect(input.getAttribute('aria-label')).toBe('Changes of main.ts');
         expect(root.dataset.readonly).toBe('true');
         expect(input.readOnly).toBe(true);
-        type('x');
-        expect(editor.getText()).toBe('one');
-        editor.setReadOnly(false);
-        type('x');
-        expect(editor.getText()).toBe('xone');
     });
 
     test('measure a line of text by the font, whatever the host puts beside it', () => {

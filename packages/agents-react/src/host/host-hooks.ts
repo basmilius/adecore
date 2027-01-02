@@ -6,8 +6,17 @@
 import type { ProviderPlatform } from '@adecore/agent-contracts';
 import { useThemeScope } from '@adecore/ui';
 import type { ReactNode } from 'react';
-import type { AccountRule } from './host';
-import { useChatHost, type ChatHost, type CommandLook, type ComposerStatusItem, type HostSkill, type HostTaskRow, type UnknownItemWords } from './host';
+import type { AccountRule, CommitLink } from './host';
+import {
+    useChatHost,
+    type ChatHost,
+    type CommandLook,
+    type ComposerStatusItem,
+    type HostSkill,
+    type HostTaskRow,
+    type UiProject,
+    type UnknownItemWords
+} from './host';
 import { referablesOfChats, type Referables } from './references';
 
 /* The nearest `ThemeScope` wins over the host, so code in a subtree drawn in the other side draws in that side too. */
@@ -47,6 +56,16 @@ export function useHostUnknownItemWords(): UnknownItemWords | null {
     return useWords();
 }
 
+function useNoCommitLink(): CommitLink | null {
+    return null;
+}
+
+export function useHostCommitLink(hash: string, cwd: string, scopeId: string): CommitLink | null {
+    const useCommitLink = useChatHost().useCommitLink ?? useNoCommitLink;
+
+    return useCommitLink(hash, cwd, scopeId);
+}
+
 export function useHostStreaming(): ReturnType<ChatHost['useStreaming']> {
     return useChatHost().useStreaming();
 }
@@ -63,12 +82,8 @@ export function useHostTimelineFind(...args: Parameters<ChatHost['useTimelineFin
     return useChatHost().useTimelineFind(...args);
 }
 
-function useHostReferableChats(): ReturnType<ChatHost['useReferableChats']> {
-    return useChatHost().useReferableChats();
-}
-
 function useReferablesFromChats(_scopeId: string, _chatId: string): Referables {
-    return referablesOfChats(useHostReferableChats());
+    return referablesOfChats(useChatHost().useReferableChats());
 }
 
 /* A host without views of its own offers its chats. */
@@ -80,6 +95,20 @@ export function useHostReferables(scopeId: string, chatId: string): Referables {
 
 export function useHostLoginBlocked(...args: Parameters<ChatHost['useLoginBlocked']>): ReturnType<ChatHost['useLoginBlocked']> {
     return useChatHost().useLoginBlocked(...args);
+}
+
+function noProject(): null {
+    return null;
+}
+
+function noProjects(): typeof noProject {
+    return noProject;
+}
+
+export function useHostProjects(scopeId: string): (id: string) => UiProject | null {
+    const useProjects = useChatHost().intelligentUi?.useProjects ?? noProjects;
+
+    return useProjects(scopeId);
 }
 
 const NO_EXPANDING: ReturnType<NonNullable<ChatHost['useExpandingCommands']>> = [];
@@ -174,10 +203,6 @@ export function useHostReplyAuthor(...args: Parameters<ChatHost['useReplyAuthor'
     return useChatHost().useReplyAuthor(...args);
 }
 
-export function useHostMapSource(maps: NonNullable<ChatHost['maps']>, scopeId: string): ReturnType<NonNullable<ChatHost['maps']>['useSource']> {
-    return maps.useSource(scopeId);
-}
-
 export function useCommandNames(
     look: Required<Pick<CommandLook, 'useNames'>>,
     scopeId: string,
@@ -202,6 +227,12 @@ export function useHostCanEditQueued(scopeId: string, chatId: string): boolean {
     const useCanEdit = useChatHost().useCanEditQueued ?? (() => false);
 
     return useCanEdit(scopeId, chatId);
+}
+
+export function useHostCanOrderQueue(scopeId: string, chatId: string): boolean {
+    const useCanOrder = useChatHost().useCanOrderQueue ?? (() => false);
+
+    return useCanOrder(scopeId, chatId);
 }
 
 export function useHostAccountRule(scopeId: string, chatId: string): AccountRule | null {

@@ -11,6 +11,7 @@ import {
     type VisualViewport,
     type VisualTheme
 } from '@adecore/agent-contracts/visual';
+import { cancellableTimeout } from '@adecore/utils/async';
 import { clampVisualHeight, visualContentHeight } from './logic/visual-height';
 
 /*
@@ -44,12 +45,6 @@ export interface VisualBridgeOptions {
     onFailure(): void;
     /* Runs `run` after `ms`, and answers what cancels it; a test hands a clock of its own. */
     after?(ms: number, run: () => void): () => void;
-}
-
-function timeout(ms: number, run: () => void): () => void {
-    const timer = setTimeout(run, ms);
-
-    return () => clearTimeout(timer);
 }
 
 /*
@@ -204,7 +199,7 @@ export class VisualBridge {
 
         this.cancelSilence();
 
-        this.cancelSilence = (this.options.after ?? timeout)(SILENCE_MS, () => {
+        this.cancelSilence = (this.options.after ?? cancellableTimeout)(SILENCE_MS, () => {
             if (!this.heard && !this.disposed && !this.suspended) {
                 this.options.onFailure();
             }

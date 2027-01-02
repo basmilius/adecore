@@ -115,10 +115,6 @@ export function systemdUnit(spec: ServiceSpec): string {
 
 /* One argument as the C runtime splits a command line, escaped so cmd.exe passes it on as it is. */
 function cmdArgument(arg: string): string {
-    if (/[\r\n]/.test(arg)) {
-        throw new Error('A scheduled task cannot pass on a line break');
-    }
-
     return batchEscaped(`"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`);
 }
 

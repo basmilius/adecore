@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { render } from 'pele';
-import { renderOptions, svgDataUrl, themedSvg } from './mermaid';
+import { groundedSvg, renderOptions, svgDataUrl, themedSvg } from './mermaid';
 
 const FONT = { family: '"Inter", system-ui', mono: 'Menlo', size: 14 };
 
@@ -48,4 +48,10 @@ describe('themedSvg', () => {
 
 test('svgDataUrl encodes the drawing whole', () => {
     expect(svgDataUrl('<svg>#</svg>')).toBe('data:image/svg+xml;charset=utf-8,%3Csvg%3E%23%3C%2Fsvg%3E');
+});
+
+test('groundedSvg draws the ground under everything else', () => {
+    expect(groundedSvg('<svg viewBox="0 0 1 1"><g/></svg>', '#101012')).toBe(
+        '<svg viewBox="0 0 1 1"><rect width="100%" height="100%" fill="#101012"/><g/></svg>'
+    );
 });

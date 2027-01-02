@@ -53,6 +53,7 @@ import { TodoMarks } from './todos.ts';
 import { TokenCache } from './tokens.ts';
 import { mapTrackedRange } from './tracked-range.ts';
 import type {
+    EditorAttributionHover,
     EditorBlock,
     EditorChangeKind,
     EditorChangeMark,
@@ -60,10 +61,15 @@ import type {
     EditorCodeBlockOptions,
     EditorFindQuery,
     EditorFindState,
+    EditorFoldOutline,
+    EditorFoldRange,
+    EditorFolds,
+    EditorGutterAction,
+    EditorGutterMarker,
     EditorHighlightKind,
+    EditorInlayTarget,
     EditorInputPopup,
     EditorLineHighlight,
-    EditorGutterIcon,
     EditorMarkerSeverity,
     EditorMessages,
     EditorRect,
@@ -114,7 +120,7 @@ export interface ViewSettings {
     brackets: boolean;
     whitespace: boolean;
     rightMargin: number | null;
-    foldOutline: 'off' | 'hover' | 'always';
+    foldOutline: EditorFoldOutline;
     folding?: boolean;
     stickyScroll?: boolean;
     /* The words that mark a TODO comment; the default ones without them, none drawn with an empty list. */
@@ -133,6 +139,8 @@ const BRACKET_FRAME_LIMIT = 256 * 1024;
 /* The space between the last character of a line and what the host puts after it. */
 const LINE_ACTION_GAP = 28;
 const NOTICE_MS = 3000;
+/* Under this name the rows and the accessory of a suggestion stand beside those of the host's owners. */
+const GHOST_OWNER = '__ghost';
 const DEFAULT_HEIGHT = 400;
 const DEFAULT_WIDTH = 800;
 const FOLD_LIMIT = 2_000_000;
@@ -143,8 +151,6 @@ const ATTRIBUTION_REACH = 3;
 const REMOTE_LABEL_HEIGHT = 18;
 /* The caret stays solid this long after it moved, so holding an arrow key does not blink it between steps. */
 const CARET_SOLID_MS = 500;
-/* A jump moves the view even to something already in view, as the platform does by default. */
-const REFRAIN_FROM_SCROLLING = false;
 /* Selecting text marks its other occurrences, unless there are more than this many, which would be noise. */
 const OCCURRENCE_LIMIT = 50;
 const OCCURRENCE_TEXT_LIMIT = 1000;
@@ -160,6 +166,21 @@ type HostMount = (container: HTMLElement) => (() => void) | void;
 
 /* A range of lines that folds: the document's own, or one a person made of a selection. */
 type ViewFold = Omit<FoldingRange, 'kind'> & { kind: FoldingRange['kind'] | 'custom' };
+
+/* A zero-based line, and how far the top of the view is past where it starts, in pixels. */
+interface LinePlace {
+    readonly line: number;
+    readonly offset: number;
+}
+
+/* Where an editor was opened, with the scroll position it was last put at and how far the content could scroll then. */
+interface OpeningPlace {
+    readonly place: LinePlace;
+    asked: number;
+    /* What the browser made of `asked`, which is less while the content is not tall enough yet. */
+    scrollTop: number;
+    range: number;
+}
 
 /* A mark the host asked for, such as every use of the name under the caret. */
 interface Occurrence {
@@ -177,14 +198,6 @@ interface ViewSemanticToken {
 }
 
 /* A problem the host marked, anchored to offsets that follow the text through edits. */
-interface GutterMarker {
-    id: string;
-    line: number;
-    label: string;
-    icon?: EditorGutterIcon;
-    pressed?: boolean;
-}
-
 interface ViewMarker {
     severity: EditorMarkerSeverity;
     from: number;
@@ -232,9 +245,9 @@ export class EditorView {
     private readonly lineHeightListeners = new Set<() => void>();
     private announcedLineHeights = -1;
     private readonly gutterActionListeners = new Set<(line: number) => void>();
-    private gutterAction: { line: number; label: string } | null = null;
+    private gutterAction: EditorGutterAction | null = null;
     private readonly gutterMarkerListeners = new Set<(id: string) => void>();
-    private readonly gutterMarkers = new Map<string, readonly GutterMarker[]>();
+    private readonly gutterMarkers = new Map<string, readonly EditorGutterMarker[]>();
     private lineTokenProvider: ((line: number) => readonly LineToken[] | null | undefined) | null = null;
     private lineNumberProvider: ((line: number) => string | null) | null = null;
     private lineNumberLabels: (string | null)[] = [];
@@ -270,11 +283,11 @@ export class EditorView {
     /* The host's DOM after the last character of a line, by owner; `at` is the start of its line and follows the text through edits. */
     private readonly lineActions = new Map<string, { id: string; at: number; render: HostMount }[]>();
     private readonly actionElements = new Map<string, { element: HTMLElement; dispose: (() => void) | void }>();
-    private readonly attributionListeners = new Set<(hover: { id: string; rect: EditorRect } | null) => void>();
+    private readonly attributionListeners = new Set<(hover: EditorAttributionHover | null) => void>();
     private readonly changeListeners = new Set<(hover: EditorChangeMarkHover | null) => void>();
     private changeHover: EditorChangeMarkHover | null = null;
     private changePointer: { x: number; y: number } | null = null;
-    private attributionHover: { id: string; rect: EditorRect } | null = null;
+    private attributionHover: EditorAttributionHover | null = null;
     /* Where the pointer is in the gutter, so the bar under it is found again after the view scrolled or the text moved. */
     private attributionPointer: { x: number; y: number } | null = null;
     private readonly tracked = new Set<{ from: number; to: number; lost: boolean }>();
@@ -286,7 +299,11 @@ export class EditorView {
     private renderedScroll = { top: -1, left: -1 };
     /* Until the first scroll event and while nothing was drawn scrolled, the viewport is at the top without asking it: asking forces a layout of the whole page. */
     private everScrolled = false;
+    /* Where the view was last drawn, scrolled or sent to, which is read without asking for layout. */
+    private keptTop = 0;
     private renderOwed = false;
+    /* While the editor is put in place on mounting, every render waits for the one after it. */
+    private placing = false;
     /* A size the code is zoomed to, over the page's; null draws it at the page's. */
     private fontSize: number | null = null;
     private font: EditorFont;
@@ -295,8 +312,9 @@ export class EditorView {
     private rendering = false;
     private frameGeometry: { top: number; left: number; width: number; height: number } | null = null;
     private disposed = false;
-    private inlays: Inlay[] = [];
-    private readonly inlayHoverListeners = new Set<(target: { id: string; part: number | null; rect: EditorRect } | null) => void>();
+    /* The hints of each owner, in the order the owners set theirs. */
+    private readonly inlays = new Map<string, readonly Inlay[]>();
+    private readonly inlayHoverListeners = new Set<(target: EditorInlayTarget | null) => void>();
     private inlayHover: { id: string; part: number | null } | null = null;
     private inlayLink: { id: string; part: number | null } | null = null;
     private inlayLinkElement: HTMLElement | null = null;
@@ -339,6 +357,8 @@ export class EditorView {
     private rowEndCaret: number | null = null;
     /* The first line on screen as an offset and how far into its row the scroll is, so an edit above it does not move what is read. */
     private topAnchor: { offset: number; delta: number } | undefined;
+    /* The line the editor was opened on, held until a scroll or an edit. */
+    private opening: OpeningPlace | null = null;
 
     readonly model: DocumentModel;
     readonly settings: ViewSettings;
@@ -543,12 +563,19 @@ export class EditorView {
         return this.lineNumberProvider === null ? String(line + 1) : (this.lineNumberLabels[line] ?? null);
     }
 
-    setInlays(inlays: readonly Inlay[]): void {
-        this.inlays = inlays.map((inlay) => ({
-            ...inlay,
-            text: inlay.text.replace(/[\r\n]/g, ' '),
-            ...(inlay.parts === undefined ? {} : { parts: inlay.parts.map((part) => part.replace(/[\r\n]/g, ' ')) })
-        }));
+    setInlays(owner: string, inlays: readonly Inlay[]): void {
+        if (inlays.length === 0) {
+            this.inlays.delete(owner);
+        } else {
+            this.inlays.set(
+                owner,
+                inlays.map((inlay) => ({
+                    ...inlay,
+                    text: inlay.text.replace(/[\r\n]/g, ' '),
+                    ...(inlay.parts === undefined ? {} : { parts: inlay.parts.map((part) => part.replace(/[\r\n]/g, ' ')) })
+                }))
+            );
+        }
 
         this.configureText();
     }
@@ -848,13 +875,17 @@ export class EditorView {
             this.cancelScroll();
             this.revision = snapshot.revision;
             this.defaultRoles = null;
+            this.opening = null;
             this.rowEndCaret = null;
             this.hoverOffset = null;
             const batches = snapshot.changes ?? [];
 
-            if (this.ghost !== null && batches.length > 0) {
+            const dropsGhost = this.ghost !== null && batches.length > 0;
+
+            // Its rows leave in the one configure below: the layout must not measure the new text before it hears of the changes.
+            if (dropsGhost) {
                 this.ghost = null;
-                this.layoutGhostParts();
+                this.blocks.delete(GHOST_OWNER);
             }
 
             for (const changes of batches) {
@@ -889,7 +920,13 @@ export class EditorView {
                     offset = mapOffset(offset, changes);
                 }
 
-                this.viewport.scrollTop = Math.max(0, this.layout.rowForLine(this.model.positionAt(offset).line).top + anchor.delta);
+                this.moveTop(Math.max(0, this.layout.rowForLine(this.model.positionAt(offset).line).top + anchor.delta));
+                // The next edit can come before a render reads the anchor again.
+                this.topAnchor = { offset, delta: anchor.delta };
+            }
+
+            if (dropsGhost) {
+                this.setLineActions(GHOST_OWNER, []);
             }
 
             this.find.refresh();
@@ -909,7 +946,13 @@ export class EditorView {
     /* Moves everything anchored to an offset along with one batch of changes. */
     private followEdit(changes: readonly DocumentChange[]): void {
         const map = offsetMapper(changes);
-        this.inlays = this.inlays.map((inlay) => ({ ...inlay, at: map(inlay.at) }));
+
+        for (const [owner, inlays] of this.inlays) {
+            this.inlays.set(
+                owner,
+                inlays.map((inlay) => ({ ...inlay, at: map(inlay.at) }))
+            );
+        }
 
         for (const [owner, blocks] of this.blocks) {
             this.blocks.set(
@@ -950,8 +993,8 @@ export class EditorView {
 
         this.markers = this.markers.map((marker) => mapRange(marker, map));
         this.mapTracked(changes);
-        this.attribution.map(changes, map);
-        this.highlights.map(changes, map);
+        this.attribution.map(map);
+        this.highlights.map(map);
         this.remoteCarets = this.remoteCarets.map((caret) => ({ ...caret, at: map(caret.at) }));
 
         for (const [owner, entries] of this.lineActions) {
@@ -1018,13 +1061,15 @@ export class EditorView {
     }
 
     private displayedInlays(): Inlay[] {
+        const hints = [...this.inlays.values()].flat();
+
         const inlays = this.composition
-            ? [...this.inlays, { id: '__composition', at: this.model.getPrimary().head, text: this.composition, composition: true }]
-            : this.inlays;
+            ? [...hints, { id: '__composition', at: this.model.getPrimary().head, text: this.composition, composition: true }]
+            : hints;
 
         const [first = ''] = this.ghost?.text.split(/\r?\n/) ?? [];
 
-        return this.ghost === null || first === '' ? inlays : [...inlays, { id: '__ghost', at: this.ghost.at, text: first, ghost: true }];
+        return this.ghost === null || first === '' ? inlays : [...inlays, { id: GHOST_OWNER, at: this.ghost.at, text: first, ghost: true }];
     }
 
     /* A suggestion after the caret: its first line in the text, the rest in rows under the line, and the host's accessory after the first line. */
@@ -1037,15 +1082,14 @@ export class EditorView {
     private layoutGhostParts(): void {
         const ghost = this.ghost;
         const [, ...rest] = ghost?.text.split(/\r?\n/) ?? [];
-        const owner = '__ghost';
 
         this.setBlockWidgets(
-            owner,
+            GHOST_OWNER,
             ghost === null || rest.length === 0
                 ? []
                 : [
                       {
-                          id: owner,
+                          id: GHOST_OWNER,
                           at: ghost.at,
                           placement: 'below',
                           height: rest.length * this.layout.metrics.lineHeight,
@@ -1058,7 +1102,7 @@ export class EditorView {
         );
 
         this.setLineActions(
-            owner,
+            GHOST_OWNER,
             ghost?.accessory === undefined
                 ? []
                 : [
@@ -1108,6 +1152,8 @@ export class EditorView {
 
     /* Reads the folds off the document now, which otherwise waits for a pause in editing. */
     refreshFolds(): void {
+        clearTimeout(this.foldTimer);
+
         if (this.disposed || this.settings.folding === false) {
             return;
         }
@@ -1256,20 +1302,16 @@ export class EditorView {
 
     /* Folds, at every caret, the range that starts on its line, or else the innermost open range around it. */
     collapseRegion(): void {
-        const carets = this.model.getSelections();
-        const primary = this.model.getPrimary().head;
-
-        for (const caret of carets) {
+        // All read before any folds, so two carets in one range do not fold the range around it too.
+        const targets = this.model.getSelections().map((caret) => {
             const range = this.soleFoldAt(this.model.positionAt(caret.head).line);
 
-            if (range !== undefined && !this.isCollapsed(range)) {
-                this.setCollapsed(range, true);
-            } else {
-                const open = this.foldsAt(primary).find((candidate) => !this.isCollapsed(candidate));
+            return range !== undefined && !this.isCollapsed(range) ? range : this.foldsAt(caret.head).find((candidate) => !this.isCollapsed(candidate));
+        });
 
-                if (open !== undefined) {
-                    this.setCollapsed(open, true);
-                }
+        for (const range of targets) {
+            if (range !== undefined) {
+                this.setCollapsed(range, true);
             }
         }
 
@@ -1391,8 +1433,8 @@ export class EditorView {
     }
 
     /* The lines that are folded and the ones a selection folded, for a host that opens the file again where it left it. */
-    getFolds(): { collapsed: { startLine: number; endLine: number }[]; custom: { startLine: number; endLine: number }[] } {
-        const lines = (range: ViewFold): { startLine: number; endLine: number } => ({ startLine: range.startLine, endLine: range.endLine });
+    getFolds(): EditorFolds {
+        const lines = (range: ViewFold): EditorFoldRange => ({ startLine: range.startLine, endLine: range.endLine });
 
         return {
             collapsed: this.foldRanges.filter((range) => this.isCollapsed(range)).map(lines),
@@ -1401,7 +1443,7 @@ export class EditorView {
     }
 
     /* Puts these folds in place of every fold there is, the ones a person made included, which `getFolds` hands back later. */
-    replaceFolds(state: { collapsed: readonly { startLine: number; endLine: number }[]; custom: readonly { startLine: number; endLine: number }[] }): void {
+    replaceFolds(state: EditorFolds): void {
         this.collapsed.clear();
         this.restoreFolds(state);
     }
@@ -1411,10 +1453,7 @@ export class EditorView {
      * at their first line, after the ranges are read. Without a memory the roles in `defaults` fold, which
      * is what a file opens as the first time, and again as a language server names more of them.
      */
-    restoreFolds(
-        state: { collapsed: readonly { startLine: number; endLine: number }[]; custom: readonly { startLine: number; endLine: number }[] } | null,
-        defaults: readonly FoldRole[] = []
-    ): void {
+    restoreFolds(state: EditorFolds | null, defaults: readonly FoldRole[] = []): void {
         if (this.settings.folding === false) {
             return;
         }
@@ -1618,8 +1657,97 @@ export class EditorView {
         this.anchorScroll(() => this.layout.configure({ folds: this.foldStates() }));
     }
 
+    /*
+     * Where the view goes to have a line at its top. The offset stays within what stands on the line now, since the
+     * widget or the wrapped rows it was measured in may not be there yet, or not any more. A line inside a fold has the
+     * row of the fold.
+     */
+    private topOf({ line, offset }: LinePlace): number {
+        const { rows } = this.layout;
+        const row = this.layout.rowForLine(line);
+
+        if (row.line !== line) {
+            return row.top;
+        }
+
+        let first = row;
+        let last = row;
+
+        while (rows[first.index - 1]?.kind === 'block' && rows[first.index - 1]!.line === line) {
+            first = rows[first.index - 1]!;
+        }
+
+        while (rows[last.index + 1]?.kind === 'block' && rows[last.index + 1]!.line === line) {
+            last = rows[last.index + 1]!;
+        }
+
+        // A row of a line's height above it, such as its code vision, is worth its room until it arrives.
+        if (offset < Math.min(first.top - row.top, -this.layout.metrics.lineHeight)) {
+            return first.top;
+        }
+
+        return Math.max(0, row.top + Math.min(offset, last.top + last.height - row.top - 1));
+    }
+
+    private placeAt(top: number): LinePlace {
+        const { line } = this.layout.rowAt(top);
+
+        return { line, offset: top - this.layout.rowForLine(line).top };
+    }
+
+    /* Puts the line the editor was opened on back at the top after anything around it changed height. */
+    private holdOpening(): void {
+        if (this.opening === null) {
+            return;
+        }
+
+        if (this.viewport.scrollTop === this.opening.scrollTop) {
+            this.settleOpening(this.opening);
+        } else {
+            this.opening = null;
+        }
+    }
+
+    private settleOpening(opening: OpeningPlace): void {
+        let top = this.topOf(opening.place);
+
+        // A wrapped height is an estimate until measured, and measuring the rows above moves the line.
+        for (let attempt = 0; this.wrapWidth !== null && attempt < 3; attempt++) {
+            if (!this.layout.syncRows(this.layout.visibleRows(top, this.viewportHeight, this.overscan))) {
+                break;
+            }
+
+            top = this.topOf(opening.place);
+        }
+
+        // Taller content lets it scroll further, and so does a bar of the host that takes some of the viewport.
+        const range = this.layout.height - this.viewportHeight;
+
+        if (top !== opening.scrollTop && (top !== opening.asked || range !== opening.range)) {
+            this.growContent();
+            this.moveTop(top);
+            opening.scrollTop = this.viewport.scrollTop;
+            this.keptTop = opening.scrollTop;
+        }
+
+        opening.asked = top;
+        opening.range = range;
+    }
+
+    /* The browser scrolls no further than the content is tall. */
+    private growContent(): void {
+        this.content.style.height = `${this.layout.height}px`;
+    }
+
     /* Keeps the first row on screen where it is while the rows above it change height. */
     private anchorScroll(action: () => void): void {
+        if (this.opening !== null && this.viewport.scrollTop === this.opening.scrollTop) {
+            action();
+            this.holdOpening();
+
+            return;
+        }
+
         const top = this.everScrolled || this.renderedScroll.top > 0 ? this.viewport.scrollTop : 0;
 
         if (top <= 0) {
@@ -1630,13 +1758,12 @@ export class EditorView {
 
         const anchor = this.layout.rowAt(top);
         const offset = top - anchor.top;
+        const place = this.placeAt(top);
         action();
         const next = this.layout.rowByKey(anchor.key);
-
-        if (next) {
-            // Unwrapping can shrink the anchor below its old offset.
-            this.viewport.scrollTop = Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1)));
-        }
+        this.growContent();
+        // Unwrapping can shrink the anchor below its old offset, and a fold can take it away.
+        this.moveTop(next === undefined ? this.topOf(place) : Math.max(0, next.top + Math.min(offset, Math.max(0, next.height - 1))));
     }
 
     private syncWrap(): void {
@@ -2115,7 +2242,7 @@ export class EditorView {
         emit(this.inlayHoverListeners, found === null ? null : { id: found.id, part: found.part, rect: found.element.getBoundingClientRect() });
     }
 
-    onInlayHover(listener: (target: { id: string; part: number | null; rect: EditorRect } | null) => void): () => void {
+    onInlayHover(listener: (target: EditorInlayTarget | null) => void): () => void {
         return subscribe(this.inlayHoverListeners, listener);
     }
 
@@ -2185,7 +2312,7 @@ export class EditorView {
             return;
         }
 
-        this.viewport.scrollTop = next;
+        this.moveTop(next);
         this.render();
     }
 
@@ -2213,6 +2340,62 @@ export class EditorView {
         return this.scrollRun?.to ?? { x: this.viewport.scrollLeft, y: this.viewport.scrollTop };
     }
 
+    /* Where the view is without asking the page, which on closing would lay out everything that just changed around it. */
+    get keptScrollTop(): number {
+        return this.scrollRun?.to.y ?? this.keptTop;
+    }
+
+    /* The line at the top of the view, read off the layout like `keptScrollTop`; null at the top of the file. */
+    get keptTopLine(): LinePlace | null {
+        if (this.opening !== null && this.scrollRun === null && this.keptTop === this.opening.scrollTop) {
+            return this.opening.place;
+        }
+
+        const top = this.keptScrollTop;
+
+        return top <= 0 ? null : this.placeAt(top);
+    }
+
+    private moveTop(top: number): void {
+        this.keptTop = top;
+        this.viewport.scrollTop = top;
+    }
+
+    /* Folds, carets and scroll position on mounting, drawn once after all of them. */
+    place(action: () => void): void {
+        this.placing = true;
+
+        try {
+            action();
+        } finally {
+            this.placing = false;
+        }
+
+        this.invalidate();
+    }
+
+    /* Opens at a scroll position, before anything was drawn there. */
+    openAt(top: number): void {
+        this.syncGutter();
+        this.syncWrap();
+
+        if (this.wrapWidth !== null) {
+            // The rows at the top get the heights they had when the position was kept, and a wrapped height is an estimate until measured.
+            this.layout.syncRows(this.layout.visibleRows(0, this.viewportHeight, this.overscan));
+        }
+
+        this.growContent();
+        this.moveTop(top);
+    }
+
+    /* Opens on a line, and stays on it until a scroll or an edit while what stands above it arrives. */
+    openAtLine(line: number, offset: number): void {
+        this.syncGutter();
+        this.syncWrap();
+        this.opening = { place: { line, offset }, asked: 0, scrollTop: 0, range: 0 };
+        this.settleOpening(this.opening);
+    }
+
     cancelScroll(): void {
         if (this.scrollRun !== null) {
             this.document.defaultView?.cancelAnimationFrame?.(this.scrollRun.frame);
@@ -2235,7 +2418,7 @@ export class EditorView {
         const duration = scrollDuration(distance, this.layout.metrics.lineHeight);
 
         if (!animate || duration === 0 || view?.requestAnimationFrame === undefined || this.reducedMotion()) {
-            this.viewport.scrollTop = y;
+            this.moveTop(y);
             this.viewport.scrollLeft = x;
 
             return;
@@ -2251,7 +2434,7 @@ export class EditorView {
             run.start ??= time;
             const fraction = Math.min(1, (time - run.start) / run.duration);
             const eased = easeOut(fraction);
-            this.viewport.scrollTop = Math.round(run.from.y + (run.to.y - run.from.y) * eased);
+            this.moveTop(Math.round(run.from.y + (run.to.y - run.from.y) * eased));
             this.viewport.scrollLeft = Math.round(run.from.x + (run.to.x - run.from.x) * eased);
 
             if (fraction >= 1) {
@@ -2292,7 +2475,6 @@ export class EditorView {
                     charWidth: this.layout.metrics.charWidth,
                     topBound: above.top,
                     bottomBound: row.top + row.height + this.layout.metrics.lineHeight,
-                    refrain: REFRAIN_FROM_SCROLLING,
                     horizontal: !this.settings.wrap,
                     inset: cover
                 },
@@ -2328,16 +2510,12 @@ export class EditorView {
         const wanted = this.replacePreview;
         let shown: string | null = null;
 
-        if (wanted !== null && match?.regex === true) {
+        if (wanted !== null && match?.regex === true && wanted.text.length <= 10000) {
             try {
-                if (wanted.text.length > 10000) {
-                    throw new RangeError('The replacement preview is too large.');
-                }
-
                 const text = replacementText(this.model.getText(), match, wanted.text, false, wanted.preserveCase, 10000);
                 shown = text === wanted.text ? null : text;
             } catch {
-                shown = null;
+                // An output over the limit shows no preview.
             }
         }
 
@@ -2485,14 +2663,19 @@ export class EditorView {
      */
     scrolled(): void {
         this.everScrolled = true;
+        this.keptTop = this.viewport.scrollTop;
 
-        if (this.frame === undefined && (this.viewport.scrollTop !== this.renderedScroll.top || this.viewport.scrollLeft !== this.renderedScroll.left)) {
+        if (this.opening !== null && this.keptTop !== this.opening.scrollTop) {
+            this.opening = null;
+        }
+
+        if (this.frame === undefined && (this.keptTop !== this.renderedScroll.top || this.viewport.scrollLeft !== this.renderedScroll.left)) {
             this.render();
         }
     }
 
     render(): void {
-        if (this.disposed || this.rendering) {
+        if (this.disposed || this.rendering || this.placing) {
             return;
         }
 
@@ -2509,6 +2692,7 @@ export class EditorView {
         try {
             this.syncGutter();
             this.syncWrap();
+            this.holdOpening();
 
             this.frameGeometry = {
                 top: this.viewport.scrollTop,
@@ -2525,7 +2709,7 @@ export class EditorView {
 
             const lastLine = rows.at(-1)?.line ?? 0;
             const firstRow = this.layout.rowAt(this.scrollTop);
-            this.topAnchor = { offset: this.model.getLine(firstRow.line).start, delta: this.scrollTop - firstRow.top };
+            this.topAnchor = { offset: this.model.getLine(firstRow.line).start, delta: this.scrollTop - this.layout.rowForLine(firstRow.line).top };
 
             if (this.lineTokenProvider === null && lastLine - this.tokens.colored <= COLOR_MARGIN * 4) {
                 this.tokens.advance(lastLine, FIRST_PAINT_MS);
@@ -2551,6 +2735,7 @@ export class EditorView {
             this.content.style.height = `${this.layout.height}px`;
             this.content.style.width = `${Math.max(this.layout.width, this.viewportWidth)}px`;
             this.renderedScroll = { top: this.scrollTop, left: this.scrollLeft };
+            this.keptTop = this.scrollTop;
             this.paintDecorations(rows);
             this.paintPreview();
             this.paintSticky();
@@ -3101,7 +3286,7 @@ export class EditorView {
         return subscribe(this.changeListeners, listener);
     }
 
-    onAttributionHover(listener: (hover: { id: string; rect: EditorRect } | null) => void): () => void {
+    onAttributionHover(listener: (hover: EditorAttributionHover | null) => void): () => void {
         return subscribe(this.attributionListeners, listener);
     }
 
@@ -3225,7 +3410,7 @@ export class EditorView {
         return picked?.hover ?? null;
     }
 
-    private attributionUnder(clientX: number, clientY: number): { id: string; rect: EditorRect } | null {
+    private attributionUnder(clientX: number, clientY: number): EditorAttributionHover | null {
         if (this.attribution.size === 0) {
             return null;
         }
@@ -3476,11 +3661,11 @@ export class EditorView {
         const bounds = this.model.getLine(line);
         const indent = bounds.text.length - bounds.text.trimStart().length;
         this.model.setSelections([{ anchor: bounds.start + indent, head: bounds.start + indent }]);
-        this.viewport.scrollTop = Math.max(0, this.layout.rowForLine(line).top - depth * this.layout.metrics.lineHeight);
+        this.moveTop(Math.max(0, this.layout.rowForLine(line).top - depth * this.layout.metrics.lineHeight));
         this.render();
     }
 
-    setGutterAction(action: { line: number; label: string } | null): void {
+    setGutterAction(action: EditorGutterAction | null): void {
         if (action?.line === this.gutterAction?.line && action?.label === this.gutterAction?.label) {
             return;
         }
@@ -3493,7 +3678,7 @@ export class EditorView {
         return subscribe(this.gutterActionListeners, listener);
     }
 
-    setGutterMarkers(owner: string, markers: readonly GutterMarker[]): void {
+    setGutterMarkers(owner: string, markers: readonly EditorGutterMarker[]): void {
         const before = this.gutterMarkers.get(owner) ?? [];
 
         if (
@@ -3532,8 +3717,8 @@ export class EditorView {
     }
 
     /* One marker per line: where two owners mark the same line, the owner that sorts first stays. */
-    private markersByLine(): ReadonlyMap<number, GutterMarker> {
-        const byLine = new Map<number, GutterMarker>();
+    private markersByLine(): ReadonlyMap<number, EditorGutterMarker> {
+        const byLine = new Map<number, EditorGutterMarker>();
 
         for (const owner of [...this.gutterMarkers.keys()].sort()) {
             for (const marker of this.gutterMarkers.get(owner)!) {

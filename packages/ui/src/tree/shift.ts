@@ -2,8 +2,6 @@ export const SHIFT_PROPERTY = '--adecore-tree-shift';
 
 const LINE_WIDTH = 16;
 
-const MIN_THUMB = 24;
-
 export function clampShift(value: number, max: number): number {
     return Math.min(Math.max(value, 0), Math.max(max, 0));
 }
@@ -41,14 +39,4 @@ export function sidewaysDelta(step: WheelStep, pageWidth: number): number {
     }
 
     return sideways;
-}
-
-export function shiftThumb(shift: number, max: number, track: number, view: number): { left: number; width: number } {
-    if (max <= 0 || track <= 0) {
-        return { left: 0, width: Math.max(track, 0) };
-    }
-
-    const width = Math.min(track, Math.max(MIN_THUMB, Math.round((track * view) / (view + max))));
-
-    return { left: Math.round(((track - width) * clampShift(shift, max)) / max), width };
 }

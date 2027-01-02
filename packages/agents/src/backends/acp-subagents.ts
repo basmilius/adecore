@@ -1,10 +1,8 @@
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
-import type { AcpPermission, AcpProtocol } from './acp-protocol.ts';
+import { SessionNotificationSchema, type AcpAnswer, type AcpPermission, type AcpProtocol } from './acp-protocol.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 import { rpcErrorText } from './json-rpc-transport.ts';
-
-const FrameSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
 
 const StateSchema = z.looseObject({ state: z.string(), stopReason: z.string().nullish() });
 
@@ -25,8 +23,6 @@ interface Child {
     said: string | null;
 }
 
-type Answer = { rpcId: number | string; result: unknown; events: BackendEvent[] };
-
 /*
  * The sessions an agent opens for the agents it delegates to. The agent announces each one on the session that owns
  * it (`subagent_update`) and then sends that child's updates on the same connection under the child's own session id.
@@ -44,7 +40,7 @@ export class AcpSubagents {
 
     /* The events of a frame that announces a child or comes from one; null for a frame that is neither. */
     update(rootSessionId: string, params: unknown): BackendEvent[] | null {
-        const frame = FrameSchema.safeParse(params);
+        const frame = SessionNotificationSchema.safeParse(params);
 
         if (!frame.success) {
             return null;
@@ -164,7 +160,7 @@ export class AcpSubagents {
         return this.asked(requestId) !== null;
     }
 
-    answer(requestId: string, decision: ApprovalDecision): Answer | null {
+    answer(requestId: string, decision: ApprovalDecision): AcpAnswer | null {
         const child = this.asked(requestId);
         const answer = child?.protocol.answer(requestId, decision) ?? null;
 

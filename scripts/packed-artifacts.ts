@@ -20,8 +20,11 @@ export function exportTargets(manifest: PackageManifest): ExportTarget[] {
     });
 }
 
-const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const targetPattern = (target: string): RegExp => new RegExp(`^${target.slice(2).split('*').map(escape).join('(.*)')}$`);
+export function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const targetPattern = (target: string): RegExp => new RegExp(`^${target.slice(2).split('*').map(escapeRegExp).join('(.*)')}$`);
 
 export function packedEntrypoints(manifest: PackageManifest, files: string[]): string[] {
     const paths = new Set(files);

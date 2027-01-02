@@ -5,88 +5,34 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ChatAttachment, RuntimeMode } from '@adecore/agent-contracts';
 import grokInterject from '../chat/fixtures/grok-1.0.70-interject.json';
+import { launch, run, SPEC, turn, type Frame } from '../testing/acp-backend.fixture.test.ts';
 import { fakeAcpCapture, recordedCapture, type AcpPromptScript } from '../testing/fake-acp-capture.ts';
 import { fakeAcpV2With, type FakeAcpV2Options } from '../testing/fake-acp-v2.ts';
 import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
-import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
+import type { FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
-import { ACP_PROMPT_LIMITS, createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
+import { ACP_PROMPT_LIMITS, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
 import { AcpProtocol, acpStopWords, type AcpSessionInfo } from './acp-protocol.ts';
 import { AcpSubagents } from './acp-subagents.ts';
-import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
+import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
 
-type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown };
+function attachmentIn(folder: string, name: string, mime: string, bytes: string | Buffer = name): ChatAttachment {
+    // The name a person gave may hold a line break that no file system on Windows takes, so the copy on disk goes without it.
+    const path = join(folder, name.replaceAll('\n', '-'));
+    writeFileSync(path, bytes);
 
-const SPEC: AcpAgentSpec = {
-    name: 'Fake',
-    modes: { supervised: ['ask'], 'auto-accept-edits': ['edit'], 'full-access': ['yolo'] }
-};
-
-const launch: BackendLaunch = {
-    command: ['fake-acp'],
-    cwd: '/tmp',
-    env: {},
-    selection: { model: 'fake-small', options: {} },
-    modelName: 'Fake small',
-    runtimeMode: 'supervised',
-    resume: null,
-    generation: 1,
-    instructions: null,
-    resumeNote: null
-};
-
-function turn(text: string): TurnInput {
-    return { promptId: `prompt-${text}`, text, preamble: null, attachments: [], mentions: [], skills: [] };
+    return { id: name, name, mime, path, size: bytes.length };
 }
 
-function run(options: FakeAcpOptions = {}, overrides: Partial<BackendLaunch> = {}, spec: AcpAgentSpec = SPEC, agent: FakeCli = fakeAcpWith(options)) {
-    const sent: Frame[] = [];
-    const events: BackendEvent[] = [];
-    const waiters: Array<{ match(event: BackendEvent): boolean; resolve(event: BackendEvent): void }> = [];
+/* The blocks of the prompt the agent got for one turn. */
+async function promptedBlocks(options: FakeAcpOptions, overrides: Partial<BackendLaunch>, input: TurnInput): Promise<Array<Record<string, unknown>>> {
+    const fake = run(options, overrides);
+    await fake.backend.start();
+    fake.backend.sendTurn(input);
+    await fake.next('turn.done');
+    await fake.backend.dispose();
 
-    const fake = inProcess((io) => {
-        const program = agent(io);
-
-        return {
-            onLine: (line) => {
-                sent.push(JSON.parse(line) as Frame);
-                program.onLine(line);
-            }
-        };
-    });
-
-    const backend: ChatBackend = createAcpBackend(spec)(
-        { ...launch, ...overrides, spawn: fake.spawn },
-        {
-            onEvent: (event) => {
-                events.push(event);
-
-                for (const waiter of waiters.splice(0)) {
-                    if (waiter.match(event)) {
-                        waiter.resolve(event);
-                    } else {
-                        waiters.push(waiter);
-                    }
-                }
-            }
-        }
-    );
-
-    const next = <T extends BackendEvent['type']>(type: T, match: (event: Extract<BackendEvent, { type: T }>) => boolean = () => true) => {
-        const fits = (event: BackendEvent): boolean => event.type === type && match(event as Extract<BackendEvent, { type: T }>);
-
-        const raised = events.find(fits);
-
-        if (raised) {
-            return Promise.resolve(raised as Extract<BackendEvent, { type: T }>);
-        }
-
-        return new Promise<Extract<BackendEvent, { type: T }>>((resolve) => {
-            waiters.push({ match: fits, resolve: (event) => resolve(event as Extract<BackendEvent, { type: T }>) });
-        });
-    };
-
-    return { backend, events, sent, started: fake.started, next, methods: () => sent.flatMap((frame) => (frame.method ? [frame.method] : [])) };
+    return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
 }
 
 function sessionOf(events: BackendEvent[]): string {
@@ -784,7 +730,7 @@ test('an image goes along as an image block, and one that cannot be read refuses
     const folder = mkdtempSync(join(tmpdir(), 'acp-image-'));
     const path = join(folder, 'shot.png');
     writeFileSync(path, Buffer.from('iVBORw0KGgo=', 'base64'));
-    const image = { id: 'a', name: 'shot.png', mime: 'image/png', path, size: 8 } as unknown as ChatAttachment;
+    const image: ChatAttachment = { id: 'a', name: 'shot.png', mime: 'image/png', path, size: 8 };
     const fake = run();
     await fake.backend.start();
     fake.backend.sendTurn({ ...turn('look'), attachments: [image] });
@@ -802,27 +748,13 @@ test('an image goes along as an image block, and one that cannot be read refuses
 
 test('ACP counts every picture but numbers only actual image blocks, leaving embedded paths out', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'acp-labels-'));
-    const file = (name: string, mime: string): ChatAttachment => {
-        const path = join(folder, name);
-        writeFileSync(path, name);
-
-        return { id: name, name, mime, path, size: name.length };
-    };
-
-    const photo = file('a.heic', 'image/heic');
-    const first = file('b.png', 'image/png');
-    const pdf = file('spec.pdf', 'application/pdf');
-    const second = file('c.png', 'image/png');
-    const sketch = file('d.svg', 'image/svg+xml');
-    const prompted = async (text: string): Promise<Array<Record<string, unknown>>> => {
-        const fake = run({ embeddedContext: true });
-        await fake.backend.start();
-        fake.backend.sendTurn({ ...turn(text), attachments: [photo, first, pdf, second, sketch] });
-        await fake.next('turn.done');
-        await fake.backend.dispose();
-
-        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
-    };
+    const photo = attachmentIn(folder, 'a.heic', 'image/heic');
+    const first = attachmentIn(folder, 'b.png', 'image/png');
+    const pdf = attachmentIn(folder, 'spec.pdf', 'application/pdf');
+    const second = attachmentIn(folder, 'c.png', 'image/png');
+    const sketch = attachmentIn(folder, 'd.svg', 'image/svg+xml');
+    const attachments = [photo, first, pdf, second, sketch];
+    const prompted = (text: string) => promptedBlocks({ embeddedContext: true }, {}, { ...turn(text), attachments });
 
     try {
         const plain = await prompted('\\[Image #2]');
@@ -840,27 +772,11 @@ test('ACP counts every picture but numbers only actual image blocks, leaving emb
 
 test('ACP points a file label at the resource block or the link the file went as, counted apart from the pictures', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'acp-file-labels-'));
-    const file = (name: string, mime: string): ChatAttachment => {
-        // The name a person gave may hold a line break that no file system on Windows takes, so the copy on disk goes without it.
-        const path = join(folder, name.replaceAll('\n', '-'));
-        writeFileSync(path, name);
-
-        return { id: name, name, mime, path, size: name.length };
-    };
-
-    const notes = file('notes.txt', 'text/plain');
-    const shot = file('b.png', 'image/png');
-    const pdf = file('spec.pdf', 'application/pdf');
-    const sheet = file('data\nrows.xlsx', 'application/vnd.ms-excel');
-    const prompted = async (text: string): Promise<Array<Record<string, unknown>>> => {
-        const fake = run({ embeddedContext: true });
-        await fake.backend.start();
-        fake.backend.sendTurn({ ...turn(text), attachments: [notes, shot, pdf, sheet] });
-        await fake.next('turn.done');
-        await fake.backend.dispose();
-
-        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
-    };
+    const notes = attachmentIn(folder, 'notes.txt', 'text/plain');
+    const shot = attachmentIn(folder, 'b.png', 'image/png');
+    const pdf = attachmentIn(folder, 'spec.pdf', 'application/pdf');
+    const sheet = attachmentIn(folder, 'data\nrows.xlsx', 'application/vnd.ms-excel');
+    const prompted = (text: string) => promptedBlocks({ embeddedContext: true }, {}, { ...turn(text), attachments: [notes, shot, pdf, sheet] });
 
     try {
         // Without a label, with an escaped one or with a number too high, the note is the one it always was.
@@ -905,26 +821,10 @@ test('a text-only interjection names every labeled file by path', async () => {
 
 test('a PDF goes along whole where the agent takes embedded context, and any other file as a link', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'acp-files-'));
-    const file = (name: string, mime: string, bytes: Buffer): ChatAttachment => {
-        const path = join(folder, name);
-        writeFileSync(path, bytes);
-
-        return { id: name, name, mime, path, size: bytes.length };
-    };
-
-    const pdf = file('spec.pdf', 'application/pdf', Buffer.from('%PDF-1.7'));
-    const sheet = file('data.xlsx', 'application/vnd.ms-excel', Buffer.from([1, 2, 3]));
-    const large = { ...file('large.pdf', 'application/pdf', Buffer.from('%PDF')), size: ACP_PROMPT_LIMITS.pdf + 1 };
-
-    const prompted = async (embeddedContext: boolean): Promise<Array<Record<string, unknown>>> => {
-        const fake = run({ embeddedContext });
-        await fake.backend.start();
-        fake.backend.sendTurn({ ...turn('read these'), attachments: [pdf, sheet, large] });
-        await fake.next('turn.done');
-        await fake.backend.dispose();
-
-        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
-    };
+    const pdf = attachmentIn(folder, 'spec.pdf', 'application/pdf', Buffer.from('%PDF-1.7'));
+    const sheet = attachmentIn(folder, 'data.xlsx', 'application/vnd.ms-excel', Buffer.from([1, 2, 3]));
+    const large = { ...attachmentIn(folder, 'large.pdf', 'application/pdf', Buffer.from('%PDF')), size: ACP_PROMPT_LIMITS.pdf + 1 };
+    const prompted = (embeddedContext: boolean) => promptedBlocks({ embeddedContext }, {}, { ...turn('read these'), attachments: [pdf, sheet, large] });
 
     const link = (attachment: ChatAttachment) => ({
         type: 'resource_link',
@@ -1032,6 +932,45 @@ test('a compact asked before a loaded session lists its commands waits for the l
     await silent.backend.dispose();
 });
 
+test('a compact goes out bare, and the context it skipped goes along with the next message', async () => {
+    const first = run();
+    await first.backend.start();
+    const resume = sessionOf(first.events);
+    await first.backend.dispose();
+
+    const texts = async (overrides: Partial<BackendLaunch>): Promise<unknown[]> => {
+        const fake = run({ commands: ['compact'], commandsLater: true }, { ...overrides, clock: new ManualClock() });
+        await fake.backend.start();
+        fake.backend.compact();
+        fake.started[0]?.runLater();
+        await fake.next('turn.done');
+        fake.backend.sendTurn(turn('hello'));
+        await fake.next('turn.done', (event) => event.promptId === 'prompt-hello');
+        await fake.backend.dispose();
+
+        return fake.sent.filter((frame) => frame.method === 'session/prompt').map((frame) => frame.params?.prompt);
+    };
+
+    expect(await texts({ resume, resumeNote: 'Linked context.' })).toEqual([
+        [{ type: 'text', text: '/compact' }],
+        [{ type: 'text', text: 'Linked context.\n\nhello' }]
+    ]);
+    expect(await texts({ instructions: 'Be brief.' })).toEqual([[{ type: 'text', text: '/compact' }], [{ type: 'text', text: 'Be brief.\n\nhello' }]]);
+});
+
+test('a Stop while a compact waits for the list of commands drops the compact', async () => {
+    const clock = new ManualClock();
+    const fake = run({ commands: ['compact'], commandsLater: true }, { clock });
+    await fake.backend.start();
+    fake.backend.compact();
+    fake.backend.interrupt({ byPerson: true });
+    fake.started[0]?.runLater();
+    clock.advance(2_000);
+    expect(fake.events.filter((event) => event.type === 'turn.done')).toEqual([{ type: 'turn.done', state: 'aborted', costUsd: 0 }]);
+    expect(fake.methods()).not.toContain('session/prompt');
+    await fake.backend.dispose();
+});
+
 test('a model switch the agent failed for another reason than a refusal is tried again at the next start', async () => {
     const fake = run({ configFailures: 1 }, { selection: { model: 'fake-large', options: {} }, modelName: 'Fake large' });
     await fake.backend.start();
@@ -1061,16 +1000,7 @@ test('a mentioned text file inside the folder goes along as a resource block whe
     writeFileSync(join(cwd, 'blob.bin'), Buffer.from([1, 0, 2]));
     writeFileSync(join(base, 'outside.txt'), 'secret');
     const mentions = ['src/a.ts', 'big.txt', 'blob.bin', '../outside.txt', join(base, 'outside.txt'), 'missing.ts', 'src'];
-
-    const prompted = async (embeddedContext: boolean): Promise<Array<Record<string, unknown>>> => {
-        const fake = run({ embeddedContext }, { cwd });
-        await fake.backend.start();
-        fake.backend.sendTurn({ ...turn('read @src/a.ts'), mentions });
-        await fake.next('turn.done');
-        await fake.backend.dispose();
-
-        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
-    };
+    const prompted = (embeddedContext: boolean) => promptedBlocks({ embeddedContext }, { cwd }, { ...turn('read @src/a.ts'), mentions });
 
     try {
         const embedded = await prompted(true);
@@ -1459,6 +1389,98 @@ test('a stop over version 2 ends the turn on the idle the agent answers it with'
     fake.backend.interrupt();
     expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-slow', state: 'aborted' });
     await fake.backend.dispose();
+});
+
+describe('over version 2, with each prompt left to the test', () => {
+    // Every `session/prompt` stays with the test, which sends what the agent would.
+    const scripted = async (spec: AcpAgentSpec = SPEC) => {
+        const agent = fakeAcpV2With();
+        let out: (frame: Record<string, unknown>) => void = () => undefined;
+
+        const fake = run({}, {}, spec, (io) => {
+            const program = agent(io);
+            out = (frame) => io.out({ jsonrpc: '2.0', ...frame });
+
+            return {
+                onLine: (line) => {
+                    if ((JSON.parse(line) as Frame).method !== 'session/prompt') {
+                        program.onLine(line);
+                    }
+                }
+            };
+        });
+
+        await fake.backend.start();
+        const root = sessionOf(fake.events);
+        const prompts = () => fake.sent.filter((frame) => frame.method === 'session/prompt');
+
+        return {
+            ...fake,
+            root,
+            answer: (index: number, fields: Record<string, unknown>) => out({ id: prompts()[index]?.id, ...fields }),
+            update: (update: Record<string, unknown>, sessionId = root) => out({ method: 'session/update', params: { sessionId, update } })
+        };
+    };
+
+    const running = { sessionUpdate: 'state_update', state: 'running' };
+    const idle = { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' };
+
+    test('a refused steer waits for the next turn and leaves the running one open until the session goes idle', async () => {
+        const fake = await scripted({ ...SPEC, steer: 'prompt' });
+        fake.backend.sendTurn(turn('slow'));
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        const steer = fake.backend.steerTurn!(turn('also this'));
+        fake.answer(1, { error: { code: -32000, message: 'busy' } });
+        expect(await steer).toBe(false);
+        expect(fake.events.some((event) => event.type === 'turn.done')).toBe(false);
+        fake.update(idle);
+        expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-slow', state: 'done' });
+        await fake.backend.dispose();
+    });
+
+    test('a refused prompt ends its turn', async () => {
+        const fake = await scripted();
+        fake.backend.sendTurn(turn('hello'));
+        fake.answer(0, { error: { code: -32000, message: 'busy' } });
+        expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-hello', state: 'error', error: 'session/prompt failed: busy' });
+        await fake.backend.dispose();
+    });
+
+    test('the idle of a turn the agent opened itself does not end a prompt that crossed it', async () => {
+        const fake = await scripted();
+        fake.update(running);
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'own', content: [{ type: 'text', text: 'Woke up.' }] });
+        await fake.next('text.delta');
+        fake.backend.sendTurn(turn('hello'));
+        fake.update(idle);
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'reply', content: [{ type: 'text', text: 'Hi.' }] });
+        fake.update(idle);
+        await fake.next('turn.done');
+        expect(fake.events.filter((event) => event.type === 'text.done' || event.type === 'turn.done')).toMatchObject([
+            { type: 'text.done', text: 'Woke up.' },
+            { type: 'text.done', text: 'Hi.' },
+            { type: 'turn.done', promptId: 'prompt-hello', state: 'done' }
+        ]);
+        await fake.backend.dispose();
+    });
+
+    test('a subagent that goes idle does not have a message of its parent read twice', async () => {
+        const fake = await scripted();
+        fake.backend.sendTurn(turn('delegate'));
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        fake.update({ sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Look around', state: { state: 'running' } });
+        fake.update({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'one two' } });
+        fake.update(idle, 'child');
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'm1', content: [{ type: 'text', text: 'one two' }] });
+        fake.update(idle);
+        await fake.next('turn.done');
+        expect(fake.events.filter((event) => event.type === 'text.done')).toEqual([{ type: 'text.done', ref: 'message-m1', text: 'one two' }]);
+        await fake.backend.dispose();
+    });
 });
 
 test('a sign-in over version 2 goes through auth/login', async () => {

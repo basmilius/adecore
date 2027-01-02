@@ -2,14 +2,14 @@ use crate::cells::{MAX_SAFE_INTEGER, from_hex};
 use crate::error::{DatabaseError, ErrorCode, Result};
 use crate::protocol::{BinaryValue, ColumnInfo, EditValue, ExportSource, RowChange, RowKey, TableInfo, TableKind, TableStructure, Value};
 use crate::quoting::Dialect;
-use crate::splitter::{first_keyword, split_statements, top_level_words};
+use crate::splitter::{all_words, first_keyword, split_statements, top_level_words};
 
-pub const MAX_LIMIT: i64 = 10_000;
-pub const DEFAULT_ROWS_CELL_LIMIT: usize = 1024;
+const MAX_LIMIT: i64 = 10_000;
+const DEFAULT_ROWS_CELL_LIMIT: usize = 1024;
 pub const DEFAULT_EXECUTE_LIMIT: usize = 500;
 pub const DEFAULT_EXECUTE_CELL_LIMIT: usize = 65_536;
-pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
-pub const MAX_MAX_BYTES: i64 = 64 * 1024 * 1024;
+const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MAX_BYTES: i64 = 64 * 1024 * 1024;
 
 /// A bound parameter in terms both engines share.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +30,7 @@ pub struct PlannedStatement {
     pub expects_one_row: bool,
 }
 
-pub fn param_of(value: &Value) -> Result<Param> {
+fn param_of(value: &Value) -> Result<Param> {
     Ok(match value {
         Value::Null => Param::Null,
         Value::Bool(flag) => Param::Int(i64::from(*flag)),
@@ -121,7 +121,7 @@ pub fn rows_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str
 }
 
 /// Every row of a table, filtered and ordered. The fragments end on a newline so a trailing line comment cannot swallow what follows.
-pub fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str>, order_by: Option<&str>) -> String {
+fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str>, order_by: Option<&str>) -> String {
     let mut sql = format!("SELECT * FROM {}", dialect.qualified(schema, table));
 
     if let Some(filter) = filter {
@@ -135,7 +135,7 @@ pub fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&s
     sql
 }
 
-/// The one statement of `script`, provided it starts with one of the `allowed` keywords.
+/// The one statement of `script`, provided it starts with one of the `allowed` keywords and only reads.
 pub fn single_statement(script: &str, dialect: Dialect, allowed: &[&str], what: &str) -> Result<String> {
     let mut statements = split_statements(script, dialect);
 
@@ -145,17 +145,70 @@ pub fn single_statement(script: &str, dialect: Dialect, allowed: &[&str], what: 
 
     let statement = statements.remove(0);
 
-    if !allowed.contains(&first_keyword(&statement).as_str()) {
+    if !allowed.contains(&first_keyword(&statement, dialect).as_str()) {
         return Err(DatabaseError::unsupported(format!(
             "{what} takes a statement that starts with {}.",
             allowed.join(", ")
         )));
     }
 
+    if ["INSERT", "REPLACE", "UPDATE", "DELETE"].contains(&statement_verb(&statement, dialect).as_str()) {
+        return Err(DatabaseError::unsupported(format!("{what} takes a statement that only reads.")));
+    }
+
     Ok(statement)
 }
 
+const VERBS_BEHIND_WITH: [&str; 5] = ["SELECT", "INSERT", "REPLACE", "UPDATE", "DELETE"];
+
+/// The word in upper case that says what a statement does: its first one, or behind a `WITH` the first verb outside parentheses.
+pub fn statement_verb(statement: &str, dialect: Dialect) -> String {
+    let first = first_keyword(statement, dialect);
+
+    if first != "WITH" {
+        return first;
+    }
+
+    top_level_words(statement, dialect)
+        .into_iter()
+        .find(|word| VERBS_BEHIND_WITH.contains(&word.as_str()))
+        .unwrap_or(first)
+}
+
 const EXPORT_KEYWORDS: [&str; 9] = ["SELECT", "WITH", "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"];
+
+/// The pragmas that take an argument to read something. Any other argument is a value to set.
+const PRAGMAS_WITH_ARGUMENT: [&str; 10] = [
+    "FOREIGN_KEY_CHECK",
+    "FOREIGN_KEY_LIST",
+    "INDEX_INFO",
+    "INDEX_LIST",
+    "INDEX_XINFO",
+    "INTEGRITY_CHECK",
+    "QUICK_CHECK",
+    "TABLE_INFO",
+    "TABLE_LIST",
+    "TABLE_XINFO",
+];
+
+/// The pragmas that do something without an argument.
+const ACTING_PRAGMAS: [&str; 4] = ["INCREMENTAL_VACUUM", "OPTIMIZE", "SHRINK_MEMORY", "WAL_CHECKPOINT"];
+
+/// Whether a `PRAGMA` only reads. One whose name does not show, such as a quoted one, counts as writing.
+fn pragma_reads(statement: &str, dialect: Dialect) -> bool {
+    let argument = statement.find(['=', '(']);
+    let words = top_level_words(&statement[..argument.unwrap_or(statement.len())], dialect);
+
+    let Some(name) = words.iter().skip(1).last() else {
+        return false;
+    };
+
+    if argument.is_some() {
+        PRAGMAS_WITH_ARGUMENT.contains(&name.as_str())
+    } else {
+        !ACTING_PRAGMAS.contains(&name.as_str())
+    }
+}
 
 /// The statement that yields every row of an export source, and the table name its INSERT statements use.
 pub fn export_query(dialect: Dialect, source: &ExportSource, table_name: Option<&str>) -> Result<(String, String)> {
@@ -166,7 +219,16 @@ pub fn export_query(dialect: Dialect, source: &ExportSource, table_name: Option<
             r#where,
             order_by,
         } => (select_sql(dialect, schema, table, fragment(r#where), fragment(order_by)), table.as_str()),
-        ExportSource::Query { sql, .. } => (single_statement(sql, dialect, &EXPORT_KEYWORDS, "An export")?, "result"),
+        ExportSource::Query { sql, .. } => {
+            let statement = single_statement(sql, dialect, &EXPORT_KEYWORDS, "An export")?;
+
+            // Refused before it is prepared, which already runs some of them.
+            if first_keyword(&statement, dialect) == "PRAGMA" && !pragma_reads(&statement, dialect) {
+                return Err(DatabaseError::unsupported("An export takes a PRAGMA that only reads."));
+            }
+
+            (statement, "result")
+        }
     };
 
     let name = table_name.filter(|name| !name.is_empty()).unwrap_or(default_name);
@@ -284,6 +346,13 @@ pub fn cell_sql(dialect: Dialect, schema: &str, table: &str, column: &str, key: 
     Ok((sql, params))
 }
 
+/// What a foreign key does on an update or a delete, or `None` for the default of doing nothing.
+pub fn foreign_key_action(action: &str) -> Option<String> {
+    let upper = action.trim().to_uppercase();
+
+    if upper.is_empty() || upper == "NO ACTION" { None } else { Some(upper) }
+}
+
 /// The row key of a table: its primary key, else the first unique index over columns that cannot be null.
 pub fn pick_row_key(columns: &[ColumnInfo], primary_key: &[String], unique_indexes: &[&[String]]) -> Option<Vec<String>> {
     if !primary_key.is_empty() {
@@ -298,7 +367,7 @@ pub fn pick_row_key(columns: &[ColumnInfo], primary_key: &[String], unique_index
         .map(|index_columns| index_columns.to_vec())
 }
 
-fn find_column<'a>(structure: &'a TableStructure, name: &str, index: usize) -> Result<&'a ColumnInfo> {
+fn check_column(structure: &TableStructure, name: &str, index: usize) -> Result<()> {
     let column = structure
         .columns
         .iter()
@@ -311,7 +380,7 @@ fn find_column<'a>(structure: &'a TableStructure, name: &str, index: usize) -> R
         )));
     }
 
-    Ok(column)
+    Ok(())
 }
 
 fn check_key(structure: &TableStructure, key: &RowKey, index: usize) -> Result<()> {
@@ -337,6 +406,11 @@ fn check_key(structure: &TableStructure, key: &RowKey, index: usize) -> Result<(
 /// Turns changes into statements, rejecting a bad one before anything touches the database.
 pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowChange]) -> Result<Vec<PlannedStatement>> {
     let table = dialect.qualified(&structure.schema, &structure.name);
+    let update = if moves_a_row(structure, changes) && replaces_on_conflict(dialect, structure) {
+        "UPDATE OR ABORT"
+    } else {
+        "UPDATE"
+    };
     let mut planned = Vec::with_capacity(changes.len());
 
     for (index, change) in changes.iter().enumerate() {
@@ -346,7 +420,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 let mut params = Vec::new();
 
                 for (name, value) in values {
-                    find_column(structure, name, index)?;
+                    check_column(structure, name, index)?;
 
                     if let EditValue::Value(value) = value {
                         names.push(dialect.quote_ident(name));
@@ -382,7 +456,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 let mut params = Vec::new();
 
                 for (name, value) in values {
-                    find_column(structure, name, index)?;
+                    check_column(structure, name, index)?;
                     let quoted = dialect.quote_ident(name);
 
                     match value {
@@ -392,10 +466,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                         }
                         EditValue::Default(_) if dialect == Dialect::Mysql => assignments.push(format!("{quoted} = DEFAULT")),
                         EditValue::Default(_) => {
-                            return Err(DatabaseError::new(
-                                ErrorCode::Unsupported,
-                                "SQLite cannot set a column to its default in an update.",
-                            ));
+                            return Err(DatabaseError::unsupported("SQLite cannot set a column to its default in an update."));
                         }
                     }
                 }
@@ -404,7 +475,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 params.extend(key_params);
 
                 PlannedStatement {
-                    sql: format!("UPDATE {table} SET {} WHERE {condition}", assignments.join(", ")),
+                    sql: format!("{update} {table} SET {} WHERE {condition}", assignments.join(", ")),
                     params,
                     expects_one_row: true,
                 }
@@ -423,6 +494,67 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
     }
 
     Ok(planned)
+}
+
+/// A count of the rows a change names, and which change it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetCheck {
+    pub change: usize,
+    pub sql: String,
+    pub params: Vec<Param>,
+}
+
+/// Whether an update may leave a row under another key, by writing a key column or one a generated key column is made from.
+fn moves_a_row(structure: &TableStructure, changes: &[RowChange]) -> bool {
+    let row_key = structure.row_key.as_deref().unwrap_or_default();
+    let generated_key = structure.columns.iter().any(|column| column.generated && row_key.contains(&column.name));
+
+    changes
+        .iter()
+        .any(|change| matches!(change, RowChange::Update { values, .. } if generated_key || row_key.iter().any(|column| values.contains_key(column))))
+}
+
+/// Whether a constraint of an SQLite table may say `ON CONFLICT REPLACE`. An update then deletes the row that stands in its way,
+/// and a later change meant for that row reaches the one that took its key. `OR ABORT` refuses such an update, but also decides
+/// for the statements of a trigger, so it is kept to the tables that need it.
+fn replaces_on_conflict(dialect: Dialect, structure: &TableStructure) -> bool {
+    let ddl = structure.ddl.as_deref().unwrap_or_default();
+
+    dialect == Dialect::Sqlite && all_words(ddl, dialect).windows(3).any(|run| run == ["ON", "CONFLICT", "REPLACE"])
+}
+
+/// What to check before the first statement runs when a change moves a row to another key. A row that is gone would
+/// otherwise go unnoticed: the moved row may stand under its key by the time a later change runs, and takes that change.
+pub fn plan_target_checks(dialect: Dialect, structure: &TableStructure, changes: &[RowChange]) -> Result<Vec<TargetCheck>> {
+    if !moves_a_row(structure, changes) {
+        return Ok(Vec::new());
+    }
+
+    let table = dialect.qualified(&structure.schema, &structure.name);
+
+    // The rows stay locked until the changes are in. SQLite has one writer, and a write on an old snapshot fails there.
+    let lock = match dialect {
+        Dialect::Sqlite => "",
+        Dialect::Mysql => " FOR UPDATE",
+    };
+
+    changes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, change)| match change {
+            RowChange::Update { key, .. } | RowChange::Delete { key } => Some((index, key)),
+            RowChange::Insert { .. } => None,
+        })
+        .map(|(change, key)| {
+            let (condition, params) = key_condition(dialect, key)?;
+
+            Ok(TargetCheck {
+                change,
+                sql: format!("SELECT COUNT(*) FROM {table} WHERE {condition}{lock}"),
+                params,
+            })
+        })
+        .collect()
 }
 
 /// Orders tables by name without regard to case, and by case where only that differs.
@@ -518,6 +650,27 @@ mod tests {
             count_sql(Dialect::Mysql, "shop", "users", Some("a = 1")),
             "SELECT COUNT(*) FROM `shop`.`users` WHERE (a = 1\n)"
         );
+    }
+
+    #[test]
+    fn refuses_a_write_behind_a_with() {
+        let single = |sql: &str| single_statement(sql, Dialect::Sqlite, &EXPORT_KEYWORDS, "An export");
+
+        for writing in [
+            "WITH a AS (SELECT 1 AS x) INSERT INTO t(x) SELECT x FROM a RETURNING *",
+            "WITH a AS (SELECT 1) DELETE FROM t RETURNING id",
+            "WITH a AS (SELECT 1) UPDATE t SET x = 1 RETURNING x",
+        ] {
+            assert_eq!(single(writing).unwrap_err().code, ErrorCode::Unsupported, "{writing}");
+        }
+
+        for reading in [
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "WITH a AS (SELECT 1) SELECT * FROM a FOR UPDATE",
+            "WITH a AS (SELECT 1) (SELECT * FROM a)",
+        ] {
+            assert!(single(reading).is_ok(), "{reading}");
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import type { ChatUiDiffPayload, ChatUiDiffReading } from '@adecore/agent-contracts';
-import { uiInputValues, type UiBlock, type UiProps, type UiState, type UiViewNode } from '@adecore/intelligent-ui';
+import { uiInputValues, UI_HOST_LIMITS, type UiBlock, type UiProps, type UiState, type UiViewNode } from '@adecore/intelligent-ui';
 import { useEffect, useRef, useState } from 'react';
 import { useChatHost } from '../../../host/host';
 import type { UiDiff, UiRenderContext } from './render-context';
@@ -50,6 +50,7 @@ export function useUiDiffs(
     nodes: readonly UiViewNode[]
 ): UiRenderContext['diff'] {
     const [answered, setAnswered] = useState<Record<string, DiffState>>({});
+    const [round, setRound] = useState(0);
     // What each node was last asked as, so a redraw asks nothing twice.
     const asked = useRef(new Map<string, string>());
     const read = useChatHost().intelligentUi?.diff;
@@ -96,10 +97,20 @@ export function useUiDiffs(
                 reads: JSON.parse(tickets)
             }).then(
                 (reading) => record(diffOf(reading)),
-                () => record({ state: 'refused' })
+                () => {
+                    record({ state: 'refused' });
+
+                    // The request never got an answer, and nothing else would ask again in a block that stands still.
+                    setTimeout(() => {
+                        if (asked.current.get(request.nodeId) === key) {
+                            asked.current.delete(request.nodeId);
+                            setRound((previous) => previous + 1);
+                        }
+                    }, UI_HOST_LIMITS.refreshMilliseconds);
+                }
             );
         }
-    }, [block.id, block.revision, context.scopeId, context.chatId, context.itemId, context.phase, signature, input, tickets, read]);
+    }, [block.id, block.revision, context.scopeId, context.chatId, context.itemId, context.phase, signature, input, tickets, read, round]);
 
     if (!read) {
         return undefined;

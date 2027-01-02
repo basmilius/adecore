@@ -5,7 +5,7 @@ use serde_json::{Number, json};
 
 use crate::error::DatabaseError;
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "engine", rename_all = "lowercase")]
@@ -212,6 +212,9 @@ pub struct IndexInfo {
     pub columns: Vec<String>,
     pub unique: bool,
     pub primary: bool,
+    /// The statement it was made with, which only SQLite keeps; the index of a constraint has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -237,6 +240,9 @@ pub struct TriggerInfo {
     pub name: String,
     pub timing: String,
     pub event: String,
+    /// The statement it was made with; SQLite only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -442,6 +448,10 @@ pub struct ExecuteParams {
     pub limit: Option<i64>,
     pub cell_limit: Option<i64>,
     pub max_bytes: Option<i64>,
+
+    /// Runs nothing unless a transaction is open.
+    #[serde(default)]
+    pub needs_transaction: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -570,6 +580,11 @@ pub struct TablesResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StructuresResult {
+    pub structures: Vec<TableStructure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CountResult {
     pub count: i64,
 }
@@ -672,6 +687,7 @@ pub enum Call {
     Schemas(SessionParams),
     Tables(TablesParams),
     Structure(TableParams),
+    Structures(TablesParams),
     Rows(RowsParams),
     Count(CountParams),
     Cell(CellParams),
@@ -691,7 +707,7 @@ impl Call {
     pub fn session(&self) -> Option<&str> {
         match self {
             Call::Close(params) | Call::Schemas(params) => Some(&params.session),
-            Call::Tables(params) => Some(&params.session),
+            Call::Tables(params) | Call::Structures(params) => Some(&params.session),
             Call::Structure(params) => Some(&params.session),
             Call::Rows(params) => Some(&params.session),
             Call::Count(params) => Some(&params.session),
@@ -755,6 +771,7 @@ impl Request {
             "schemas" => Call::Schemas(params_of(params, method).map_err(fail)?),
             "tables" => Call::Tables(params_of(params, method).map_err(fail)?),
             "structure" => Call::Structure(params_of(params, method).map_err(fail)?),
+            "structures" => Call::Structures(params_of(params, method).map_err(fail)?),
             "rows" => Call::Rows(params_of(params, method).map_err(fail)?),
             "count" => Call::Count(params_of(params, method).map_err(fail)?),
             "cell" => Call::Cell(params_of(params, method).map_err(fail)?),

@@ -32,4 +32,4 @@ A rejection becomes `failure`, through [`messageOf`](/ui/utilities/error-message
 | `fail(message)` | `(message: string) => void` | Sets `failure` from a check of your own. |
 | `clear()` | `() => void` | |
 
-[`PromptDialog`](/ui/overlays/prompt-dialog) runs its confirm through this hook. `AsyncAction` is an exported type.
+[`PromptDialog`](/ui/overlays/prompt-dialog) does the same for its own confirm. `AsyncAction` is an exported type.

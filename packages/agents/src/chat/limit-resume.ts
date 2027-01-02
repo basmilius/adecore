@@ -65,17 +65,17 @@ export function limitResumeAt(items: readonly ChatItem[], turn: ChatTurnItem, no
     return tries === 1 ? turn.limit.resetsAt : Math.max(turn.limit.resetsAt, now + delay);
 }
 
-/* The turn the host opens to take a limited one up again: what the CLI is told, and what a person reads above it. */
+/* The turn the host opens to take a limited one up again: what the CLI is told, and what a person reads above it, where the label follows "Continued, ". */
 export function limitResumeWake(kind: ChatTurnLimit['kind']): { text: string; label: string; note: string } {
     return kind === 'usage'
         ? {
               text: 'Your previous turn stopped on a usage limit, which has reset now. Continue where you left off.',
-              label: 'Usage limit reset',
+              label: 'the usage limit reset',
               note: 'Resumed after the usage limit reset'
           }
         : {
               text: 'Your previous turn stopped because the model was overloaded. Continue where you left off.',
-              label: 'Overloaded model',
+              label: 'the model was overloaded',
               note: 'Tried again after the model was overloaded'
           };
 }

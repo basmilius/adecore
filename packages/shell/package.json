@@ -54,7 +54,7 @@
     }
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "electron": "^45.8.2",
     "electron-updater": "^6.8.11",

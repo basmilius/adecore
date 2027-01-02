@@ -15,6 +15,7 @@ import {
     type KeyboardEvent,
     type ReactNode
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../IconButton.tsx';
 import { WorkspaceContext, type WorkspaceLayout } from './context.ts';
@@ -25,12 +26,13 @@ import {
     splitGeometry,
     splitSideAt,
     tabGapAt,
+    type SplitCorners,
     type SplitDivider,
     type SplitEdges,
     type SplitMinimum,
     type SplitRect
 } from './geometry.ts';
-import { splitPanes, updateSplitLayout, type SplitCommand, type SplitLayout, type SplitPane } from './model.ts';
+import { findSplitNode, splitPanes, updateSplitLayout, type SplitCommand, type SplitLayout, type SplitPane } from './model.ts';
 import { rectDropPreview, sameDropPreview, tabDropPreview, type DropPreviewShape } from './preview.ts';
 import { TabStrip, type TabStripItem, type TabStripProps } from './TabStrip.tsx';
 
@@ -357,7 +359,8 @@ export function SplitView({
             return;
         }
 
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+        // Left to React's schedule, the panes get their size a frame after the view, which shows its background beside them while it grows.
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => flushSync(measure));
         observer?.observe(element);
         const view = element.ownerDocument.defaultView;
 
@@ -420,17 +423,19 @@ export function SplitView({
 
     const visible = new Map(geometry.panes.map((pane) => [pane.pane.id, pane]));
 
-    const radius = (rect: SplitRect): string => paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0, sheetCorners);
+    // Without the sheet's corners, which the workspace draws over the panes: Chromium gives every layer under a rounded clip a mask as large as the pane.
+    const radius = (rect: SplitRect, corners?: SplitCorners): string =>
+        paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0, corners);
 
     // A header squares off the top corners of the body under it.
-    const bodyRadius = (rect: SplitRect, header: number): string => {
-        const corners = radius(rect).split(' ');
+    const bodyRadius = (rect: SplitRect, header: number, corners?: SplitCorners): string => {
+        const radii = radius(rect, corners).split(' ');
 
         if (header > 0) {
-            corners[0] = corners[1] = '0px';
+            radii[0] = radii[1] = '0px';
         }
 
-        return corners.join(' ');
+        return radii.join(' ');
     };
 
     const bounds: SplitViewBounds[] = panes.flatMap((pane) => {
@@ -446,7 +451,8 @@ export function SplitView({
               }
             : { x: 0, y: 0, width: 0, height: 0 };
 
-        const borderRadius = rect ? bodyRadius(rect, header) : '0px 0px 0px 0px';
+        // A native view lies over the corners the workspace draws, so it rounds its own.
+        const borderRadius = rect ? bodyRadius(rect, header, sheetCorners) : '0px 0px 0px 0px';
 
         return pane.views.map((viewId) => ({ viewId, paneId: pane.id, active: !!rect && pane.active === viewId, rect: body, borderRadius }));
     });
@@ -493,6 +499,13 @@ export function SplitView({
             return { type: 'swap', sourceId, targetId: target.paneId, viewId };
         }
 
+        const newId = (kind: 'pane' | 'split'): string => `${prefix}-${kind}-${serial.current}`;
+
+        // The prefix and the count start over on every page load, so a stored layout may hold these ids already.
+        while (findSplitNode(value.root, newId('pane')) || findSplitNode(value.root, newId('split'))) {
+            serial.current++;
+        }
+
         return {
             type: 'move',
             sourceId,
@@ -500,8 +513,8 @@ export function SplitView({
             targetId: target.paneId,
             side: target.side,
             index: target.index,
-            newPaneId: `${prefix}-pane-${serial.current}`,
-            splitId: `${prefix}-split-${serial.current}`
+            newPaneId: newId('pane'),
+            splitId: newId('split')
         };
     };
 
@@ -551,10 +564,6 @@ export function SplitView({
             };
         }
 
-        if (header === 0) {
-            return { target, shape: rectDropPreview(rect) };
-        }
-
         const tabWidth = Math.min(rect.width, (drag.current?.width ?? 128) / (measurement.scaleX || 1));
         const next = tabRects[index ?? tabRects.length];
         const left = next?.left ?? tabRects.at(-1)?.right ?? measurement.left + rect.x * measurement.scaleX;
@@ -597,11 +606,8 @@ export function SplitView({
         if (next) {
             dispatch({ type: 'focus', paneId: next.pane.id });
             const element = paneElement(root.current, 'splitPane', next.pane.id);
-            element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-
-            if (!showTabs) {
-                element?.focus();
-            }
+            const tab = showTabs ? element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') : null;
+            (tab ?? element)?.focus();
         }
     };
 

@@ -73,6 +73,11 @@ describe('matchCommandLook', () => {
         expect(run.heredoc).toBe(true);
     });
 
+    test('the text of a heredoc is what the shell feeds the program, without the tabs `<<-` strips', () => {
+        expect(matchCommandLook("orbit probe write - <<-'EOF'\n\tone\n\t\ttwo\n\tEOF", LOOKS)!.heredocText).toBe('one\ntwo\n');
+        expect(matchCommandLook("orbit probe write - <<'EOF'\n\tone\nEOF", LOOKS)!.heredocText).toBe('\tone\n');
+    });
+
     test('a path and assignments before the program do not hide it', () => {
         expect(detailOf('NO_COLOR=1 ~/.orbit/bin/orbit probe read api --tail 80')).toBe('read api --tail 80');
         expect(detailOf('env FOO=1 orbit probe ping')).toBe('ping');
@@ -106,6 +111,12 @@ describe('matchCommandLook', () => {
         );
 
         expect(detailOf(`orbit agent codex --task "${prompt}"`)).toBe(`codex --task "${prompt}"`);
+    });
+
+    test('a folded value is never cut inside a character', () => {
+        const start = 'x'.repeat(39);
+        expect(detailOf(`orbit agent codex --prompt "${start}🚀 go"`)).toBe(`codex --prompt "${start}…"`);
+        expect(detailOf(`orbit agent codex --prompt ${start}🚀\\ go`)).toBe(`codex --prompt ${start}…`);
     });
 
     test('a value in a language is found for the highlighter, inside its quotes', () => {

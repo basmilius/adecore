@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 
 /* Where an action stands in the thread's menu: what opens leads, what removes or stops comes last. */
-export type ThreadMenuGroup = 'open' | 'copy' | 'view' | 'danger';
+type ThreadMenuGroup = 'open' | 'copy' | 'view' | 'danger';
 
 /* Something a part of a row offers in the thread's menu while the right-click lands in it. */
 export interface ThreadMenuAction {

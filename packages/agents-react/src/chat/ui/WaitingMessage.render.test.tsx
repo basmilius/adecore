@@ -4,17 +4,15 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { ChatHostProvider, type ChatActions, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import type { ChatThreadBackgroundTask } from '../activity';
-import { QueuedMessages } from './composer/QueuedMessages';
+import { TaskList } from './composer/TaskList';
 import { NoteRow } from './rows/MessageRows';
 
-const scope = {
-    id: 'waiting-message',
-    keyOf: (chatId: string) => `waiting-message/${chatId}`,
-    owns: (key: string) => key.startsWith('waiting-message/')
-} as unknown as ChatScope;
+const scope = testScope('waiting-message');
 
 const WAIT_NOTE = 'Your message waits until "gh run watch 42" ends, because the model changed.';
 
@@ -36,15 +34,7 @@ test('a message that waits for a background task offers Stop for it, in its note
     };
 
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page, { SVGElement: page.window.SVGElement });
     useChats.getState().status(scope.keyOf('chat'), infoWith([watch]));
     const root = createRoot(page.host);
 
@@ -56,11 +46,13 @@ test('a message that waits for a background task offers Stop for it, in its note
                 <ChatHostProvider host={host}>
                     <ChatScopeContext.Provider value={scope}>
                         <NoteRow id="settings-wait-1" level="info" text={WAIT_NOTE} chatId="chat" stops="watch" />
-                        <QueuedMessages
+                        <TaskList
                             chatId="chat"
-                            queue={[{ id: 'queued-1', turnId: 'turn-2', text: 'And then?', createdAt: 1 }]}
-                            paused={false}
-                            held={{ task: watch }}
+                            info={{
+                                ...infoWith([watch]),
+                                queue: [{ id: 'queued-1', turnId: 'turn-2', text: 'And then?', createdAt: 1 }],
+                                queueHeld: { task: 'watch' }
+                            }}
                             takingBack={false}
                             editingId={null}
                             onEdit={() => undefined}
@@ -91,15 +83,6 @@ test('a message that waits for a background task offers Stop for it, in its note
     } finally {
         await act(async () => root.unmount());
         useChats.getState().forgetWhere((key) => key.startsWith('waiting-message/'));
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

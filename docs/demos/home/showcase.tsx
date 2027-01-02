@@ -192,9 +192,9 @@ function ViewRow({ id, active, onOpen, children }: { id: ViewId; active: boolean
         <ListRow
             variant="inset"
             render={<button type="button" />}
-            aria-current={active ? 'true' : undefined}
+            selected={active}
             onClick={() => onOpen(id)}
-            className={`${ROW} ${active ? 'bg-surface-active text-text' : 'text-text-muted hover:bg-surface-hover hover:text-text'}`}
+            className={`${ROW} ${active ? 'text-text' : 'text-text-muted hover:text-text'}`}
         >
             <span className={ICON_SLOT}>
                 <ViewGlyph id={id} />
@@ -402,7 +402,7 @@ export default function ShowcaseDemo() {
                 </Workspace>
             </div>
             <UsageDialog open={usage} onOpenChange={setUsage}>
-                <UsagePage />
+                <UsagePage projects />
             </UsageDialog>
         </AgentDemo>
     );

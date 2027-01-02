@@ -48,6 +48,7 @@ describe('parsePatch', () => {
 
     test('header-like source lines cannot mark a side missing', () => {
         expect(parsePatch('--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- /dev/null\n++++ /dev/null\n').missing).toEqual({ old: false, new: false });
+        expect(parsePatch('--- a/x\n+++ b/x\n@@@ -1 -1 +1 @@@\n--- /dev/null\n++++ /dev/null\n').missing).toEqual({ old: false, new: false });
     });
 
     test('attaches newline markers to the side they follow', () => {

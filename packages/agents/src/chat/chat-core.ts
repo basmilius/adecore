@@ -4,6 +4,8 @@ import {
     generatedImageAttachment,
     holdsConversation,
     HOST_TASK_ORIGIN,
+    taskIdOfRow,
+    taskRowId,
     type AgentKind,
     type ChatAttachment,
     type ChatAttachResult,
@@ -45,7 +47,7 @@ import { errorText } from '../error-text.ts';
 import type { AgentEvent, AgentSink } from '../events.ts';
 import { homeFolder } from '../home-folder.ts';
 import type { OutboxOutcome } from '../outbox/outbox-worker.ts';
-import type { Env } from '../providers/accounts/accounts.ts';
+import { cliFolder, type Env } from '../providers/accounts/accounts.ts';
 import { AccountError, definedEnv, isDefaultAccountOf, launchEnv, storedAccount, type AccountLaunches } from '../providers/accounts/launch.ts';
 import { runsClaudeCode } from '../providers/provider.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
@@ -71,13 +73,16 @@ import {
 import { bookmarkSidecar, visualSidecar, type ChatSidecar, type ForkKept } from './chat-sidecar.ts';
 import type { ChatRecord, ChatRecordExtras, ChatStore } from './chat-store.ts';
 import { namedByOneShot, type ChatTitleInput } from './chat-title.ts';
+import { ChildHolds } from './child-holds.ts';
 import { findClaudeSession } from './claude-transcript.ts';
 import { ComposerPreferences } from './composer-preferences.ts';
 import { DeltaCoalescer } from './delta-coalescer.ts';
 import { toldLost, type LostWork } from './lost-work.ts';
+import { compactItems } from './payload-store.ts';
 import { readSessionCarry } from './session-carry.ts';
 import { SubagentReader, type SubagentReaderOptions } from './subagent-reader.ts';
 import { clearedTaskIdsOf, clearedTasksExtras, DEFAULT_TASK_REMOVED_REASON, taskRowItems } from './task-rows.ts';
+import type { ToolInputListener } from './tool-input-streams.ts';
 import { ChatUiQueries, type ChatUiHost } from './ui-queries.ts';
 import type { VisualInput, VisualStore } from './visual-store.ts';
 
@@ -94,6 +99,19 @@ function withoutHidden(info: ChatInfo): ChatInfo {
     const { hidden: _hidden, ...rest } = info;
 
     return rest;
+}
+
+/* What keeps the queue of a chat from going on by itself. */
+function holdOf(info: ChatInfo): readonly unknown[] {
+    return [info.queuePaused === true, info.queueStops === true, info.queueAsked?.turnId ?? null];
+}
+
+/*
+ * The hold as one value to compare. A turn that opens and ends while the queue is held may leave a limit, an error or a
+ * stop as a newer reason under the same flags, so the turn counts, and so does the resume a limit is owed after it.
+ */
+function holdKey(info: ChatInfo): string {
+    return JSON.stringify([...holdOf(info), info.activeTurnId, info.resumeAt ?? null]);
 }
 
 /* A message a person or the agent wrote in the chat's own thread; a subagent's words belong to its row. */
@@ -172,6 +190,11 @@ export interface ChatCoreHooks {
      */
     projectConfigFor?(chatId: string): boolean;
     /*
+     * The folder this chat's agent keeps its memory in, absolute; absent leaves it where the CLI puts it. Asked before
+     * every turn, like the folders, and only for a chat on Claude Code.
+     */
+    memoryFolderFor?(chatId: string): string | undefined;
+    /*
      * Whether this chat's CLI predicts the next prompt after each turn, which costs a model request of its own.
      * Asked when a process starts; absent predicts none.
      */
@@ -192,6 +215,12 @@ export interface ChatCoreHooks {
      * they stay in its text as typed, but no CLI gets one as a skill to run.
      */
     hostSkillsFor?(chatId: string): readonly string[];
+    /*
+     * Who follows the input of a call of `toolName` while the model still writes it, asked as each call of the main agent
+     * begins; undefined keeps nothing of that call. The listener hears the whole text so far with every piece, and
+     * `complete` or `broken` last. None of it reaches the thread, the log or a client. Only Claude Code streams inputs.
+     */
+    toolInputFor?(chatId: string, toolName: string): ToolInputListener | undefined;
     /*
      * A title the chat's CLI gave its session, pushed as an event or read from its transcript, as the host
      * wants it stored. A CLI names a session from the prompt, so a host can read its own words there as a
@@ -220,6 +249,12 @@ export interface ChatCoreHooks {
      * the chat a wake, a goal's check does not send the agent on to poll for it.
      */
     taskRows?(chatId: string): readonly Task[];
+    /*
+     * A task by its id, whichever chat gave it, as it stands now. A fork copies the rows of its original and nothing
+     * writes those again, so only the task says who gave it and which agent has it. Without it a row counts as it is
+     * written: the core follows and stops the child it names, in a fork too.
+     */
+    taskOf?(taskId: string): Task | undefined;
     /* A clear is about to start; it waits for this. */
     clearing?(chatId: string): Promise<void>;
     /* The chat was cleared; what runs before the first await is in the record written right after. */
@@ -275,7 +310,10 @@ export interface ChatCoreOptions {
     // Read when a title arrives or is requested, so changing the host's choice also reaches open chats.
     titlePolicy?: (chatId: string, provider: AgentKind) => 'native' | 'generated';
     // Where a subagent's whole conversation is read and how its growth is noticed.
-    subagents?: Partial<Pick<SubagentReaderOptions, 'claudeProjectsDir' | 'seams' | 'now'>>;
+    subagents?: Pick<SubagentReaderOptions, 'seams' | 'now'> & {
+        /* Where Claude Code keeps the projects of its default account; empty when it has none on this machine. */
+        claudeProjectsDir?: string;
+    };
     /*
      * Asked when a chat is loaded with a turn that could be resumed: true once the resume is owed,
      * and the turn stays running. False, or without it, the turn ends aborted with a note that says why.
@@ -330,11 +368,26 @@ export class ChatCore {
     // How often a chat's bookmarks or visuals changed, so an attach can tell that its read went stale before it joined.
     private readonly listChanges = new Map<string, number>();
     private readonly coalescers = new Map<string, DeltaCoalescer>();
+    // Set for good once the host goes down.
+    private closing = false;
+    // What is read from the store now. A read may write an old record back in its new form.
+    private readonly reading = new Set<Promise<unknown>>();
     private readonly subagents: SubagentReader;
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
     private readonly recentSends = new Map<string, Promise<{ queued: boolean; turnId: string }>>();
-    // Clients following the conversation of a node a task opened, per row of the chat that gave it.
-    private readonly childHolds = new Map<string, { parentId: string; toolUseId: string; childId: string; clients: Set<string> }>();
+    /*
+     * A chat a client follows a task from stays loaded, since its row and the events of its tasks say which agent
+     * to follow. A client that lets go or disconnects ends its own, and a clear, a removal or a shutdown ends them all.
+     */
+    private readonly childHolds = new ChildHolds(
+        (clientId, chatId, toolUseId) => this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId, toolUseId } }),
+        // The unload that came due while it was followed found it in use, and nothing else asks again.
+        (chatId) => {
+            if (this.chats.has(chatId)) {
+                this.scheduleUnload(chatId);
+            }
+        }
+    );
     /* Where Claude Code keeps the projects of its default account on this machine; empty when it has none. */
     readonly claudeProjectsDir: string;
     readonly composerPreferences = new ComposerPreferences();
@@ -353,6 +406,8 @@ export class ChatCore {
     private readonly runner: BackendRunner | null;
     // What `chat.status` last said about each chat, so the broadcast is one per change and not one per info event.
     private readonly announced = new Map<string, string>();
+    // What holds the queue of each loaded chat, and the seq of the event that last changed it.
+    private readonly holds = new Map<string, { held: string; seq: number }>();
     private readonly logs = new Map<string, ChatLog>();
     // How big each record was the last time it went to disk, and the writes waiting for a big one.
     private readonly sizes = new Map<string, number>();
@@ -434,7 +489,6 @@ export class ChatCore {
 
         this.subagents = new SubagentReader({
             ...options.subagents,
-            claudeProjectsDir: this.claudeProjectsDir,
             claudeProjectsDirOf: (info) => this.claudeProjectsDirOf(info),
             sourceOf: (info) => this.providers.get(info.provider).subagentSource,
             chatInfo: (chatId) => this.readChatInfo(chatId),
@@ -479,44 +533,44 @@ export class ChatCore {
      * of its own, else in that of its account. Empty for an account this machine does not have, or a chat on another CLI.
      */
     claudeProjectsDirOf(info: Pick<ChatInfo, 'account' | 'provider'>): string {
-        const runtime = this.providers.get(info.provider).claudeCode;
+        const folder = this.claudeConfigDirOf(info);
 
-        if (runtime === undefined) {
-            return '';
-        }
-
-        if (runtime.configDir !== undefined) {
-            return join(runtime.configDir, 'projects');
-        }
-
-        if (isDefaultAccountOf(info.provider, info.account)) {
+        if (folder === undefined) {
             return this.claudeProjectsDir;
         }
-
-        const folder = this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
 
         return folder === null ? '' : join(folder, 'projects');
     }
 
-    /* Where a Claude Code CLI of this provider and account reads its own skills and plugins, in the order `claudeProjectsDirOf` decides it. */
+    /* Where the CLI of this provider and account reads its own skills and plugins, when that is not the default place. */
     private skillOptionsOf(info: Pick<ChatInfo, 'account' | 'provider'>): SkillListOptions {
+        // The accounts link the skills of this folder into their own, so it holds for every account.
+        if (info.provider === 'antigravity') {
+            return this.env.GEMINI_HOME ? { geminiHome: cliFolder(this.providers.get(info.provider), this.env) } : {};
+        }
+
+        const folder = this.claudeConfigDirOf(info);
+
+        return folder ? { claudeConfigDir: folder } : {};
+    }
+
+    /* The configuration folder of Claude Code for this provider and account: undefined for the default one, null where there is none. */
+    private claudeConfigDirOf(info: Pick<ChatInfo, 'account' | 'provider'>): string | null | undefined {
         const runtime = this.providers.get(info.provider).claudeCode;
 
         if (runtime === undefined) {
-            return {};
+            return null;
         }
 
         if (runtime.configDir !== undefined) {
-            return { claudeConfigDir: runtime.configDir };
+            return runtime.configDir;
         }
 
         if (isDefaultAccountOf(info.provider, info.account)) {
-            return {};
+            return undefined;
         }
 
-        const folder = this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
-
-        return folder === null ? {} : { claudeConfigDir: folder };
+        return this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
     }
 
     canContinue(kind: AgentKind, from: string | undefined, to: string | undefined): boolean {
@@ -527,12 +581,12 @@ export class ChatCore {
         return this.accounts?.canContinue(kind, from, to) ?? false;
     }
 
-    /* Throws for an account a CLI of this kind cannot start under on this machine. */
     /* The account a start names, after the host had its say; with no account named, the top account of the CLI that is on. */
     openingAccount(chatId: string, kind: AgentKind, named: string | undefined): string | undefined {
         return this.hooks.openingAccount?.(chatId, kind, named) ?? named ?? this.accounts?.defaultFor?.(kind);
     }
 
+    /* Throws for an account a CLI of this kind cannot start under on this machine. */
     requireAccount(kind: AgentKind, account: string | undefined): void {
         launchEnv(this.accounts, kind, account, this.env);
     }
@@ -579,7 +633,7 @@ export class ChatCore {
             return session.thread.snapshot();
         }
 
-        const stored = await this.store?.read(chatId);
+        const stored = await this.trackRead(async () => this.store?.read(chatId));
 
         return stored ? { info: stored.info, items: stored.items } : null;
     }
@@ -593,7 +647,7 @@ export class ChatCore {
             return session.info;
         }
 
-        return (await this.store?.readInfo(chatId)) ?? null;
+        return (await this.trackRead(async () => this.store?.readInfo(chatId))) ?? null;
     }
 
     /*
@@ -674,6 +728,7 @@ export class ChatCore {
         return created;
     }
 
+    /* Every chat comes into memory through here, so a refusal here holds for every caller. */
     private async createNow(payload: ChatCreatePayload): Promise<ChatInfo> {
         const runner = this.runner;
         const carried = runner?.carried(payload.chatId) ?? null;
@@ -681,8 +736,10 @@ export class ChatCore {
         try {
             return await this.open(payload, carried);
         } catch (e) {
-            // Nobody else will ask for it, and a CLI nobody hears must not go on.
-            if (this.chats.get(payload.chatId)?.running !== true) {
+            // Nobody else will ask for it, and a CLI nobody hears must not go on. A host that closes leaves it for the next one.
+            const leftForNext = this.closing && runner?.handsOver() === true;
+
+            if (!leftForNext && this.chats.get(payload.chatId)?.running !== true) {
                 carried?.drop();
             }
 
@@ -691,9 +748,9 @@ export class ChatCore {
     }
 
     private async open(payload: ChatCreatePayload, carried: CarriedBackend | null): Promise<ChatInfo> {
-        const stored = await this.store?.read(payload.chatId);
+        const stored = await this.readToLoad(async () => this.store?.read(payload.chatId));
 
-        if (!stored && (await this.store?.unreadable(payload.chatId))) {
+        if (!stored && (await this.readToLoad(async () => this.store?.unreadable(payload.chatId)))) {
             throw new ChatError('chat-unreadable', `The record of chat ${payload.chatId} cannot be read by this version, so it is left as it is`);
         }
 
@@ -757,7 +814,10 @@ export class ChatCore {
         const titlePolicy = this.titlePolicy;
         const runner = this.runner;
         const base = this.hooks.envFor ? this.hooks.envFor(payload.chatId, this.env) : this.env;
-        this.logs.set(payload.chatId, await this.openLog(payload.chatId, stored ?? null));
+        const log = await this.readToLoad(() => this.openLog(payload.chatId, stored ?? null));
+        this.logs.set(payload.chatId, log);
+        // Which event before the load set the hold is not kept, so only a client that read the chat since then may lift it.
+        this.holds.set(payload.chatId, { held: holdKey(info), seq: log.seq });
         const promptNotes = this.hooks.promptNotesFor?.(payload.chatId);
         const references = this.hooks.referencesFor?.(payload.chatId);
 
@@ -785,6 +845,7 @@ export class ChatCore {
             resumeInstructions: () => this.hooks.resumeInstructionsFor?.(payload.chatId) ?? null,
             folders: () => this.hooks.foldersFor?.(payload.chatId) ?? [],
             projectConfig: () => this.hooks.projectConfigFor?.(payload.chatId) ?? true,
+            memoryFolder: () => this.hooks.memoryFolderFor?.(payload.chatId),
             promptSuggestions: () => this.hooks.promptSuggestionsFor?.(payload.chatId) ?? false,
             subagent: () => this.hooks.subagentFor?.(payload.chatId) ?? false,
             owesWake: () => (this.hooks.taskRows?.(payload.chatId) ?? []).some((task) => task.wake === 'pending'),
@@ -796,6 +857,7 @@ export class ChatCore {
                     this.sinks.to(clientId, { event: 'chat.suggestion', payload: { chatId: payload.chatId, suggestion } });
                 }
             },
+            ...(this.hooks.toolInputFor ? { toolInput: (toolName: string) => this.hooks.toolInputFor?.(payload.chatId, toolName) } : {}),
             ...(promptNotes ? { promptNotes } : {}),
             ...(references ? { references } : {}),
             ...(this.checkpoints ? { checkpoints: this.checkpoints } : {}),
@@ -822,6 +884,14 @@ export class ChatCore {
             ...(this.hooks.fallbackFolder ? { fallbackFolder: () => this.fallbackFolderOf(session) } : {})
         });
 
+        // A shutdown that began since the last read, from a callback of the host for one, found no chat to end.
+        if (this.closing) {
+            this.logs.get(session.id)?.close();
+            this.logs.delete(session.id);
+            this.holds.delete(session.id);
+        }
+
+        this.refuseOnceClosing();
         this.chats.set(session.id, session);
         this.unloadedInfo.delete(session.id);
         session.refuseStarts(startRefusal);
@@ -858,8 +928,33 @@ export class ChatCore {
         return session.info;
     }
 
+    /* A read of the store that loading a chat needs, which a shutdown waits for and does not let begin. */
+    private async readToLoad<Result>(read: () => Promise<Result>): Promise<Result> {
+        this.refuseOnceClosing();
+
+        return this.trackRead(read);
+    }
+
+    /* A read of the store that a shutdown waits for, so a record it writes back is on disk before another host opens the folder. */
+    private async trackRead<Result>(read: () => Promise<Result>): Promise<Result> {
+        const reading = read();
+        this.reading.add(reading);
+
+        try {
+            return await reading;
+        } finally {
+            this.reading.delete(reading);
+        }
+    }
+
+    private refuseOnceClosing(): void {
+        if (this.closing) {
+            throw new ChatError('host-closing', 'The host is shutting down');
+        }
+    }
+
     async storedBackground(chatId: string): Promise<{ turnId: string | null; items: BackgroundWork[]; commands: string[]; goal: boolean }> {
-        const record = await this.store?.read(chatId);
+        const record = await this.trackRead(async () => this.store?.read(chatId));
         const items = record?.items ?? [];
 
         const background = items.filter((item): item is BackgroundWork => isBackgroundWork(item) && (runsInBackground(item) || toldLost(items, item.id)));
@@ -913,7 +1008,7 @@ export class ChatCore {
 
             throw new AccountError(
                 'account-incompatible',
-                `This conversation is kept by the account '${this.accountLabel(kind, from)}', which '${label}' cannot read. Fork the chat to go on under '${label}'.`
+                `This conversation is kept by the account '${this.accountLabel(kind, from)}', which '${label}' cannot read. Fork the chat to continue on '${label}'.`
             );
         }
 
@@ -1124,32 +1219,51 @@ export class ChatCore {
 
         this.subagents.releaseClient(clientId);
 
-        for (const [key, hold] of this.childHolds) {
-            hold.clients.delete(clientId);
-            if (hold.clients.size === 0) {
-                this.childHolds.delete(key);
-            }
-        }
+        this.childHolds.releaseClient(clientId);
     }
 
-    /* The node a row of this chat stands for when a task opened it, or null for a subagent of the CLI's own. */
+    /* The node that has the task of a row of this chat, or null for a subagent of the CLI's own. */
     private taskChildOf(chatId: string, toolUseId: string): string | null {
         const row = this.get(chatId)?.thread.find('subagent', (item) => item.toolUseId === toolUseId);
-        return row?.origin === HOST_TASK_ORIGIN && row.childId !== undefined ? row.childId : null;
-    }
 
-    private async childChat(childId: string): Promise<ChatSession> {
-        await this.loaded(childId);
-
-        if (!this.get(childId)) {
-            if (!(await this.hasStored(childId))) {
-                throw new ChatError('chat-unsupported', 'This task runs in a terminal or has not started; its node shows what it does');
-            }
-
-            await this.create({ chatId: childId });
+        if (row?.origin !== HOST_TASK_ORIGIN) {
+            return null;
         }
 
-        return this.require(childId);
+        return this.taskOfRow(row)?.childId ?? row.childId ?? null;
+    }
+
+    private taskOfRow(row: { id: string; origin?: string }): Task | undefined {
+        const taskId = taskIdOfRow(row);
+
+        return taskId === null ? undefined : this.hooks.taskOf?.(taskId);
+    }
+
+    /*
+     * Hands `read` the chat of the agent that has the task of a row. Loading takes a while, and the task may go to
+     * another agent meanwhile, also when the one before has no chat or fails to load. `read` runs at once after the
+     * last look, so no handover falls in between.
+     */
+    private async readTaskChild<Result>(chatId: string, toolUseId: string, childId: string, read: (child: ChatSession) => Result): Promise<Result> {
+        const loaded = await this.loadStored(childId).then(
+            (child) => ({ child }),
+            (error: unknown) => ({ error })
+        );
+        const current = this.taskChildOf(chatId, toolUseId);
+
+        if (current !== null && current !== childId) {
+            return this.readTaskChild(chatId, toolUseId, current, read);
+        }
+
+        if ('error' in loaded) {
+            throw loaded.error;
+        }
+
+        if (!loaded.child) {
+            throw new ChatError('chat-unsupported', 'This task runs in a terminal or has not started; its node shows what it does');
+        }
+
+        return read(loaded.child);
     }
 
     /*
@@ -1157,30 +1271,32 @@ export class ChatCore {
      * holding it tells the client whenever an item of that thread lands; a delta alone does not.
      */
     private async childConversation(clientId: string, payload: ChatSubagentPayload, childId: string): Promise<ChatSubagentResult> {
-        const key = `${payload.chatId}\n${payload.toolUseId}`;
-        if (payload.watch === false) {
-            const hold = this.childHolds.get(key);
-            hold?.clients.delete(clientId);
-            if (hold?.clients.size === 0) {
-                this.childHolds.delete(key);
+        const { chatId, toolUseId } = payload;
+        const opening = payload.watch === true ? this.childHolds.open({ clientId, parentId: chatId, toolUseId }) : null;
+
+        try {
+            return await this.readTaskChild(chatId, toolUseId, childId, (child) => {
+                const page = this.history(child.id, payload.cursor, payload.limit ?? 60);
+
+                if (opening !== null) {
+                    this.childHolds.acquire(opening, child.id);
+                }
+
+                return {
+                    items: page.items,
+                    history: page.history,
+                    pending: child.thread.pending(),
+                    // The closed set a result carries; the child's thread is that CLI's conversation.
+                    source: this.providers.get(child.info.provider).subagentSource ?? 'claude-transcript',
+                    context: { provider: child.info.provider, cwd: child.info.cwd, chatId: child.id },
+                    live: child.info.activeTurnId !== null
+                };
+            });
+        } finally {
+            if (opening !== null) {
+                this.childHolds.cancel(opening);
             }
         }
-        const child = await this.childChat(childId);
-        const page = this.history(childId, payload.cursor, payload.limit ?? 60);
-        if (payload.watch === true) {
-            const hold = this.childHolds.get(key) ?? { parentId: payload.chatId, toolUseId: payload.toolUseId, childId, clients: new Set<string>() };
-            hold.clients.add(clientId);
-            this.childHolds.set(key, hold);
-        }
-        return {
-            items: page.items,
-            history: page.history,
-            pending: child.thread.pending(),
-            // The closed set a result carries; the child's thread is that CLI's conversation.
-            source: this.providers.get(child.info.provider).subagentSource ?? 'claude-transcript',
-            context: { provider: child.info.provider, cwd: child.info.cwd, chatId: childId },
-            live: child.info.activeTurnId !== null
-        };
     }
 
     /*
@@ -1189,6 +1305,10 @@ export class ChatCore {
      * something that was found.
      */
     async subagent(clientId: string, payload: ChatSubagentPayload): Promise<ChatSubagentResult> {
+        if (payload.watch === false) {
+            this.childHolds.release(clientId, payload.chatId, payload.toolUseId);
+        }
+
         const childId = this.taskChildOf(payload.chatId, payload.toolUseId);
 
         if (childId !== null) {
@@ -1210,9 +1330,11 @@ export class ChatCore {
     }
 
     /*
-     * Stops a running subagent, through `stopNode` for a host task. The CLI that started its own subagent
-     * ends it with `stop_task` and the parent keeps working. Without such a process the row is only
-     * marked, and only while no turn runs, since stopping that turn is the composer's Stop.
+     * Stops a running subagent, through `stopNode` for a host task, on the agent that has the task now.
+     * With the `taskOf` hook a task this chat did not give is refused, since a fork copies the rows of
+     * its original. The CLI that started its own subagent ends it with `stop_task` and the parent keeps
+     * working. Without such a process the row is only marked, and only while no turn runs, since stopping
+     * that turn is the composer's Stop.
      */
     async stopSubagent(chatId: string, toolUseId: string, stopNode?: (nodeId: string, reason: string) => Promise<void>): Promise<void> {
         await this.loaded(chatId);
@@ -1228,11 +1350,27 @@ export class ChatCore {
         }
 
         if (row.origin === HOST_TASK_ORIGIN) {
-            if (row.childId === undefined || !stopNode) {
+            const task = this.taskOfRow(row);
+
+            if (this.hooks.taskOf && !task) {
+                throw new ChatError('task-not-found', 'This task no longer exists');
+            }
+
+            if (task && task.parentId !== chatId) {
+                throw new ChatError('task-of-other-chat', 'This chat did not give this task. Stop it in the chat that did');
+            }
+
+            if (task && task.status !== 'open') {
+                return;
+            }
+
+            const childId = task?.childId ?? row.childId;
+
+            if (childId === undefined || !stopNode) {
                 throw new ChatError('chat-unsupported', 'This task cannot be stopped from here; stop its node instead');
             }
 
-            await stopNode(row.childId, 'a person stopped it');
+            await stopNode(childId, 'a person stopped it');
 
             return;
         }
@@ -1263,7 +1401,7 @@ export class ChatCore {
         const childId = this.taskChildOf(chatId, toolUseId);
 
         if (childId !== null) {
-            return (await this.childChat(childId)).thread.list();
+            return this.readTaskChild(chatId, toolUseId, childId, (child) => child.thread.list());
         }
 
         return this.subagents.readAll(chatId, toolUseId);
@@ -1346,7 +1484,7 @@ export class ChatCore {
             return session.thread.find('turn', () => true) ?? null;
         }
 
-        const stored = await this.store?.read(chatId);
+        const stored = await this.trackRead(async () => this.store?.read(chatId));
 
         return stored?.items.findLast((item): item is ChatTurnItem => item.kind === 'turn') ?? null;
     }
@@ -1363,32 +1501,14 @@ export class ChatCore {
 
     /* A line from the host in a chat's thread, loading the chat when nobody has; nothing for a chat that is gone. */
     async addNote(chatId: string, level: 'info' | 'warning' | 'error', text: string, message?: ChatNoteMessage): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!(await this.hasStored(chatId))) {
-            return;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        this.chats.get(chatId)?.addNote(level, text, message);
+        const session = await this.loadStored(chatId);
+        session?.addNote(level, text, message);
     }
 
     /* The record of a request for a secret in a chat's thread, loading the chat when nobody has; nothing for a chat that is gone. */
     async addSecret(chatId: string, secret: Pick<ChatSecretItem, 'label' | 'outcome' | 'fields'>): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!(await this.hasStored(chatId))) {
-            return;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        this.chats.get(chatId)?.addSecret(secret);
+        const session = await this.loadStored(chatId);
+        session?.addSecret(secret);
     }
 
     /*
@@ -1396,17 +1516,9 @@ export class ChatCore {
      * there already, or when the id has no chat at all (a terminal), which never gets one made for it.
      */
     async deliverNote(chatId: string, delivery: NoteDelivery): Promise<boolean> {
-        await this.loaded(chatId);
+        const session = await this.loadStored(chatId);
 
-        if (!(await this.hasStored(chatId))) {
-            return false;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        return this.require(chatId).deliverNote(delivery);
+        return session?.deliverNote(delivery) ?? false;
     }
 
     /*
@@ -1457,7 +1569,17 @@ export class ChatCore {
         extras: ChatSendExtras,
         uploads: ChatAttachmentUpload[]
     ): Promise<{ queued: boolean; turnId: string }> {
-        const session = this.require(chatId);
+        const attachments = await this.saveUploads(chatId, uploads);
+
+        return this.require(chatId).sendInput(text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+    }
+
+    /*
+     * Writes the uploads of a message to files. The chat may leave memory meanwhile and is loaded again then, or be
+     * removed, so the caller asks for its session only after this.
+     */
+    private async saveUploads(chatId: string, uploads: ChatAttachmentUpload[]): Promise<ChatAttachment[]> {
+        this.require(chatId);
         const checked = ChatAttachmentUploadsSchema.safeParse(uploads);
 
         if (!checked.success) {
@@ -1466,41 +1588,43 @@ export class ChatCore {
 
         const attachments = await Promise.all(uploads.map((upload) => this.attachments.save(chatId, upload)));
 
-        return session.sendInput(text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+        if (this.unloadedInfo.has(chatId)) {
+            await this.create({ chatId });
+        }
+
+        return attachments;
     }
 
     async linkUi(payload: ChatUiLinkPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'resolving its UI links');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId) || !this.uiQueries) {
-            throw new ChatError('refused-query', 'Attach to the chat before resolving its UI links.');
-        }
-
-        return this.uiQueries.link(this.require(payload.chatId), payload);
+        return uiQueries.link(this.require(payload.chatId), payload);
     }
 
     async diffUi(payload: ChatUiDiffPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'reading its UI diffs');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId) || !this.uiQueries) {
-            throw new ChatError('refused-query', 'Attach to the chat before reading its UI diffs.');
-        }
-
-        return this.uiQueries.diff(this.require(payload.chatId), payload);
+        return uiQueries.diff(this.require(payload.chatId), payload);
     }
 
     async queryUi(payload: ChatUiQueryPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'reading its UI queries');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId)) {
-            throw new ChatError('refused-query', 'Attach to the chat before reading its UI queries.');
+        return uiQueries.query(this.require(payload.chatId), payload);
+    }
+
+    private async uiQueriesFor(chatId: string, clientId: string, doing: string): Promise<ChatUiQueries> {
+        await this.hooks.admitUi?.(chatId, clientId);
+
+        if (!this.attached.get(chatId)?.has(clientId)) {
+            throw new ChatError('refused-query', `Attach to the chat before ${doing}.`);
         }
 
         if (!this.uiQueries) {
             throw new ChatError('refused-query', 'This host does not provide UI query sources.');
         }
 
-        return this.uiQueries.query(this.require(payload.chatId), payload);
+        return this.uiQueries;
     }
 
     async choose(payload: ChatUiChoicePayload, clientId: string): Promise<{ queued: boolean; turnId: string }> {
@@ -1508,9 +1632,8 @@ export class ChatCore {
             throw new ChatError('refused-query', 'Attach to the chat before answering its UI.');
         }
 
-        const session = this.require(payload.chatId);
-        const queries = await this.uiQueries?.choiceValues(session, payload);
-        const result = session.choose(payload, queries);
+        const queries = await this.uiQueries?.choiceValues(this.require(payload.chatId), payload);
+        const result = this.require(payload.chatId).choose(payload, queries);
         await this.persisted(payload.chatId);
 
         return result;
@@ -1555,7 +1678,7 @@ export class ChatCore {
             return found;
         }
 
-        await this.visuals.list(chatId).catch(() => []);
+        await this.visuals.list(chatId).catch((e: unknown) => console.error(`The visuals of chat ${chatId} could not be read:`, errorText(e)));
 
         return this.visuals.attachment(chatId, id);
     }
@@ -1571,13 +1694,19 @@ export class ChatCore {
         return Promise.all(this.sidecars.map((sidecar) => sidecar.removeChat?.(chatId)));
     }
 
-    /* Writes the row of a task into the chat that gave it, when that chat is loaded; opening a chat lays every row down anyway. */
+    /*
+     * Writes the row of a task into the chat that gave it, when that chat is loaded; opening a chat lays every row down
+     * anyway. Whoever follows the task's conversation goes along to the agent that has it now.
+     */
     syncTaskRow(task: Task): void {
         const session = this.chats.get(task.parentId);
 
         if (session) {
             this.upsertTaskRow(session, task);
         }
+
+        const toolUseId = taskRowId(task.id);
+        this.childHolds.follow(toolUseId, (chatId) => this.taskChildOf(chatId, toolUseId));
     }
 
     private upsertTaskRow(session: ChatSession, task: Task): void {
@@ -1600,16 +1729,9 @@ export class ChatCore {
         extras: ChatSendExtras = {},
         uploads: ChatAttachmentUpload[] = []
     ): Promise<ChatQueuedMessage | null> {
-        const session = this.require(chatId);
-        const checked = ChatAttachmentUploadsSchema.safeParse(uploads);
+        const attachments = await this.saveUploads(chatId, uploads);
 
-        if (!checked.success) {
-            throw new ChatError('invalid-attachments', checked.error.issues[0]!.message);
-        }
-
-        const attachments = await Promise.all(uploads.map((upload) => this.attachments.save(chatId, upload)));
-
-        return session.editQueued(messageId, text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+        return this.require(chatId).editQueued(messageId, text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
     }
 
     unqueue(chatId: string, messageId: string): ChatQueuedMessage {
@@ -1622,14 +1744,38 @@ export class ChatCore {
         return message;
     }
 
+    /* Puts a queued message behind the one `after` names, or first; false when nothing waits under that id. */
+    moveQueued(chatId: string, messageId: string, after: string | null): boolean {
+        return this.require(chatId).moveQueued(messageId, after);
+    }
+
+    /*
+     * A person's own pause of the queue after the task that runs, or its end. With `seq` the end is refused once
+     * something else holds the queue than at that seq, so a late press never lifts a hold the person did not see. A seq
+     * the log did not reach was read before the chat was made again under its id.
+     */
+    stopQueue(chatId: string, stops: boolean, seq?: number): void {
+        const session = this.require(chatId);
+
+        if (!stops && seq !== undefined && (seq < (this.holds.get(chatId)?.seq ?? 0) || seq > (this.logs.get(chatId)?.seq ?? 0))) {
+            throw new ChatError('request-not-found', `What holds the queue of chat ${chatId} is not what it was at ${seq}`);
+        }
+
+        session.stopQueue(stops);
+    }
+
     sendNow(chatId: string, messageId: string): void {
         if (!this.require(chatId).sendNow(messageId)) {
             throw new ChatError('request-not-found', `No queued message ${messageId} in chat ${chatId}`);
         }
     }
 
-    skills(chatId: string): Promise<ChatSkill[]> {
+    async skills(chatId: string): Promise<ChatSkill[]> {
         const session = this.require(chatId);
+
+        if (!this.runsSkills(session.info.provider)) {
+            return [];
+        }
 
         return session.skills(() => this.skillIndex.list(session.info.provider, session.info.cwd, this.skillOptionsOf(session.info)));
     }
@@ -1638,8 +1784,12 @@ export class ChatCore {
      * What a CLI would run as a skill in a folder before any chat of it exists there, such as for a prompt saved to send later.
      * Without an account, the default one's.
      */
-    skillsIn(provider: AgentKind, cwd: string, account?: string): Promise<ChatSkill[]> {
-        return this.skillIndex.list(provider, cwd, this.skillOptionsOf({ provider, account }));
+    async skillsIn(provider: AgentKind, cwd: string, account?: string): Promise<ChatSkill[]> {
+        return this.runsSkills(provider) ? this.skillIndex.list(provider, cwd, this.skillOptionsOf({ provider, account })) : [];
+    }
+
+    private runsSkills(provider: AgentKind): boolean {
+        return this.providers.get(provider).capabilities.skills !== false;
     }
 
     /* Ends the chat's CLI and keeps its conversation; the next message resumes it in a process that reads its skills and plugins again. */
@@ -1673,6 +1823,7 @@ export class ChatCore {
 
         await this.hooks.clearing?.(chatId);
         const ended = session.clear(force);
+        this.childHolds.releaseParent(chatId);
         const hidden = this.clearedTasks.get(chatId) ?? new Set<string>();
 
         for (const task of this.hooks.taskRows?.(chatId) ?? []) {
@@ -1778,9 +1929,7 @@ export class ChatCore {
         try {
             return await running;
         } finally {
-            if (this.relocations.get(chatId) === tracked) {
-                this.relocations.delete(chatId);
-            }
+            this.relocations.delete(chatId);
         }
     }
 
@@ -1888,12 +2037,6 @@ export class ChatCore {
         this.hooks.forgotten?.(chatId);
         this.clearedTasks.delete(chatId);
 
-        for (const [key, hold] of this.childHolds) {
-            if (hold.parentId === chatId) {
-                this.childHolds.delete(key);
-            }
-        }
-
         await writing;
         await ended;
 
@@ -1907,11 +2050,12 @@ export class ChatCore {
 
     /*
      * Ends the CLI of a chat and keeps its thread. A chat nobody loaded has no CLI to end, and a host
-     * that must not resume its turn later says so through `endedAt`.
+     * that must not resume its turn later says so through `endedAt`. `keepResume` leaves a resume owed
+     * after a limit standing, for a host that puts the chat away and holds that work until it is back.
      */
-    async stop(chatId: string, reason: string): Promise<void> {
+    async stop(chatId: string, reason: string, options: { keepResume?: boolean } = {}): Promise<void> {
         await this.loaded(chatId);
-        this.chats.get(chatId)?.end(reason);
+        this.chats.get(chatId)?.end(reason, options);
     }
 
     /* The chats with a CLI process, for a process monitor. */
@@ -1959,10 +2103,10 @@ export class ChatCore {
     }
 
     /*
-     * Leaves a chat on disk alone once memory has no use for it. That holds when nobody reads it, no
-     * turn, request, hold or move is under way, its CLI holds no work, no resume is owed, and it holds
-     * no preamble that is asked again before it is said (`NoteDelivery.holds`). A CLI left idle ends
-     * with it, or every chat nobody reads would keep a process for good. Answers whether it left.
+     * Leaves a chat on disk alone once memory has no use for it: nobody reads it or follows the
+     * conversation of one of its tasks, nothing is under way or owed, its CLI holds no work, and it
+     * holds no preamble that is asked again before it is said (`NoteDelivery.holds`). A CLI left idle
+     * ends with it, or every chat nobody reads would keep a process for good. Answers whether it left.
      * The next create, attach or note loads it again from its record, as after a restart.
      */
     async unloadIdle(chatId: string): Promise<boolean> {
@@ -2002,6 +2146,7 @@ export class ChatCore {
             session !== undefined &&
             this.store !== null &&
             (this.attached.get(chatId)?.size ?? 0) === 0 &&
+            !this.childHolds.holdsParent(chatId) &&
             !this.creating.has(chatId) &&
             !this.relocations.has(chatId) &&
             session.relocatable &&
@@ -2012,7 +2157,7 @@ export class ChatCore {
     }
 
     private scheduleUnload(chatId: string): void {
-        if (this.unloadAfterMs === null || (this.attached.get(chatId)?.size ?? 0) > 0) {
+        if (this.closing || this.unloadAfterMs === null || (this.attached.get(chatId)?.size ?? 0) > 0) {
             return;
         }
 
@@ -2057,6 +2202,7 @@ export class ChatCore {
     /* Drops what the core keeps of a loaded chat beside its session, which a kill and an unload share. */
     private forgetLoaded(chatId: string): void {
         this.subagents.releaseChat(chatId);
+        this.childHolds.releaseParent(chatId);
         this.uiQueries?.forget(chatId);
         this.coalescers.get(chatId)?.dispose();
         this.coalescers.delete(chatId);
@@ -2072,6 +2218,7 @@ export class ChatCore {
         this.chats.delete(chatId);
         this.listChanges.delete(chatId);
         this.announced.delete(chatId);
+        this.holds.delete(chatId);
     }
 
     get(chatId: string): ChatSession | undefined {
@@ -2084,17 +2231,8 @@ export class ChatCore {
      * Throws when the CLI will not start, so whoever owes it tries again.
      */
     async resumeRun(chatId: string, turnId: string, attempt: number): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!this.chats.has(chatId)) {
-            if (!(await this.store?.has(chatId))) {
-                return;
-            }
-
-            await this.create({ chatId });
-        }
-
-        await this.chats.get(chatId)?.resume(turnId, attempt, (await this.hooks.resumeWords?.(chatId)) ?? DEFAULT_RESUME_WORDS);
+        const session = await this.loadStored(chatId);
+        await session?.resume(turnId, attempt, (await this.hooks.resumeWords?.(chatId)) ?? DEFAULT_RESUME_WORDS);
     }
 
     /*
@@ -2102,17 +2240,7 @@ export class ChatCore {
      * nobody has; a chat whose opener was stopped since that turn is left as it is.
      */
     async takeUpAfterLimit(chatId: string, turnId: string): Promise<OutboxOutcome> {
-        await this.loaded(chatId);
-
-        if (!this.chats.has(chatId)) {
-            if (!(await this.store?.has(chatId))) {
-                return;
-            }
-
-            await this.create({ chatId });
-        }
-
-        const session = this.chats.get(chatId);
+        const session = await this.loadStored(chatId);
 
         if (!session) {
             return;
@@ -2156,6 +2284,10 @@ export class ChatCore {
         await this.takeUpCarried();
 
         for (const chatId of await this.store.list()) {
+            if (this.closing) {
+                return;
+            }
+
             if (this.chats.has(chatId) || this.creating.has(chatId)) {
                 continue;
             }
@@ -2165,7 +2297,17 @@ export class ChatCore {
                 continue;
             }
 
-            const record = await this.store.read(chatId).catch(() => null);
+            // The host may have gone down during that check, and a shutdown that is done waits for no read.
+            if (this.closing) {
+                return;
+            }
+
+            const record = await this.trackRead(async () => (await this.store?.read(chatId)) ?? null).catch((e: unknown) => {
+                console.error(`The record of chat ${chatId} could not be read:`, errorText(e));
+
+                return null;
+            });
+
             const unowed = record?.info.resumeAt !== undefined && this.limitResume?.owed(chatId) === false;
             // Commands that ran in the background went down with the host, which the chat tells its agent once loaded.
             const lostCommands = (record?.info.background?.length ?? 0) > 0;
@@ -2180,6 +2322,10 @@ export class ChatCore {
     /* Loads every chat whose CLI an earlier process left with the `runner`, so what it says is heard again. */
     async takeUpCarried(): Promise<void> {
         for (const chatId of this.runner?.carriedChats() ?? []) {
+            if (this.closing) {
+                return;
+            }
+
             if (this.creating.has(chatId) || this.chats.has(chatId)) {
                 continue;
             }
@@ -2199,11 +2345,23 @@ export class ChatCore {
     }
 
     /*
+     * Refuses every chat that is not loaded from here on, for good. `shutdown` begins with it; a host that has
+     * something to finish before that calls it first.
+     */
+    stopLoading(): void {
+        this.closing = true;
+        this.childHolds.releaseAll();
+    }
+
+    /*
      * Writes every thread and ends every CLI, waiting for them as long as the grace of a SIGKILL. A
      * turn that was running is taken up after the restart, never finished by a CLI nobody hears; one whose
      * CLI the `runner` keeps goes on.
+     * A read of a record is waited for, whoever asked for it. Of a chat that is loading nothing else is,
+     * never a callback of the host, which may itself wait for this.
      */
     async shutdown(): Promise<void> {
+        this.stopLoading();
         const handOver = this.runner?.handsOver() === true;
 
         for (const session of this.chats.values()) {
@@ -2219,6 +2377,7 @@ export class ChatCore {
         // A thread that cannot be written still ends its CLI, whose process group would otherwise outlive the host.
         const written = await Promise.allSettled([...this.chats.keys()].map((chatId) => this.persistNow(chatId, true)));
         await Promise.allSettled([...this.chats.values()].map((session) => session.dispose()));
+        await Promise.allSettled(this.reading);
         const failed = written.find((result) => result.status === 'rejected');
 
         if (failed) {
@@ -2273,6 +2432,21 @@ export class ChatCore {
     /* Waits for a create of this chat that is under way, whatever came of it. */
     async loaded(chatId: string): Promise<void> {
         await this.creating.get(chatId)?.catch(() => undefined);
+    }
+
+    /* The chat, taken from its record when nobody has it loaded; null for an id without one, such as a terminal's. */
+    private async loadStored(chatId: string): Promise<ChatSession | null> {
+        await this.loaded(chatId);
+
+        if (!(await this.hasStored(chatId))) {
+            return null;
+        }
+
+        if (!this.chats.has(chatId)) {
+            await this.create({ chatId });
+        }
+
+        return this.require(chatId);
     }
 
     require(chatId: string): ChatSession {
@@ -2352,6 +2526,7 @@ export class ChatCore {
             const at = { seq: log.seq, resetSeq: log.resetSeq };
             this.sizes.set(chatId, await this.store.write(chatId, info, items, at, session.preambles, extras, uiAccess, historyOwed));
             this.unlogged.set(chatId, unlogged);
+            session.thread.keepStored(items, compactItems(items).items);
 
             // A chat killed while the write was out has no log left to fold.
             if (this.logs.get(chatId) === log && folds) {
@@ -2408,6 +2583,14 @@ export class ChatCore {
         const seq = this.logs.get(chatId)?.append(event, Date.now());
         const payload = seq === undefined ? { chatId, event } : { chatId, event, seq };
 
+        if (seq !== undefined && (event.type === 'info' || event.type === 'reset')) {
+            const held = holdKey(event.info);
+
+            if (this.holds.get(chatId)?.held !== held) {
+                this.holds.set(chatId, { held, seq });
+            }
+        }
+
         for (const sink of this.observers) {
             sink({ event: 'chat.event', payload });
         }
@@ -2415,13 +2598,7 @@ export class ChatCore {
         this.hooks.broadcasted?.(chatId, event);
 
         if (event.type !== 'delta') {
-            for (const hold of this.childHolds.values()) {
-                if (hold.childId === chatId) {
-                    for (const clientId of hold.clients) {
-                        this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId: hold.parentId, toolUseId: hold.toolUseId } });
-                    }
-                }
-            }
+            this.childHolds.changed(chatId);
         }
 
         for (const clientId of this.attached.get(chatId) ?? []) {
@@ -2451,19 +2628,23 @@ export class ChatCore {
      * rest on connect.
      */
     private announceStatus(chatId: string, info: ChatInfo): void {
-        // A limit, the resume owed after it and subagents still at work are what a header shows of an idle chat, so they count as a change too,
-        // and so do the subagents a list names under a chat, whatever that chat does itself, and so does a request opening or settling while the chat already waits on another, a goal set, moving on or gone,
-        // and a command or monitor starting or ending, which an idle chat's row marks.
+        // An idle chat still shows its limit, failure, resume, subagents, commands, goal and queue, so the status alone misses a change. The request
+        // ids are here because a second request may open or settle while the chat stays at `needs-you`.
         const said = JSON.stringify([
             info.status,
             info.limit ?? null,
+            info.failure ?? null,
             info.resumeAt ?? null,
             info.resumeAtReset ?? null,
             info.delegating ?? false,
             info.subagents ?? [],
             info.background?.map((task) => task.id) ?? [],
             info.requests?.map((request) => request.requestId) ?? [],
-            info.goal === undefined ? null : [info.goal.status, info.goal.objective]
+            info.goal === undefined ? null : [info.goal.status, info.goal.objective],
+            // A turn ends before its question or its error holds the queue, so without these nobody else hears of the hold.
+            ...holdOf(info),
+            info.queueHeld ?? null,
+            info.queue ?? []
         ]);
 
         if (this.announced.get(chatId) === said) {
@@ -2550,7 +2731,7 @@ function limitHooks(hooks: NonNullable<ChatCoreOptions['limitResume']>, chatId: 
     };
 }
 
-/* The running turn of a stored chat, when it may be resumed and the resume is now owed; null otherwise. */
+/* The turn a stored chat was in when the host went down; null when none was running. */
 function interruptedTurn(record: { info: ChatInfo; items: ChatItem[] }): Extract<ChatItem, { kind: 'turn' }> | null {
     const turnId = record.info.activeTurnId;
     const turn = turnId === null ? undefined : record.items.find((item) => item.id === turnId);

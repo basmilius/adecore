@@ -1,7 +1,9 @@
 import type { ChatUiLinkReading, ChatUiQueryState } from '@adecore/agent-contracts';
 import { uiInputValues, UI_HOST_LIMITS, type UiBlock, UiState } from '@adecore/intelligent-ui';
 import { uiLinkTargets, type UiLinkTarget } from '@adecore/intelligent-ui/links';
+import { messageOf } from '@adecore/ui';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import type { UiRenderContext } from './render-context';
 
@@ -13,6 +15,9 @@ interface LinkState {
 // Inputs that change in a run, such as a dragged slider, check their links once the run rested.
 const LINK_SETTLE_MS = 300;
 
+// A link the host has not answered for, or whose check failed: without a code the page would say it lies outside the project.
+const UNCHECKED_LINK: ChatUiLinkReading = { state: 'plain', code: 'link-unchecked' };
+
 export function useUiLinks(
     block: UiBlock,
     state: UiState,
@@ -23,7 +28,8 @@ export function useUiLinks(
     const [checked, setChecked] = useState<Record<string, LinkState>>({});
     // What each node was last checked as, so a change of input checks only the targets it moved.
     const asked = useRef(new Map<string, string>());
-    const host = useChatHost().intelligentUi;
+    const { intelligentUi: host, notify } = useChatHost();
+    const { t } = useTranslation('agent-chat');
     const values = uiInputValues(block, state);
     const scope = state.scope();
 
@@ -63,12 +69,9 @@ export function useUiLinks(
                 .slice(0, UI_HOST_LIMITS.links)
                 .filter(([nodeId, target]) => asked.current.get(nodeId) !== JSON.stringify(target));
 
-            for (const [nodeId, target] of moved) {
-                const record = (reading: ChatUiLinkReading) => {
-                    asked.current.set(nodeId, JSON.stringify(target));
-                    setChecked((previous) => ({ ...previous, [nodeId]: { target: JSON.stringify(target), reading } }));
-                };
+            let failed = false;
 
+            for (const [nodeId, target] of moved) {
                 try {
                     const reading = await link(context.scopeId, {
                         chatId: context.chatId,
@@ -84,19 +87,25 @@ export function useUiLinks(
                         return;
                     }
 
-                    record(reading);
+                    asked.current.set(nodeId, JSON.stringify(target));
+                    setChecked((previous) => ({ ...previous, [nodeId]: { target: JSON.stringify(target), reading } }));
                 } catch {
                     if (stopped) {
                         return;
                     }
 
-                    record({ state: 'plain' });
+                    failed = true;
                 }
+            }
+
+            // A failed check says nothing about its link. The link stays unasked, and nothing else would ask again in a block that stands still.
+            if (failed) {
+                timer = setTimeout(() => void validate(), UI_HOST_LIMITS.refreshMilliseconds);
             }
         };
 
         // The first check runs at once; a later one waits until the inputs rested.
-        const timer = setTimeout(() => void validate(), asked.current.size === 0 ? 0 : LINK_SETTLE_MS);
+        let timer = setTimeout(() => void validate(), asked.current.size === 0 ? 0 : LINK_SETTLE_MS);
 
         return () => {
             stopped = true;
@@ -110,7 +119,7 @@ export function useUiLinks(
         const id = idOf(target);
 
         if (id === undefined) {
-            return { state: 'plain' };
+            return UNCHECKED_LINK;
         }
 
         if (checked[id]?.target === JSON.stringify(target)) {
@@ -125,11 +134,11 @@ export function useUiLinks(
             );
 
             if (JSON.stringify(queryValues) === JSON.stringify(firstQueries)) {
-                return frozen.links?.[id] ?? { state: 'plain' };
+                return frozen.links?.[id] ?? UNCHECKED_LINK;
             }
         }
 
-        return { state: 'plain' };
+        return UNCHECKED_LINK;
     };
 
     const open = (target: UiLinkTarget) => {
@@ -155,9 +164,7 @@ export function useUiLinks(
                     host?.openLink?.(context.scopeId, reading);
                 }
             })
-            .catch(() => {
-                setChecked((previous) => ({ ...previous, [nodeId]: { target: JSON.stringify(target), reading: { state: 'plain' } } }));
-            });
+            .catch((error: unknown) => notify({ kind: 'error', title: t('blocks.openFailed'), description: messageOf(error) }));
     };
 
     const hostOpenUrl = host?.openUrl;

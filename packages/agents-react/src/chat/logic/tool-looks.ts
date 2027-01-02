@@ -1,10 +1,12 @@
-import type { ChatToolItem } from '@adecore/agent-contracts';
+import { clipText, type ChatThinkingItem, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import type { ToolLook, ToolLookMatch } from '../../host/host';
+import type { ToolLook, ToolLookMatch, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
-import { toolResultText } from './tools';
+import { answeredWell, toolResultText } from './tools';
 
-const FOLD_LENGTH = 40;
+// A folded value keeps this many characters of what it says.
+export const FOLD_LENGTH = 40;
+
 // An ACP agent titles a call of an MCP tool with the server and the tool, each agent with a separator of its own.
 const TITLE_SEPARATORS = ['__', '_', '-'];
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -23,8 +25,9 @@ interface McpCall {
 /* A call of a look's MCP server read as a tool of its own. */
 interface ToolLookRun extends LookRun {
     readonly look: ToolLook;
-    readonly match: ToolLookMatch;
     readonly call: McpCall;
+    /* The tasks the host says the call opened; empty for a call that keeps its line. */
+    readonly openedTasks: readonly string[];
 }
 
 const caches = new WeakMap<readonly ToolLook[], WeakMap<ChatToolItem, ToolLookRun | null>>();
@@ -110,7 +113,7 @@ export function mcpCallOf(item: Pick<ChatToolItem, 'name' | 'input' | 'output'>,
 function folded(text: string): string {
     const line = text.replace(/\s+/g, ' ');
 
-    return line.length > FOLD_LENGTH ? `${line.slice(0, FOLD_LENGTH)}…` : line;
+    return line.length > FOLD_LENGTH ? `${clipText(line, FOLD_LENGTH)}…` : line;
 }
 
 function scalarText(value: unknown): string | null {
@@ -152,6 +155,18 @@ function detailOf(match: ToolLookMatch, input: Readonly<Record<string, unknown>>
     return { detail, words };
 }
 
+/*
+ * An answer that is cut off may leave out a task or a warning, and the host gets the text of an answer without the
+ * envelope that says how it ended, so it is asked about neither.
+ */
+function openedTasksOf(item: ChatToolItem, look: ToolLook, call: McpCall): readonly string[] {
+    if (item.state !== 'done' || item.outputRef !== undefined || item.outcomeUnknown === true || !answeredWell(item.output)) {
+        return [];
+    }
+
+    return look.openedTasks?.({ tool: call.tool, input: call.input, state: item.state, output: call.output }) ?? [];
+}
+
 function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | null {
     const call = mcpCallOf(
         item,
@@ -166,9 +181,10 @@ function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | nul
 
     return {
         look,
-        match,
         call,
+        openedTasks: openedTasksOf(item, look, call),
         label: match.label,
+        leadEnd: match.lead?.length ?? 0,
         group: match.group,
         ...detailOf(match, call.input),
         code: [],
@@ -202,4 +218,46 @@ export function matchToolLook(item: ChatToolItem, looks: readonly ToolLook[] | u
     cache.set(item, run);
 
     return run;
+}
+
+// The cards whose `takes` threw, so one that throws on every call is logged once.
+const failedCards = new WeakSet<ToolRunCard>();
+
+/* `takes` is the host's code and runs while the rows are derived, where no boundary catches it. */
+function takesCall(card: ToolRunCard, tool: string): boolean {
+    try {
+        return card.takes(tool);
+    } catch (error) {
+        if (!failedCards.has(card)) {
+            failedCards.add(card);
+            console.error(`The card of a run failed to say whether it takes ${tool}:`, error);
+        }
+
+        return false;
+    }
+}
+
+/* The card that draws a call as part of a run, or null for a call that is a line of its own. */
+export function runCardOf(item: ChatToolItem, looks: readonly ToolLook[] | undefined): ToolRunCard | null {
+    const run = matchToolLook(item, looks);
+    const card = run?.look.runCard;
+
+    return run === null || card === undefined || !takesCall(card, run.call.tool) ? null : card;
+}
+
+function stepOf(item: ChatToolItem | ChatThinkingItem, looks: readonly ToolLook[] | undefined): ToolRunStep | null {
+    if (item.kind === 'thinking') {
+        return { kind: 'thought', id: item.id, text: item.text, createdAt: item.createdAt };
+    }
+
+    const call = matchToolLook(item, looks)?.call;
+
+    return call === undefined
+        ? null
+        : { kind: 'call', id: item.id, tool: call.tool, input: call.input, state: item.state, output: call.output, createdAt: item.createdAt };
+}
+
+/* What the card of a run gets for the items of that run. */
+export function cardStepsOf(items: ReadonlyArray<ChatToolItem | ChatThinkingItem>, looks: readonly ToolLook[] | undefined): ToolRunStep[] {
+    return items.map((item) => stepOf(item, looks)).filter((step) => step !== null);
 }

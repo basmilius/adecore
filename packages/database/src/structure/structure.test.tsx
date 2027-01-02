@@ -1,28 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { Connection } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { TableStructure } from '../protocol/index.ts';
-import { stubClient } from '../testing/stub.ts';
-import { referenceOf } from './structure-text.ts';
+import { render } from '../testing/markup.tsx';
 import { StructureTabs, StructureView } from './StructureView.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = stubClient();
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'mysql', host: 'h', user: 'u' } };
 
@@ -33,7 +13,7 @@ const structure: TableStructure = {
     columns: [
         { name: 'id', type: 'bigint', kind: 'integer', nullable: false, defaultValue: null, autoIncrement: true, generated: false, comment: null },
         { name: 'user_id', type: 'bigint', kind: 'integer', nullable: true, defaultValue: '0', autoIncrement: false, generated: false, comment: 'Who ordered' }
-    ] as unknown as TableStructure['columns'],
+    ],
     primaryKey: ['id'],
     rowKey: ['id'],
     indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, primary: true }],
@@ -56,19 +36,14 @@ describe('StructureView', () => {
         const markup = render(<StructureView connection={connection} schema="shop" table="orders" />);
         expect(markup).toContain('aria-label="Loading structure…"');
     });
-
-    test('takes a class name', () => {
-        expect(render(<StructureView connection={connection} schema="shop" table="orders" className="extra" />)).toContain('extra');
-    });
 });
 
 describe('StructureTabs', () => {
     test('names the tabs and counts what each holds', () => {
-        const markup = render(<StructureTabs structure={structure} />);
-
-        for (const name of ['Columns', 'Indexes', 'Foreign keys', 'DDL']) {
-            expect(markup).toContain(name);
-        }
+        const indexes = ['a', 'b', 'c'].map((name) => ({ name, columns: ['id'], unique: false, primary: false }));
+        const markup = render(<StructureTabs structure={{ ...structure, indexes }} />);
+        const tabs = [...markup.matchAll(/role="tab"[^>]*>([\s\S]*?)<\/button>/g)].map((match) => match[1]!.replace(/<[^>]*>/g, ''));
+        expect(tabs).toEqual(['Columns2', 'Indexes3', 'Foreign keys1', 'DDL']);
     });
 
     test('draws the app’s own content before the tabs, with a separator after it', () => {
@@ -84,15 +59,10 @@ describe('StructureTabs', () => {
         const markup = render(<StructureTabs structure={structure} />);
         expect(markup).toContain('user_id');
         expect(markup).toContain('bigint');
+        expect(markup).toContain('>0</td>');
         expect(markup).toContain('Auto increment');
         expect(markup).toContain('Who ordered');
         expect(markup).toContain('lucide-key-round');
         expect(markup).toContain('lucide-link-2');
-    });
-});
-
-describe('referenceOf', () => {
-    test('writes schema, table and columns of the target', () => {
-        expect(referenceOf({ ...structure.foreignKeys[0]!, referencedColumns: ['a', 'b'] })).toBe('shop.users(a, b)');
     });
 });

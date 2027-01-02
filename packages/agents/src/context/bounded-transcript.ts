@@ -25,10 +25,6 @@ const MARKER_BYTES = 96;
 const MIN_TURN_BYTES = 1024;
 const SEPARATOR = '\n\n';
 
-function byteLength(text: string): number {
-    return Buffer.byteLength(text, 'utf8');
-}
-
 interface RenderedTurn {
     readonly items: readonly ChatItem[];
     readonly text: string;
@@ -97,7 +93,7 @@ function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget:
 
     const keep = (index: number, text: string): void => {
         kept.set(index, text);
-        room -= byteLength(text) + SEPARATOR.length;
+        room -= Buffer.byteLength(text) + SEPARATOR.length;
     };
 
     // A step kept out of order may have a gap behind it, which takes a line of its own.
@@ -110,18 +106,18 @@ function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget:
         let share = Math.min(requestBudget, Math.floor(room * STEP_SHARE));
         const text = shortened(steps[request].text, steered.length === 0 ? share : Math.floor(share * STEP_SHARE));
         keep(request, text);
-        share -= byteLength(text);
+        share -= Buffer.byteLength(text);
 
         for (const index of steered.toReversed()) {
             const most = Math.floor(share * STEP_SHARE);
 
-            if (byteLength(steps[index].text) > most && most < 2 * MARKER_BYTES) {
+            if (Buffer.byteLength(steps[index].text) > most && most < 2 * MARKER_BYTES) {
                 continue;
             }
 
             const said = shortened(steps[index].text, most);
             keepApart(index, said);
-            share -= byteLength(said) + MARKER_BYTES + 2 * SEPARATOR.length;
+            share -= Buffer.byteLength(said) + MARKER_BYTES + 2 * SEPARATOR.length;
         }
     }
 
@@ -136,7 +132,7 @@ function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget:
 
         const { text } = steps[i];
 
-        if (byteLength(text) + SEPARATOR.length <= room) {
+        if (Buffer.byteLength(text) + SEPARATOR.length <= room) {
             keep(i, text);
 
             continue;
@@ -195,7 +191,7 @@ export function boundedTranscript(items: readonly ChatItem[], budget: number): B
     const turns = turnsOf(items);
     const complete = turns.map((turn) => turn.text).join(SEPARATOR);
 
-    if (byteLength(complete) <= budget) {
+    if (Buffer.byteLength(complete) <= budget) {
         return { text: complete, turns: turns.length, all: true, extent: 'all of it' };
     }
 
@@ -203,7 +199,7 @@ export function boundedTranscript(items: readonly ChatItem[], budget: number): B
     const first = turns.findIndex((turn) => turn.items.some((item) => item.kind === 'user'));
     const request = turns[first]?.items.find((item) => item.kind === 'user');
     const opening = request === undefined ? '' : shortened(renderTranscript([request]), requestBudget);
-    const openingBytes = byteLength(opening) + SEPARATOR.length;
+    const openingBytes = Buffer.byteLength(opening) + SEPARATOR.length;
     const kept: string[] = [];
     let used = MARKER_BYTES + SEPARATOR.length;
     let cut = 0;
@@ -212,7 +208,7 @@ export function boundedTranscript(items: readonly ChatItem[], budget: number): B
         // The first request needs no place of its own once its turn is in.
         const room = budget - used - (i > first ? openingBytes : 0);
         const { items: steps, text } = turns[i];
-        const whole = byteLength(text) + SEPARATOR.length <= room;
+        const whole = Buffer.byteLength(text) + SEPARATOR.length <= room;
 
         if (!whole && kept.length > 0 && room < MIN_TURN_BYTES) {
             break;
@@ -220,7 +216,7 @@ export function boundedTranscript(items: readonly ChatItem[], budget: number): B
 
         const shown = whole ? text : shortenedTurn(steps, room - SEPARATOR.length, requestBudget);
         kept.unshift(shown);
-        used += byteLength(shown) + SEPARATOR.length;
+        used += Buffer.byteLength(shown) + SEPARATOR.length;
         cut += whole ? 0 : 1;
     }
 

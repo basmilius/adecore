@@ -80,7 +80,7 @@ export function bandLayout(count: number, groupKeys: readonly string[] | null, r
     return { bucket, width, lefts, groups, gap: groupGap };
 }
 
-export interface Column {
+interface Column {
     readonly x: number;
     readonly width: number;
 }
@@ -91,10 +91,6 @@ export interface Column {
  * the columns of a bucket take together instead, at most the bucket.
  */
 export function columnsIn(left: number, bucket: number, count: number, widthOf?: (bucket: number) => number): Column[] {
-    if (count <= 0) {
-        return [];
-    }
-
     const room =
         widthOf !== undefined ? Math.min(bucket, widthOf(bucket)) : Math.min(bucket - Math.max(1, bucket * (1 - COLUMN_SHARE)), MAX_COLUMN * count + count - 1);
 

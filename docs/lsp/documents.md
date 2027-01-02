@@ -63,6 +63,6 @@ A document opens with the LSP id of its language, and the names a client uses fo
 import { documentLanguageId, lspLanguageId, lspLanguageIdOf } from '@adecore/lsp';
 
 lspLanguageId('tsx'); // 'typescriptreact'
-lspLanguageIdOf('zig'); // null
+lspLanguageIdOf('kotlin'); // null
 documentLanguageId('json', 'tsconfig.json'); // 'jsonc'
 ```

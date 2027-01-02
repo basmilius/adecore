@@ -1,32 +1,18 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
+import { describe, expect, test } from 'bun:test';
 import type { EditorNotification } from './host-types.ts';
 import type { Place } from './navigation-history.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
+import { at, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const bus = 'file:///work/app/src/bus.ts';
-
-function at(line: number, character = 0) {
-    return { line, character };
-}
 
 function range(line: number) {
     return { start: at(line), end: at(line, 5) };
 }
 
 const BOTH = ['textDocument/documentSymbol', 'workspace/symbol'];
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
 
 async function setup(methods: readonly string[] = BOTH) {
     const service = new FakeLanguageService();
@@ -44,13 +30,13 @@ async function setup(methods: readonly string[] = BOTH) {
 
     const notices: EditorNotification[] = [];
     const visits: Place[] = [];
-    const project = new ProjectLanguage(service, { notify: (notice) => notices.push(notice), openPlace: (place) => visits.push(place) });
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'const DEFAULT = 1;\n\nfunction score() {}\n', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { project, editor, language } = await mountLanguage(service, {
+        text: 'const DEFAULT = 1;\n\nfunction score() {}\n',
+        uri,
+        host: { notify: (notice) => notices.push(notice), openPlace: (place) => visits.push(place) }
+    });
 
-    return { editor, language, project, notices, visits };
+    return { editor, language, project, notices, service, visits };
 }
 
 describe('go to symbol', () => {
@@ -100,6 +86,24 @@ describe('go to symbol', () => {
         const { language } = await setup(['textDocument/documentSymbol']);
 
         expect(await language.symbolPicker.search('Bus', new AbortController().signal)).toEqual([]);
+    });
+
+    test('says so when a search of the project fails, and stays quiet about a canceled one', async () => {
+        const { language, notices, service } = await setup();
+
+        service.respond('workspace/symbol', () => {
+            throw new Error('Connection closed');
+        });
+
+        const canceled = new AbortController();
+        const dropped = language.symbolPicker.search('Bus', canceled.signal);
+        canceled.abort();
+
+        await expect(dropped).rejects.toThrow();
+        expect(notices).toEqual([]);
+
+        await expect(language.symbolPicker.search('Bus', new AbortController().signal)).rejects.toThrow('Connection closed');
+        expect(notices).toMatchObject([{ kind: 'error', title: expect.stringContaining('Connection closed') }]);
     });
 
     test('says so when no server knows the symbols', async () => {

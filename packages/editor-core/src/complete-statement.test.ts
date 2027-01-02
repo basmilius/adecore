@@ -44,6 +44,63 @@ describe('Complete Current Statement', () => {
         complete('if (a) {|', 'if (a) {\n    |\n}');
     });
 
+    it('opens a block after for await', () => {
+        complete('for await (const a of b|', 'for await (const a of b) {\n    |\n}');
+        complete('for await (const a of b)|', 'for await (const a of b) {\n    |\n}');
+        complete('for await|', 'for await (|) {\n}');
+    });
+
+    it('counts only the parentheses of the code in a condition', () => {
+        complete('if (a === ")"|', 'if (a === ")") {\n    |\n}');
+        complete('if (a === ")")|', 'if (a === ")") {\n    |\n}');
+        complete('if (a === ":(")|', 'if (a === ":(") {\n    |\n}');
+        complete('if (/[(]/.test(a)|', 'if (/[(]/.test(a)) {\n    |\n}');
+        complete('if (a) b = ")|', 'if (a) b = ")";|');
+    });
+
+    it.each(['if x > 0', 'if let Some(y) = x', 'while x', 'for i in 0..3', 'match x', 'loop', 'unsafe', 'if v.iter().any(|y| { y > 0 })'])(
+        'opens a block after %s in Rust',
+        (header) => {
+            const model = new DocumentModel(header);
+            model.setSelections([{ anchor: header.length, head: header.length }]);
+            model.execute('completeCurrentStatement', { language: 'rust' });
+
+            expect(model.getText()).toBe(`${header} {\n    \n}`);
+            expect(model.getPrimary().head).toBe(header.length + 7);
+        }
+    );
+
+    it('closes the brackets of a Rust header, and leaves a header that goes on or has its block', () => {
+        const options = { language: 'rust' };
+        complete('if foo(x|', 'if foo(x) {\n    |\n}', options);
+        complete(
+            'fn a() {\n    if x {\n        b();\n    } else if y|\n}',
+            'fn a() {\n    if x {\n        b();\n    } else if y {\n        |\n    }\n}',
+            options
+        );
+        complete('if|', 'if | {\n}', options);
+        complete('if x &&|', 'if x &&\n    |', options);
+        complete('if x { foo(y|', 'if x { foo(y);|', options);
+        complete('match x { _ => 1 }.min(2)|', 'match x { _ => 1 }.min(2);|', options);
+    });
+
+    it('ends a Rust statement that starts with a name other languages keep for a header', () => {
+        complete('switch.toggle()|', 'switch.toggle();|', { language: 'rust' });
+        complete('with = 3|', 'with = 3;|', { language: 'rust' });
+    });
+
+    it('opens a block after the headers only one language has', () => {
+        complete('lock (a|', 'lock (a) {\n    |\n}', { language: 'csharp' });
+        complete('using (var a = b)|', 'using (var a = b) {\n    |\n}', { language: 'csharp' });
+        complete('using var a = b|', 'using var a = b;|', { language: 'csharp' });
+        complete('synchronized (a)|', 'synchronized (a) {\n    |\n}', { language: 'java' });
+        complete('try (var a = b)|', 'try (var a = b) {\n    |\n}', { language: 'java' });
+        complete('try|', 'try {\n    |\n}', { language: 'java' });
+        complete('if constexpr (a)|', 'if constexpr (a) {\n    |\n}', { language: 'cpp' });
+        complete('await for (final a in b)|', 'await for (final a in b) {\n    |\n}', { language: 'dart' });
+        complete('lock(a)|', 'lock(a);|');
+    });
+
     it('adds a block to a keyword on its own, also after a closer', () => {
         complete('if (a) {\n    b();\n} else|', 'if (a) {\n    b();\n} else {\n    |\n}');
         complete('try|', 'try {\n    |\n}');

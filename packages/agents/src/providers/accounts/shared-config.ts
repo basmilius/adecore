@@ -99,10 +99,9 @@ export async function applySharedConfig(
 }
 
 /* Removes the links `applySharedConfig` made, and only those; a real file, another link and the copied settings stay. */
-export async function removeSharedConfig(from: string, into: string, share: ProviderShare): Promise<string[]> {
+export async function removeSharedConfig(from: string, into: string, share: ProviderShare): Promise<void> {
     const shared = resolve(from);
     const own = resolve(into);
-    const removed: string[] = [];
 
     for (const name of share.links) {
         const link = join(own, name);
@@ -110,9 +109,6 @@ export async function removeSharedConfig(from: string, into: string, share: Prov
 
         if (found.kind === 'link' && resolve(own, found.target) === join(shared, name)) {
             await unlink(link);
-            removed.push(name);
         }
     }
-
-    return removed;
 }

@@ -9,7 +9,7 @@ import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
-function counting(delay = 100) {
+function counting() {
     const signals: AbortSignal[] = [];
     const timers = new ManualTimers();
 
@@ -17,7 +17,7 @@ function counting(delay = 100) {
         async (signal) => {
             signals.push(signal);
         },
-        delay,
+        100,
         timers
     );
 

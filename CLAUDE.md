@@ -4,10 +4,11 @@ The packages that agentic development environments share: Electron desktop apps 
 
 ## Who uses it
 
-- Ruimte, `../ruimte` (`/Users/bas/Development/Projects/ruimte`, public). The UI is in `apps/client/src` and `packages/agents-react/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its root `CLAUDE.md` holds its design rules.
-- AfterMotion, `../aftermotion` (`/Users/bas/Development/Projects/aftermotion`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`.
-- Solvidi Command Center, `../../Axilium/Solvidi/command-center` (`/Users/bas/Development/Axilium/Solvidi/command-center`, private, `solvidi/command-center`). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its issues carry the `Command Center` label.
+- Ruimte, `../ruimte` (`/Users/bas/Development/Projects/ruimte`, public). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its root `CLAUDE.md` holds its design rules.
 - Zegel, `../zegel` (`/Users/bas/Development/Projects/zegel`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src`. Its issues carry the `Zegel` label, and its stand-ins for what it asked for live in `apps/client/src/pending`.
+- House Studio, `../homey-3d-dashboard` (`/Users/bas/Development/Projects/homey-3d-dashboard`, private, `basmilius/3d-home`). The app is `apps/designer`: the UI is in `src/client`, the shell in `src/main` and `src/shared`, the agents in `src/agents`. `apps/web/src` and `tools/house-lab/src` in the same repository use `ui` too. Its issues carry the `House Studio` label.
+- Meteocons Studio, `../meteocons` (`/Users/bas/Development/Projects/meteocons`, public). The UI and the agents are in `packages/studio/src`, the shell in `packages/studio-desktop/src`. Its issues carry the `Meteocons Studio` label.
+- Observatory, `../observatory` (`/Users/bas/Development/Projects/observatory`, private). The UI is in `apps/dashboard/src`, on `ui`, `charts` and `editor`. Its issues carry the `Observatory` label.
 
 Each depends on the npm release and swaps in this checkout with `bun link` (run in the package's folder) during a change. They read `src` through the `source` export condition, so none needs a build.
 
@@ -15,7 +16,21 @@ An issue from an app has three sections: `## Problem` (what is missing or wrong,
 
 ## Changing the public API
 
-- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app: `grep -rn "<Name\b" ../ruimte/apps/client/src ../ruimte/packages/agents-react/src ../aftermotion/apps/client/src ../../Axilium/Solvidi/command-center/apps/client/src ../zegel/apps/client/src` for `ui`, and `grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src ../aftermotion/apps/desktop/src ../aftermotion/packages/desktop-bridge/src ../../Axilium/Solvidi/command-center/apps/desktop/src ../../Axilium/Solvidi/command-center/packages/desktop-bridge/src ../zegel/apps/desktop/src` for `shell`.
+- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app. For `ui`, `charts` and the other packages of the page:
+
+    ```sh
+    grep -rn "<Name\b" ../ruimte/apps/client/src ../zegel/apps/client/src ../observatory/apps/dashboard/src \
+        ../homey-3d-dashboard/apps/designer/src ../homey-3d-dashboard/apps/web/src ../homey-3d-dashboard/tools/house-lab/src \
+        ../meteocons/packages/studio/src
+    ```
+
+    For `shell`:
+
+    ```sh
+    grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src ../zegel/apps/desktop/src \
+        ../homey-3d-dashboard/apps/designer/src ../meteocons/packages/studio-desktop/src ../meteocons/packages/studio/src/app/desktop
+    ```
+
 - A request from one app gets a shape that describes the need, not the app. The answer may be a different API than the one asked for, or a no. An option for one app only exists when a third app could want it too; otherwise it stays in that app.
 - A breaking change lists the call sites in every app, carries a migration note in the PR, and gets the `Breaking` label.
 - Library code, `README.md` and any docs never name the apps. Describe the need ("a panel along the right edge", "a dialog opened over another"). Only this file and the issue templates may name them.
@@ -60,11 +75,16 @@ Bun workspaces: a package per folder in `packages/`, each published from its fol
 - Scales and ticks come from `d3-scale` and `d3-shape`; the package draws its own SVG on theme tokens. The palette `--chart-1` to `--chart-6` lives in the `ui` theme.
 - Deliberate differences from the apps' charts, decided by Bas: a measured y axis, labels thinned rather than truncated, value labels inside the chart, 1px between stacked segments, one tab stop with `aria-activedescendant`, and a first Escape that only clears the cursor.
 
+## dev
+
+- `@adecore/dev` holds the scripts the apps would otherwise copy: functions with typed options, no `bin`, no dependencies, and `node:` APIs only. An app keeps a script of a few lines that calls one.
+- The link command never links `@adecore/dev` itself, and `src/link` imports nothing late: its own install may replace the package under it. `bun run test:link` runs it with real installs in a temporary folder, outside `test`; CI runs it.
+
 ## Scripts and commits
 
 - `bun run check` (`bun check` and `bun lint`, a warning fails), `bun run test`, `bun run build`, `bun fmt` (the `fmt` script holds the globs).
-- An import cycle between modules (a package plus the first folder under its `src`, tests and `testing/` left out, type-only imports counted) fails `bun run lint` and so `check` (`scripts/check-module-cycles.ts`). It lists each cycle's modules and one way around, with the file, line and import of every hop: cut one of those imports, or move what both sides need into a module neither imports.
-- A test that needs a DOM is named `*.dom.test.ts(x)`, beside the unit tests of the same component. The default run leaves it out (`bunfig.toml`) and `scripts/dom.test.ts` runs each one in a `bun test` of its own with the happy-dom preload (`dom.bunfig.toml`, `scripts/dom-preload.ts`); `bun run test:dom` runs only those, and `bun --config=dom.bunfig.toml test <file>` one of them. No test guards on `document`.
+- An import cycle between modules (a package plus the first folder under its `src`, tests, stories, `testing/` and `test-helpers` left out, type-only imports counted) fails `bun run lint` and so `check` (`checkModuleCycles` in `packages/dev`, which `scripts/check-module-cycles.ts` calls from source). It lists each cycle's modules and one way around, with the file, line and import of every hop: cut one of those imports, or move what both sides need into a module neither imports.
+- A test that needs a DOM is named `*.dom.test.ts(x)`, beside the unit tests of the same component. The default run leaves it out (`bunfig.toml`) and `scripts/dom.test.ts` runs them together in shared workers (`--parallel --no-isolate`) with the happy-dom preload (`dom.bunfig.toml`, `scripts/dom-preload.ts`), isolating files that call `mock.module`, so a DOM test restores every global it changes; `bun run test:dom` runs only those, and `bun --config=dom.bunfig.toml test <file>` one of them. No test guards on `document`.
 - `bun run test:perf` runs the `*.perf.test.ts` wall-clock gates, outside `test` and CI. Run it after a change to the editor or the language mirror.
 - Work happens on `main`. Every commit passes check, test and build, plus `bun run --cwd docs build` when the docs changed: an app that links this checkout breaks with it.
 - An issue closes through its commit: `Closes #<n>` in the body, with a line on why this API and not the one proposed. Commit freely; push and release only when Bas asks.
@@ -81,7 +101,7 @@ Bun workspaces: a package per folder in `packages/`, each published from its fol
 ## React Compiler
 
 - The React Compiler runs over every component and hook of `ui`, `terminal`, `charts`, `agents-react` and `editor-react`, in the build and in `bun run test` (`scripts/test-preload.ts`), so a test sees what `dist` ships. An app that reads `src` compiles it itself (`docs/guide`).
-- No hand-written `useMemo`, `useCallback` or `memo` where the compiler covers it. Keep one where an effect lists the value (the lint asks for it), for a store or holder that must not be made twice, in a function the compiler leaves out, and `memo` on a component an uncompiled parent draws (the thread rows under `Timeline`).
+- No hand-written `useMemo`, `useCallback` or `memo` where the compiler covers it. Keep one where an effect lists the value (the lint asks for it), for a store or holder that must not be made twice, in a function the compiler leaves out, and `memo` on a component drawn in a list, since a compiled parent runs the whole `map` again when one of its inputs changes (the thread rows under `Timeline`).
 - What a render reads must be an input of it: props, state, context or a `useSyncExternalStore` snapshot. An object that changes in place draws its old value once compiled; give it a snapshot getter (`RowHost.getContainers`). Where that is not small, start the function with `'use no memo'` and a comment why.
 - Call the hooks a chat host hands in through `agents-react/src/host/host-hooks.ts` only; the compiler leaves out a component that calls them directly.
 - The build prints how many functions the compiler left as written. `bun run lint` checks the Rules of React with the compiler's own rules (`.oxlintrc.json`).

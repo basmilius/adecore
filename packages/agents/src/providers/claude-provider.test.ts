@@ -55,6 +55,20 @@ test('the caps the limits probe reads label the efforts above them and tell the 
     ]);
 });
 
+test('the caps of a config folder no account uses any more leave the labels', async () => {
+    const provider = createClaudeProvider({ probeSpawn: inProcess(fakeProbe(CAPPED)).spawn });
+    const uncapped = provider.catalog.list();
+    await provider.probeLimits?.(['claude'], { CLAUDE_CONFIG_DIR: '/accounts/work' });
+    expect(provider.catalog.list()).not.toEqual(uncapped);
+    let changes = 0;
+    provider.onChange?.(() => changes++);
+
+    provider.forgetHome?.('/accounts/work');
+
+    expect(provider.catalog.list()).toEqual(uncapped);
+    expect(changes).toBe(1);
+});
+
 test('a Claude Code that refuses get_settings leaves the list alone and still reports its usage', async () => {
     const provider = createClaudeProvider({ probeSpawn: inProcess(fakeProbe('refuse')).spawn });
     const before = provider.catalog.list();

@@ -98,7 +98,8 @@ test('no row of a choice the host refuses can be pressed, and a valid choice sen
 });
 
 test('Mod+Enter picks the primary choice only while the focus is in its block', async () => {
-    const text = '```ui\n$on = false\n<Switch value={$on}>Notify</Switch>\n<Choices><Choice primary>Go</Choice><Choice>Stay</Choice></Choices>\n```';
+    const text =
+        '```ui\n$on = false\n<Summary>Release</Summary>\n<Switch value={$on}>Notify</Switch>\n<Choices><Choice primary>Go</Choice><Choice>Stay</Choice></Choices>\n```';
     const blocks = compileUi(text, { id: 'keys', final: true });
 
     for (const block of blocks) {
@@ -140,6 +141,13 @@ test('Mod+Enter picks the primary choice only while the focus is in its block', 
 
         await press(document.body);
         expect(sent).toEqual([]);
+
+        const head = element.querySelector<HTMLElement>('button[aria-expanded]')!;
+        await act(async () => head.click());
+        await press(head);
+        expect(sent).toEqual([]);
+
+        await act(async () => head.click());
         await press(element.querySelector('[role="switch"]')!);
         expect(sent).toEqual(['Go']);
     } finally {

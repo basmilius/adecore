@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ChatItem } from '@adecore/agent-contracts';
-import { searchThreadItems } from './thread-search.ts';
+import { mayMatch, readText, searchThreadItems, searchWords } from './thread-search.ts';
 
 function user(id: string, text: string): ChatItem {
     return { id, kind: 'user', createdAt: 1, turnId: 't1', text };
@@ -42,9 +42,9 @@ test('treats the query as plain text', () => {
     expect(searchThreadItems([user('u', 'a (b) c'), user('v', 'a b c')], '(b)', { limit: 10 }).map((hit) => hit.itemId)).toEqual(['u']);
 });
 
-test('stops at the limit', () => {
+test('stops at the limit, with the newest hits first', () => {
     const items = [user('1', 'x'), user('2', 'x'), user('3', 'x')];
-    expect(searchThreadItems(items, 'x', { limit: 2 })).toHaveLength(2);
+    expect(searchThreadItems(items, 'x', { limit: 2 }).map((hit) => hit.itemId)).toEqual(['3', '2']);
     expect(searchThreadItems(items, 'x', { limit: 0 })).toEqual([]);
 });
 
@@ -151,8 +151,72 @@ test('searches the fallback of a UI block rather than its source', () => {
     expect(searchThreadItems([item], 'open tasks After', { limit: 1 })).toHaveLength(1);
 });
 
-test('keeps the newest hits when there are more than the limit, newest first', () => {
-    const items = [user('1', 'x'), user('2', 'x'), user('3', 'x')];
+/* Whether the message as it reads holds the query, with every message parsed. */
+function reads(text: string, query: string): boolean {
+    return readText(text).search(new RegExp(query.replace(/\s+/g, ' ').replace(/[$()*+.?[\\\]^{|}]/g, '\\$&'), 'i')) !== -1;
+}
 
-    expect(searchThreadItems(items, 'x', { limit: 2 }).map((hit) => hit.itemId)).toEqual(['3', '2']);
+test('leaves a message unparsed when it holds an entity and not the word', () => {
+    const text = 'Use `&lt;div&gt;` &amp; <span title="a &quot;b&quot;"> with &name; and caf&eacute; or &#99;ode';
+
+    expect(mayMatch(text, searchWords('needle'))).toBe(false);
+    expect(mayMatch(text, searchWords('café needle'))).toBe(false);
+    expect(mayMatch(text, searchWords('café code name'))).toBe(true);
+});
+
+test('finds a word whatever stands in it or around it', () => {
+    const cases: [text: string, query: string][] = [
+        ['a &lt;div&gt; &amp; more', '<div> & more'],
+        ['say &quot;hello&quot; &#38; it&#x27;s fine', '"hello" & it\'s'],
+        ['&#99;af&eacute; open', 'CAFÉ'],
+        ['`&eacute;` stays', '&eacute;'],
+        ['&amp;eacute; stays', '&eacute;'],
+        ['int *p = &name; ok', '&name;'],
+        ['un**be**liev&#97;ble &lt;', 'unbelievable'],
+        ['&lt; [PR](<https://example.com/a b>)s wait', 'PRs wait'],
+        ['&lt; [PR](https://example.com/a_(b_(c)))s wait', 'PRs wait'],
+        ['&lt; [PR](https://example.com "the \\"first\\"")s wait', 'PRs wait'],
+        ['&lt; a![b](c.png)d', 'abd'],
+        ['&lt; [PR]s wait\n\n[PR]: https://example.com', 'PRs wait'],
+        ['&lt; \\[a](**un**believable)', 'unbelievable'],
+        ['&lt; ][PR](https://example.com)s wait', 'PRs wait'],
+        ['&lt; ΟΔΟΣ', 'οδοσ'],
+        ['&lt; οδοσ', 'ΟΔΟΣ'],
+        ['Straße &gt; weg', 'STRAßE'],
+        ['日本**語** &lt; 𝒳y', '日本語'],
+        ['C:\\\\tmp &lt;\nnext line', 'c:\\tmp < next']
+    ];
+
+    for (const [text, query] of cases) {
+        expect([text, query, reads(text, query)]).toEqual([text, query, true]);
+        expect([text, query, textsFound(text, query)]).toEqual([text, query, true]);
+    }
+});
+
+test('finds in a mix of marks, links and entities what it finds with every message parsed', () => {
+    const parts = ['ab', 'Cd', 'é', 'Σ', 'ς', ' ', '\n', '\n\n', '<', '>', '&', '"', "'", '\\', '*', '**', '_', '`', '~~', '<b>', '<br>'];
+    const marked = ['&lt;', '&amp;', '&quot;', '&nbsp;', '&eacute;', '&#97;', '&#x42;', '&ab;', '[ab](cd)', '[Cd](<a b>)', '![é](ab "Cd")', '[ab][cd]'];
+    const queries = ['ab', 'abab', 'CD', 'abcd', 'éab', 'É', 'σ', 'abΣ', 'a', 'ab cd', '<', '&', '"', '&ab;', 'ab<cd', '\\', 'ab\ncd', '<b>', 'eacute'];
+    const all = [...parts, ...marked];
+    let seed = 7;
+
+    const next = (below: number): number => {
+        seed = (seed * 48271) % 2147483647;
+
+        return seed % below;
+    };
+
+    const missed: [string, string][] = [];
+
+    for (let i = 0; i < 400; i++) {
+        const text = Array.from({ length: 2 + next(8) }, () => all[next(all.length)]).join('');
+
+        for (const query of queries) {
+            if (reads(text, query) && !textsFound(text, query)) {
+                missed.push([text, query]);
+            }
+        }
+    }
+
+    expect(missed).toEqual([]);
 });

@@ -17,7 +17,9 @@ export type ReferableKind =
     | 'browser'
     | 'device'
     | 'file'
-    | 'database';
+    | 'database'
+    /* Something an agent made that is kept beside the project, such as a report or an export. */
+    | 'artifact';
 
 /* One place on the way to a reference, such as the project or the canvas it stands in. */
 export interface ReferenceStep {
@@ -41,8 +43,8 @@ export interface Referable {
     kind: ReferableKind;
     /* What tells it apart from another of the same name, such as the canvas it stands on; absent when its kind does. */
     detail?: string;
-    /* `canvas` for what stands on the canvas the chat is a node of, `views` for a view of the project. */
-    group: 'canvas' | 'views';
+    /* `canvas` for what stands on the canvas the chat is a node of, `views` for a view of the project, `output` for what the agents made. */
+    group: 'canvas' | 'views' | 'output';
     /* Where it stands, outermost first; its chip draws these in front of its name. */
     trail?: readonly ReferenceStep[];
     section?: ReferenceSection;
@@ -51,7 +53,7 @@ export interface Referable {
 }
 
 export interface Referables {
-    /* The canvas group first, then the views; never the chat that asks. */
+    /* The canvas group first, then the views, then the output; never the chat that asks. */
     items: readonly Referable[];
     /* The machine only resolves chats, so nothing else is offered. */
     chatsOnly: boolean;

@@ -1,8 +1,7 @@
 import type { ValueKind } from '../protocol/index.ts';
+import type { CopyFormat } from '../selection-action.ts';
 import { isNumericKind, qualifiedName, quoteIdentifier, sqlLiteral, type SqlTarget } from '../sql.ts';
 import { copyTextOf, type Shown } from './display.ts';
-
-export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'list';
 
 const COPY_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json', 'sql', 'list'];
 const PLAIN_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json'];
@@ -67,7 +66,10 @@ function jsonOf(cell: Shown, kind: ValueKind): string {
 
         if (kind === 'json') {
             try {
-                return JSON.stringify(JSON.parse(cell));
+                // Parsed only to check it: writing the parsed value back would round the numbers in it.
+                JSON.parse(cell);
+
+                return cell;
             } catch {
                 return JSON.stringify(cell);
             }
@@ -79,14 +81,52 @@ function jsonOf(cell: Shown, kind: ValueKind): string {
     return cell.kind === 'default' ? 'null' : JSON.stringify(copyTextOf(cell));
 }
 
+/* A reader takes the last line break for the end of the text, so an empty last line needs a break of its own to count as a row. */
+function joinLines(lines: readonly string[], lineBreak: string): string {
+    const text = lines.join(lineBreak);
+
+    return lines.length > 1 && lines.at(-1) === '' ? text + lineBreak : text;
+}
+
 function toTsv({ rows }: CopyInput): string {
-    return rows.map((row) => row.map((cell) => tsvField(copyTextOf(cell))).join('\t')).join('\n');
+    return joinLines(
+        rows.map((row) => row.map((cell) => tsvField(copyTextOf(cell))).join('\t')),
+        '\n'
+    );
 }
 
 function toCsv({ columns, rows }: CopyInput): string {
-    return [columns.map((column) => csvField(column.name)), ...rows.map((row) => row.map((cell) => csvField(csvText(cell))))]
-        .map((line) => line.join(','))
-        .join('\r\n');
+    const lines = [columns.map((column) => csvField(column.name)), ...rows.map((row) => row.map((cell) => csvField(csvText(cell))))];
+
+    return joinLines(
+        lines.map((line) => line.join(',')),
+        '\r\n'
+    );
+}
+
+/* The names with a number behind each repeated one, as an export writes them, since a JSON reader keeps one value per key. */
+function uniqueNames(columns: readonly CopyColumn[]): string[] {
+    const taken = new Set(columns.map((column) => column.name));
+    const seen = new Set<string>();
+
+    return columns.map(({ name }) => {
+        if (!seen.has(name)) {
+            seen.add(name);
+
+            return name;
+        }
+
+        let number = 2;
+
+        while (taken.has(`${name}_${number}`)) {
+            number++;
+        }
+
+        const unique = `${name}_${number}`;
+        taken.add(unique);
+
+        return unique;
+    });
 }
 
 function toJson({ columns, rows }: CopyInput): string {
@@ -94,12 +134,10 @@ function toJson({ columns, rows }: CopyInput): string {
         return '[]';
     }
 
-    const objects = rows.map((row) => {
-        if (columns.length === 0) {
-            return '  {}';
-        }
+    const names = uniqueNames(columns);
 
-        const fields = columns.map((column, index) => `    ${JSON.stringify(column.name)}: ${jsonOf(row[index] ?? null, column.kind)}`);
+    const objects = rows.map((row) => {
+        const fields = columns.map((column, index) => `    ${JSON.stringify(names[index])}: ${jsonOf(row[index] ?? null, column.kind)}`);
 
         return `  {\n${fields.join(',\n')}\n  }`;
     });

@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeIndex, type UsageIndex } from './index-file.ts';
+import type { UsageIndex } from './index-file.ts';
 import type { UsageRootPath } from './roots.ts';
 import { UsageScanner, forEachLine } from './scanner.ts';
+import { assistant, codexSession, encodeIndex } from './transcripts.fixture.test.ts';
 
 const made: string[] = [];
 
@@ -31,20 +32,6 @@ async function workspace(): Promise<{ home: string; claude: string; codex: strin
 afterEach(async () => {
     await Promise.all(made.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
-
-function assistant(id: string, seconds: number, output: number): string {
-    return `${JSON.stringify({
-        type: 'assistant',
-        timestamp: new Date(Date.parse('2026-09-10T09:00:00.000Z') + seconds * 1000).toISOString(),
-        sessionId: 's-1',
-        cwd: '/work/repo',
-        message: {
-            id,
-            model: 'claude-opus-5',
-            usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, output_tokens: output }
-        }
-    })}\n`;
-}
 
 /* A session's `usage.json` as Grok writes it, the session totals left out since the reader goes by turn. */
 function grokUsage(turns: ReadonlyArray<Record<string, unknown>>): string {
@@ -154,20 +141,7 @@ describe('the usage scanner', () => {
         const { home, claude, codex, roots } = await workspace();
         await writeFile(join(claude, 'a.jsonl'), assistant('msg_1', 0, 40) + assistant('msg_2', 5, 60));
         await mkdir(join(codex, '2026'), { recursive: true });
-
-        await writeFile(
-            join(codex, '2026', 'b.jsonl'),
-            [
-                JSON.stringify({ type: 'session_meta', timestamp: '2026-09-10T09:00:00.000Z', payload: { id: 't-1', cwd: '/work/repo' } }),
-                JSON.stringify({ type: 'turn_context', timestamp: '2026-09-10T09:00:01.000Z', payload: { model: 'gpt-5.6-sol' } }),
-                JSON.stringify({
-                    type: 'event_msg',
-                    timestamp: '2026-09-10T09:00:02.000Z',
-                    payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 500, cached_input_tokens: 400, output_tokens: 30 } } }
-                }),
-                ''
-            ].join('\n')
-        );
+        await writeFile(join(codex, '2026', 'b.jsonl'), codexSession('t-1'));
 
         const scanner = new UsageScanner(home, roots);
         const first = await scanner.scan();
@@ -356,18 +330,6 @@ describe('the usage scanner', () => {
         expect(scanner.records()).toHaveLength(3);
     });
 
-    const codexSession = (threadId: string, input: number): string =>
-        [
-            JSON.stringify({ type: 'session_meta', timestamp: '2026-09-10T09:00:00.000Z', payload: { id: threadId, cwd: '/work/repo' } }),
-            JSON.stringify({ type: 'turn_context', timestamp: '2026-09-10T09:00:01.000Z', payload: { model: 'gpt-5.6-sol' } }),
-            JSON.stringify({
-                type: 'event_msg',
-                timestamp: '2026-09-10T09:00:02.000Z',
-                payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 30 } } }
-            }),
-            ''
-        ].join('\n');
-
     test('gives a record the one account of its folder, and in a folder accounts share the account that ran its session', async () => {
         const { home, claude, codex } = await workspace();
         const work = join(home, 'claude_work', 'projects');
@@ -451,22 +413,6 @@ describe('the usage scanner', () => {
 });
 
 describe('where the scanner looks', () => {
-    function codexSession(id: string): string {
-        const at = '2026-09-10T09:00:00.000Z';
-
-        return [
-            { type: 'session_meta', timestamp: at, payload: { id, cwd: '/work/repo' } },
-            { type: 'turn_context', timestamp: at, payload: { model: 'gpt-6.1-sol' } },
-            {
-                type: 'event_msg',
-                timestamp: at,
-                payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 10 } } }
-            }
-        ]
-            .map((line) => `${JSON.stringify(line)}\n`)
-            .join('');
-    }
-
     const NAME = 'rollout-2026-09-10T11-00-00-00000000-0000-7000-8000-000000000001.jsonl';
 
     test('counts an archived Codex session', async () => {

@@ -3,16 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from './run-process.ts';
-
-function alive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-
-        return true;
-    } catch {
-        return false;
-    }
-}
+import { processAlive } from './testing/process-alive.fixture.test.ts';
 
 // The process runs on the real clock while the deadlines are moved by hand, so this waits on the one the fake timers leave alone.
 async function until(done: () => boolean): Promise<void> {
@@ -57,9 +48,9 @@ describe.skipIf(process.platform === 'win32')('runProcess', () => {
 
             jest.advanceTimersByTime(1000);
             expect(((await running) as Error).message).toBe('too slow');
-            expect(alive(started)).toBe(true);
+            expect(processAlive(started)).toBe(true);
             jest.advanceTimersByTime(2000);
-            await until(() => !alive(started));
+            await until(() => !processAlive(started));
         } finally {
             rmSync(folder, { recursive: true, force: true });
         }

@@ -24,6 +24,19 @@ function turnsOf(run: ReturnType<typeof rig>) {
     return run.session.thread.list().filter((item) => item.kind === 'turn');
 }
 
+/* The frame that closes a turn, with the `origin` Claude Code puts on one it opened itself. */
+function result(origin?: { kind: string }): Frame {
+    return {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        total_cost_usd: 0.01,
+        ...(origin === undefined ? {} : { origin }),
+        session_id: sessionId
+    };
+}
+
 describe('a Monitor that wakes the main agent', () => {
     test('stopped by the agent itself just before its wake turn ends, it ends its row and owes no further wake', async () => {
         const run = rig();
@@ -113,16 +126,6 @@ describe('two background notifications close together', () => {
         session_id: sessionId
     });
 
-    const result = (origin?: { kind: string }): Frame => ({
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        num_turns: 1,
-        total_cost_usd: 0.01,
-        ...(origin === undefined ? {} : { origin }),
-        session_id: sessionId
-    });
-
     const launch = (taskId: string): Frame[] => [
         {
             type: 'assistant',
@@ -191,7 +194,7 @@ describe('two background notifications close together', () => {
     const settled = (run: ReturnType<typeof rig>, count: number) => {
         expect(run.session.info).toMatchObject({ activeTurnId: null, background: [] });
         expect(turnsOf(run)).toHaveLength(count);
-        expect(turnsOf(run).every((turn) => turn.kind === 'turn' && turn.state === 'done' && turn.endedAt !== null)).toBe(true);
+        expect(turnsOf(run).every((turn) => turn.state === 'done' && turn.endedAt !== null)).toBe(true);
         expect(run.session.owesBackgroundReport).toBe(false);
     };
 
@@ -246,16 +249,6 @@ test('a command a steer moved to the background keeps its row and its Stop, and 
     const stopped: string[] = [];
     run.backend.steerTurn = () => taken.promise;
     run.backend.stopTask = (taskId) => stopped.push(taskId);
-
-    const result = (origin?: { kind: string }): Frame => ({
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        num_turns: 1,
-        total_cost_usd: 0.01,
-        ...(origin === undefined ? {} : { origin }),
-        session_id: sessionId
-    });
 
     run.session.send('run the loop');
     await flush();

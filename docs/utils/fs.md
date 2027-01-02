@@ -20,6 +20,8 @@ A power cut can still leave an empty target on APFS and ext4. With `durable` set
 await writeAtomic(draftPath, draft, 0o600, { durable: true });
 ```
 
+When only the flush of the folder fails, the new file is already in place and the write still rejects. Pass `onUnflushed` to tell the two apart. It gets the error of that flush, and the write resolves.
+
 `writeAtomicSync` does the same without awaiting. Use it on an exit path, or under a watch reload that restarts the module before an awaited write comes back.
 
 Writes to one file still need an order of their own. Run them through a [`Serializer`](/utils/async#one-at-a-time).

@@ -1,4 +1,5 @@
-import { centerOf, rotatePoint, unionOf, type Rect } from '@adecore/utils/geometry';
+import type { Rect } from '@adecore/utils/geometry';
+import { drawnBoundsOfElements } from './geometry.ts';
 import { pathsOfElement } from './paths.ts';
 import type { DrawingAlign, DrawingColor, DrawingDocument, DrawingElement, DrawingFont } from './protocol.ts';
 import { approximateMeasure, fontOf, lineAnchorX, lineBaselineY, linesOf } from './text.ts';
@@ -95,30 +96,11 @@ function scenePaths(element: DrawingElement): ScenePath[] {
     });
 }
 
-function rotatedBounds(elements: readonly DrawingElement[]): Rect {
-    const corners = elements.flatMap((element) => {
-        const center = centerOf(element);
-
-        return [
-            [0, 0],
-            [element.w, 0],
-            [0, element.h],
-            [element.w, element.h]
-        ].map(([dx, dy]) => {
-            const point = rotatePoint({ x: element.x + dx!, y: element.y + dy! }, center, element.angle ?? 0);
-
-            return { ...point, w: 0, h: 0 };
-        });
-    });
-
-    return unionOf(corners) ?? { x: 0, y: 0, w: 0, h: 0 };
-}
-
 /* The scene of a drawing: the paths of `pathsOfElement` and the lines of `linesOf` placed as `toSvg` places them, with the bounds of the rotated elements. */
 export function drawingScene(document: Pick<DrawingDocument, 'rev' | 'elements'>): Scene {
     return {
         rev: document.rev,
-        bounds: rotatedBounds(document.elements),
+        bounds: drawnBoundsOfElements(document.elements) ?? { x: 0, y: 0, w: 0, h: 0 },
         elements: document.elements.map((element) => ({
             id: element.id,
             x: element.x,

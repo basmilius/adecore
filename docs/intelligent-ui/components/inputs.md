@@ -98,11 +98,11 @@ $scope = "fast"
 </Radio>
 ```
 
-Each option is a tile with its label and, under it, its `detail`. The group is one tab stop, and the arrow keys move the choice, as in any radio group. Without a `label`, the group's accessible name is `Options`.
+Each option is a row with its label and, under it, its `detail`. The group is one tab stop, and the arrow keys move the choice, as in any radio group. Without a `label`, the group's accessible name is `Options`.
 
 ## Select
 
-A dropdown, for more or longer options than a `Segmented` holds. `Select` holds only [`Option`](#segmented-and-option) and binds the chosen option's value. A Choice refuses a value no option offers. Text beside the options is the label, drawn above the dropdown and used as its accessible name, as in `<Select value={$kind}>Kind of report<Option ...>`. Without it, the accessible name is `Options`.
+A dropdown, for more or longer options than a `Segmented` holds. `Select` holds only [`Option`](#segmented-and-option) and binds the chosen option's value. A Choice refuses a value no option offers. Text beside the options is the label, drawn before the dropdown and used as its accessible name, as in `<Select value={$kind}>Kind of report<Option ...>`. Without it, the accessible name is `Options`.
 
 | Prop    | Type   | Required | Notes    |
 | ------- | ------ | -------- | -------- |

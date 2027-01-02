@@ -29,10 +29,8 @@ describe('snapping', () => {
         expect(containingIndex(gappy, 4 * HOUR, HOUR)).toBe(-1);
     });
 
-    test('on a time scale the cursor takes the bucket the pointer is in, as a marker does', () => {
-        const deploy = 2.62 * HOUR;
-        expect(snapIndex(hours, 'time', deploy, HOUR)).toBe(2);
-        expect(snapIndex(hours, 'time', deploy, HOUR)).toBe(containingIndex(hours, deploy, HOUR));
+    test('on a time scale the cursor takes the bucket the pointer is in', () => {
+        expect(snapIndex(hours, 'time', 2.62 * HOUR, HOUR)).toBe(2);
     });
 
     test('a shared x snaps to its own buckets in each chart', () => {

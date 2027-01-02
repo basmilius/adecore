@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { DocumentModel } from '@adecore/editor-core';
 import { easeOut, scrollDuration } from './scroll-animation.ts';
-import { DEFAULT_SMART_KEYS } from './smart-keys.ts';
 import { createPage } from './testing.ts';
-import { EditorView, type ViewSettings } from './view.ts';
+import { SETTINGS } from './view.fixture.test.ts';
+import { EditorView } from './view.ts';
 
 describe('how long a scroll takes', () => {
     test('nothing for a line or less, and up to a tenth of a second from eleven lines', () => {
@@ -23,23 +23,6 @@ describe('how long a scroll takes', () => {
 });
 
 describe('scrolling the view', () => {
-    const SETTINGS: ViewSettings = {
-        language: 'typescript',
-        tabSize: 4,
-        insertSpaces: true,
-        readOnly: false,
-        readOnlyReason: undefined,
-        wrap: false,
-        smartKeys: DEFAULT_SMART_KEYS,
-        messages: {},
-        label: 'Code editor',
-        guides: true,
-        brackets: true,
-        whitespace: false,
-        rightMargin: null,
-        foldOutline: 'hover'
-    };
-
     const text = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
 
     // The test page is one window for every test file of the run, so what is put on it is taken off again.

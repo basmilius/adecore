@@ -6,15 +6,19 @@ The editor finds a document's folds and blocks from the text, and takes better o
 
 The editor reads the model's [folding ranges](/editor-core/folding#folding-ranges) for its language shortly after the text changes. Python and YAML also fold by indentation. Line commands treat a collapsed fold as one row: delete, duplicate, comment, move and copy without a selection take its hidden lines along.
 
-`getFolds()` returns `EditorFolds`: the `collapsed` ranges and the `custom` ones made from a selection, as zero-based lines (`EditorFoldRange`). Store it with the scroll position and caret, and pass it back as `folds` when the file reopens.
+`getFolds()` returns `EditorFolds`: the `collapsed` ranges and the `custom` ones made from a selection, as zero-based lines (`EditorFoldRange`). `getViewState()` returns them with the scroll position and the caret, as an `EditorViewState`: `folds`, `scrollTop`, `top`, and a one-based `line` and `column`. These are the names of the mount options, so pass it back when the file reopens. The editor puts all of them in place and then draws once.
 
 ```ts
 // When the file closes:
-const kept = { folds: editor.getFolds(), scrollTop: editor.getScrollTop() };
+const kept = editor.getViewState?.();
 
 // When it opens again:
-const editor = engine.mount(element, { text, theme, folds: kept.folds, scrollTop: kept.scrollTop });
+const editor = engine.mount(element, { text, theme, ...kept });
 ```
+
+`top` is the line at the top of the view with the pixels the view is scrolled past its start, an `EditorTopLine`. Keep it beside `scrollTop`, which stands for another line as soon as code vision rows, widgets, folds or wrapping differ. The editor stays on that line while those arrive, until a scroll or an edit.
+
+Call it on closing rather than `getScrollTop()`. That one asks the browser, which lays out the whole page when anything on it just changed. `getViewState()` answers with the position the editor last drew or was sent to.
 
 `foldDefaults` lists the [roles](/editor-core/folding#roles) that fold when a file opens without stored folds, such as `['imports', 'file-header']`. `FoldRole` is the type of each. They fold once, and nothing folds after the first edit. A range the person toggled or one holding the caret stays open. Ranges a language server names later through hints fold too.
 

@@ -7,11 +7,11 @@ import agySubagent from '../chat/fixtures/antigravity-1.5.15-subagent.json';
 import agyApprovalSteer from '../chat/fixtures/antigravity-1.5.31-approval-steer.json';
 import agyApprovalWake from '../chat/fixtures/antigravity-1.5.31-approval-wake.json';
 import grokLoad from '../chat/fixtures/grok-1.0.70-load.json';
-import { playAcpRecording, recordedAnswer, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
+import { isPromptAnswer, isUsage, playAcpRecording, recordedAnswer, timeOf, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { createAcpBackend, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
-import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
+import type { BackendEvent, BackendLaunch, ChatMcpServer, TurnInput } from './backend.ts';
 
 type Frame = AcpTimedFrame['frame'];
 
@@ -136,18 +136,6 @@ const AGY: AcpAgentSpec = {
 const mcpTurnFrames = agyMcpTurn.frames as AcpTimedFrame[];
 const AGY_HANDSHAKE = { initialize: recordedAnswer(mcpTurnFrames, 'initialize'), 'session/new': recordedAnswer(mcpTurnFrames, 'session/new') };
 
-function at(frames: readonly AcpTimedFrame[], match: (frame: Frame) => boolean): number {
-    return frames.find((entry) => entry.dir !== 'in' && match(entry.frame))!.t;
-}
-
-function isPromptAnswer(frame: Frame): boolean {
-    return frame.method === undefined && (frame.result as Frame | undefined)?.stopReason !== undefined;
-}
-
-function isUsage(frame: Frame): boolean {
-    return ((frame.params as Frame | undefined)?.update as Frame | undefined)?.sessionUpdate === 'usage_update';
-}
-
 /* The texts and turn ends of a run, in order; a turn the agent opened itself ends without a prompt id. */
 function timeline(events: readonly BackendEvent[]): string[] {
     return events.flatMap((event) => {
@@ -172,7 +160,7 @@ function usage(used: number): Frame {
 }
 
 const wakeFrames = agyDaemonWake.frames as AcpTimedFrame[];
-const DAEMONS_STARTED = at(wakeFrames, isPromptAnswer);
+const DAEMONS_STARTED = timeOf(wakeFrames, isPromptAnswer);
 const FIRST_WAKE_ENDS = wakeFrames.filter((entry) => isUsage(entry.frame) && entry.t > DAEMONS_STARTED)[0]!.t;
 const SECOND_WAKE_ENDS = wakeFrames.at(-1)!.t;
 const FIRST_WAKE = 'The first command (`sleep 12 && echo one-done`) finished with `one-done`.';
@@ -219,7 +207,7 @@ test('output within three seconds of the usage_update keeps the wake open until 
 });
 
 const cancelFrames = agyDaemonCancel.frames as AcpTimedFrame[];
-const DAEMON_STARTED = at(cancelFrames, isPromptAnswer);
+const DAEMON_STARTED = timeOf(cancelFrames, isPromptAnswer);
 const DAEMON_STOPPED = cancelFrames.at(-1)!.t;
 
 for (const cancelsIdle of [true, false]) {
@@ -270,10 +258,28 @@ test('a stop with no prompt open withdraws the permission a wake asked for and a
 
 const AGY_TOOLS: AcpAgentSpec = { ...AGY, mcp: { http: true }, mcpToolPrefix: 'mcp_', daemonFlag: 'IsDaemon' };
 const FIRST_MCP_PROMPT = mcpTurnFrames.find((entry) => entry.frame.method === 'session/prompt')!.t;
-const FIRST_MCP_ANSWER = at(mcpTurnFrames, isPromptAnswer);
+const FIRST_MCP_ANSWER = timeOf(mcpTurnFrames, isPromptAnswer);
 
 function approvals(events: readonly BackendEvent[]): Array<Extract<BackendEvent, { type: 'approval.requested' }>> {
     return events.flatMap((event) => (event.type === 'approval.requested' ? [event] : []));
+}
+
+/* The recorded MCP turn from a launch that passed `server`, played to its end with the first `allowed` requests allowed. */
+async function playMcpTurn(frames: readonly AcpTimedFrame[], server: Omit<ChatMcpServer, 'url'>, allowed: number) {
+    const run = replay(frames, AGY_TOOLS, { mcpServers: [{ url: 'http://127.0.0.1:50000/mcp', ...server }] });
+    const starting = run.backend.start();
+    await run.player.playTo(FIRST_MCP_PROMPT);
+    await starting;
+    run.backend.sendTurn(turn('tools'));
+
+    for (let asked = 0; asked < allowed; asked++) {
+        await run.player.playTo(FIRST_MCP_ANSWER);
+        run.backend.respondApproval(approvals(run.events)[asked]?.requestId ?? '', 'allow');
+    }
+
+    await run.player.playTo(FIRST_MCP_ANSWER);
+
+    return run;
 }
 
 for (const [server, named, asks] of [
@@ -281,18 +287,7 @@ for (const [server, named, asks] of [
     ['other', 'mcp_ruimte_node_list', ['mcp_ruimte_node_list', 'Bash']]
 ] as const) {
     test(`an MCP call agy names mcp_ruimte_node_list, from a launch that passed "${server}", ${server === 'ruimte' ? 'is that tool and runs without a card' : 'is no tool of it and asks'}`, async () => {
-        const run = replay(mcpTurnFrames, AGY_TOOLS, { mcpServers: [{ name: server, url: 'http://127.0.0.1:50000/mcp', allowTools: true }] });
-        const starting = run.backend.start();
-        await run.player.playTo(FIRST_MCP_PROMPT);
-        await starting;
-        run.backend.sendTurn(turn('tools'));
-
-        for (let asked = 0; asked < asks.length; asked++) {
-            await run.player.playTo(FIRST_MCP_ANSWER);
-            run.backend.respondApproval(approvals(run.events)[asked]?.requestId ?? '', 'allow');
-        }
-
-        await run.player.playTo(FIRST_MCP_ANSWER);
+        const run = await playMcpTurn(mcpTurnFrames, { name: server, allowTools: true }, asks.length);
         const calls = run.events.flatMap((event) => (event.type === 'tool.started' ? [event] : []));
 
         expect(approvals(run.events).map((approval) => approval.toolName)).toEqual([...asks]);
@@ -339,18 +334,7 @@ for (const [label, input, server, named, asks] of [
     ['that names no tool asks', { ServerName: 'ruimte' }, { name: 'ruimte', allowTools: true }, 'Bash', ['Bash', 'Bash']]
 ] as const) {
     test(`a call_mcp_tool of agy ${label}`, async () => {
-        const run = replay(throughMcpCall(input), AGY_TOOLS, { mcpServers: [{ url: 'http://127.0.0.1:50000/mcp', ...server }] });
-        const starting = run.backend.start();
-        await run.player.playTo(FIRST_MCP_PROMPT);
-        await starting;
-        run.backend.sendTurn(turn('tools'));
-
-        for (let asked = 0; asked < asks.length; asked++) {
-            await run.player.playTo(FIRST_MCP_ANSWER);
-            run.backend.respondApproval(approvals(run.events)[asked]?.requestId ?? '', 'allow');
-        }
-
-        await run.player.playTo(FIRST_MCP_ANSWER);
+        const run = await playMcpTurn(throughMcpCall(input), server, asks.length);
         const first = run.events.find((event) => event.type === 'tool.started');
 
         expect(approvals(run.events).map((approval) => approval.toolName)).toEqual([...asks]);
@@ -371,12 +355,7 @@ test('a command that only names a server in its input is still a command and ask
         return { ...entry, frame: JSON.parse(text) as Frame };
     });
 
-    const run = replay(frames, AGY_TOOLS, { mcpServers: [{ name: 'ruimte', url: 'http://127.0.0.1:50000/mcp', allowTools: true }] });
-    const starting = run.backend.start();
-    await run.player.playTo(FIRST_MCP_PROMPT);
-    await starting;
-    run.backend.sendTurn(turn('tools'));
-    await run.player.playTo(FIRST_MCP_ANSWER);
+    const run = await playMcpTurn(frames, { name: 'ruimte', allowTools: true }, 0);
     expect(approvals(run.events).map((approval) => approval.toolName)).toEqual(['Bash']);
     await run.backend.dispose();
 });
@@ -417,7 +396,7 @@ test('a subagent agy starts is an ordinary tool row that completes once it is sp
     const run = replay(frames, AGY_TOOLS, { runtimeMode: 'full-access' }, AGY_HANDSHAKE);
     await run.backend.start();
     run.backend.sendTurn(turn('subagent'));
-    await run.player.playTo(at(frames, isPromptAnswer) - 1);
+    await run.player.playTo(timeOf(frames, isPromptAnswer) - 1);
     const work = run.events.filter(
         (event) => event.type.startsWith('tool.') || event.type.startsWith('task.') || event.type.startsWith('background.') || event.type === 'turn.done'
     );
@@ -427,7 +406,7 @@ test('a subagent agy starts is an ordinary tool row that completes once it is sp
         ['tool.done', 'done']
     ]);
 
-    await run.player.playTo(at(frames, isPromptAnswer));
+    await run.player.playTo(timeOf(frames, isPromptAnswer));
 
     expect(run.events.at(-1)).toMatchObject({ type: 'turn.done', promptId: 'prompt-subagent', state: 'done' });
 
@@ -439,7 +418,7 @@ test('the name agy gives its session is the title of the chat', async () => {
     const run = replay(frames, { ...AGY_TOOLS, adoptTitles: true }, { runtimeMode: 'full-access' }, AGY_HANDSHAKE);
     await run.backend.start();
     run.backend.sendTurn(turn('subagent'));
-    await run.player.playTo(at(frames, isPromptAnswer));
+    await run.player.playTo(timeOf(frames, isPromptAnswer));
     expect(run.events.filter((event) => event.type === 'title')).toEqual([{ type: 'title', title: 'Invoke Subagent Tool Usage' }]);
     await run.backend.dispose();
 });

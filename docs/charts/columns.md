@@ -134,7 +134,7 @@ The demo above draws a [`Chart.Rule`](/charts/series#rules) at the score of each
 
 ## Compare two columns
 
-A click pins column A. The column under the pointer or keyboard previews B until a second click pins it. The app keeps A, B and the preview from `onActiveXChange`, and passes both to `selected`. Point at another column:
+A click pins column A and a second click pins B. The column under the pointer or keyboard previews B, also over a pinned one, which returns when the pointer leaves. The app keeps A, B and the preview from `onActiveXChange`, and passes both to `selected`. Point at another column:
 
 <Demo src="charts/compare-columns" />
 

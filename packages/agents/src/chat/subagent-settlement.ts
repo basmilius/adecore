@@ -16,7 +16,7 @@ function handbackBefore(lines: string[], end: number): string | null {
         let entry: unknown;
 
         try {
-            entry = JSON.parse(lines[i]!);
+            entry = JSON.parse(lines[i]);
         } catch {
             continue;
         }
@@ -51,7 +51,7 @@ export function settlementOf(text: string): SubagentSettlement | null {
     const lines = text.split('\n');
 
     for (let i = lines.length - 1; i >= 0; i--) {
-        const line = lines[i]!.trim();
+        const line = lines[i].trim();
 
         if (line === '') {
             continue;
@@ -128,5 +128,5 @@ export async function readSubagentSettlement(path: string): Promise<SubagentSett
         text = start < 0 ? '' : text.slice(start + 1);
     }
 
-    return text === '' ? null : settlementOf(text);
+    return settlementOf(text);
 }

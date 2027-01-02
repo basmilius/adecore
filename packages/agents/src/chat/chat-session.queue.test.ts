@@ -130,7 +130,7 @@ describe('Stop while a turn is starting', () => {
 
     test('warns about a stuck start without killing it or timing out an accepted turn', async () => {
         const clock = new ManualClock();
-        const blocked = rig({ clock } as Partial<ChatSessionOptions>, true);
+        const blocked = rig({ clock }, true);
         blocked.session.send('go');
         clock.advance(60000);
         expect(blocked.session.thread.list().some((item) => item.kind === 'note' && item.level === 'warning')).toBe(true);
@@ -459,6 +459,7 @@ describe('a resume owed after a limit', () => {
         await flush();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.wake({ text: 'A task you gave has settled.', label: 'Lexer', taskIds: [] })).not.toBeNull();
         await run.session.dispose();
@@ -477,9 +478,38 @@ describe('a resume owed after a limit', () => {
         run.session.continuedElsewhere('Continued in a fork');
         await flush();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.thread.list().find((item) => item.id === `continued-${limitedId}`)).toMatchObject({ text: 'Continued in a fork' });
+        await run.session.dispose();
+    });
+
+    test('lapses when the host ends the chat, unless the host keeps it, and then runs once', async () => {
+        const { owed, hooks } = owing();
+        const run = rig({ limitResume: hooks });
+        run.session.send('original');
+        await flush();
+        const limitedId = run.session.info.activeTurnId!;
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 100000 }, error: 'limit' });
+        await flush();
+
+        run.session.end('The project was closed', { keepResume: true });
+        expect(run.session.info.resumeAt).toBe(100000);
+        expect(run.session.info.running).toBe(false);
+        expect(owed.lapsed).toBe(0);
+
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('opened');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('lapsed');
+
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 900000 }, error: 'limit' });
+        await flush();
+        expect(run.session.info.resumeAt).toBe(900000);
+        const lapsed = owed.lapsed;
+        run.session.end('Stopped');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(owed.lapsed).toBe(lapsed + 1);
         await run.session.dispose();
     });
 
@@ -735,7 +765,7 @@ test('a steer the CLI gives back on Stop, before the stopped turn closes, waits 
     await flush();
     run.event({ type: 'turn.done', state: 'aborted', costUsd: 0 });
     await flush();
-    expect(run.session.info.queue?.map((message) => message.text)).toEqual(['followup']);
+    expect(run.session.info.queue).toMatchObject([{ text: 'followup', steering: true, undelivered: 'unsent' }]);
     expect(run.session.thread.list().filter((item) => item.kind === 'user' && item.text === 'followup')).toEqual([]);
     expect(run.sent.map((input) => input.text)).toEqual(['original']);
     await run.session.dispose();
@@ -750,10 +780,11 @@ test('a lost steering acknowledgement retains the message and pauses automatic r
 
     run.session.send('original');
     await flush();
-    await expect(run.session.sendInput('followup', { delivery: 'steer' })).rejects.toThrow('lost connection');
+    // The queue holds the message, so the send went through and no client puts a second copy of it anywhere.
+    expect(await run.session.sendInput('followup', { delivery: 'steer' })).toMatchObject({ queued: true });
     run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
     await flush();
-    expect(run.session.info.queue?.map((message) => message.text)).toEqual(['followup']);
+    expect(run.session.info.queue).toMatchObject([{ text: 'followup', steering: true, undelivered: 'unsure' }]);
     expect(run.session.info.queuePaused).toBe(true);
     expect(run.sent.map((input) => input.text)).toEqual(['original']);
     await run.session.dispose();
@@ -844,7 +875,7 @@ test('a steer refused after the send was answered keeps the message and pauses t
 
     acceptance.reject(new Error('Claude ended its turn without taking your message'));
     await flush();
-    expect(run.session.info.queue?.map((entry) => entry.text)).toEqual(['followup']);
+    expect(run.session.info.queue).toMatchObject([{ text: 'followup', undelivered: 'unsure' }]);
     expect(run.session.info.queuePaused).toBe(true);
     await run.session.dispose();
 });
@@ -877,6 +908,45 @@ describe('what a message pointed at', () => {
         await flush();
         const users = run.session.thread.list().filter((item) => item.kind === 'user');
         expect(users.at(-1)).toMatchObject({ text: 'and #Notes', references: ['note-1'] });
+        await run.session.dispose();
+    });
+
+    test('keeps the spelling it was sent with, through the queue and an edit, and only of what the host knows', async () => {
+        const asked: unknown[] = [];
+
+        const run = rig({
+            references: (attached) => {
+                asked.push(attached.names);
+
+                return named(attached);
+            }
+        });
+
+        const spelled = { 'view-sketch': 'Sketch 2', gone: 'Gone' };
+        run.session.send('#Sketch 2', { references: ['view-sketch', 'gone'], referenceNames: spelled });
+        await flush();
+        run.session.send('and #Sketch 2', { references: ['view-sketch'], referenceNames: spelled });
+        const waiting = run.session.info.queue![0]!;
+        expect(waiting.referenceNames).toEqual(spelled);
+        run.session.editQueued(waiting.id, 'or #Sketch 3', { references: ['view-sketch'], referenceNames: { 'view-sketch': 'Sketch 3' } });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        await flush();
+
+        const users = run.session.thread.list().filter((item) => item.kind === 'user');
+        expect(users.map((item) => item.referenceNames)).toEqual([{ 'view-sketch': 'Sketch 2' }, { 'view-sketch': 'Sketch 3' }]);
+        expect(asked).toEqual([spelled, { 'view-sketch': 'Sketch 3' }]);
+        await run.session.dispose();
+    });
+
+    test('keeps the spelling of a message that steers', async () => {
+        const run = rig({ references: named });
+        run.backend.steerTurn = async () => true;
+        run.session.send('original');
+        await flush();
+        await run.session.sendInput('#Sketch 2', { delivery: 'steer', references: ['view-sketch'], referenceNames: { 'view-sketch': 'Sketch 2' } });
+
+        const users = run.session.thread.list().filter((item) => item.kind === 'user');
+        expect(users.at(-1)?.referenceNames).toEqual({ 'view-sketch': 'Sketch 2' });
         await run.session.dispose();
     });
 
@@ -1065,7 +1135,8 @@ describe('a new process on the session of the one before it', () => {
 
     test.each([
         ['a change replaced it', (session: ChatSession) => void session.setAccount('claude-work')],
-        ['it was let go', (session: ChatSession) => void session.dropProcess()]
+        ['it was let go', (session: ChatSession) => void session.dropProcess()],
+        ['the host ended it', (session: ChatSession) => session.end('Stopped')]
     ])('starts once that one is gone, after %s', async (_shape, end) => {
         const { run, starts, exits } = await withSlowExit();
         end(run.session);

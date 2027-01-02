@@ -35,6 +35,12 @@ export function isTempName(name: string): boolean {
 export interface WriteAtomicOptions {
     /* Flushed to the disk before and after the rename, for a file whose loss costs a person their work. */
     durable?: boolean;
+
+    /*
+     * Called when the new file is in place but the flush of its folder failed, so a power cut can still bring the
+     * old one back. The write then resolves. Without this it rejects, as it does when the file was not replaced.
+     */
+    onUnflushed?: (error: unknown) => void;
 }
 
 async function createTemp(target: string, mode: number) {
@@ -73,6 +79,7 @@ export async function syncDirectory(path: string): Promise<void> {
  */
 export async function writeAtomic(target: string, content: string | Uint8Array, mode = 0o600, options: WriteAtomicOptions = {}): Promise<void> {
     const { path: temp, handle } = await createTemp(target, mode);
+    let replaced = false;
 
     try {
         try {
@@ -88,6 +95,7 @@ export async function writeAtomic(target: string, content: string | Uint8Array, 
         for (let attempt = 0; ; attempt++) {
             try {
                 await rename(temp, target);
+                replaced = true;
 
                 break;
             } catch (e) {
@@ -100,10 +108,20 @@ export async function writeAtomic(target: string, content: string | Uint8Array, 
         }
 
         if (options.durable) {
-            await syncDirectory(dirname(target));
+            try {
+                await syncDirectory(dirname(target));
+            } catch (e) {
+                if (!options.onUnflushed) {
+                    throw e;
+                }
+
+                options.onUnflushed(e);
+            }
         }
     } finally {
-        await rm(temp, { force: true });
+        if (!replaced) {
+            await rm(temp, { force: true });
+        }
     }
 }
 

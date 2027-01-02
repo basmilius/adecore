@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendLaunch, TurnInput } from '../backends/backend.ts';
-import type { ApiHostTools, ToolRounds } from './api-chat.ts';
+import { EventLog } from '../testing/watch.ts';
+import { ApiLimitError, type ApiHostTools, type ToolRounds } from './api-chat.ts';
 import { API_TOOLS, type ExecuteApiTool } from './api-tools.ts';
 import { ChatCompletionsBackend, type ChatCompletionsSpec, type ChatCompletionsUsage } from './chat-completions-backend.ts';
 
@@ -39,43 +41,17 @@ function reply(text: string) {
     });
 }
 
-/* What a backend reported, with a wait for the first event that fits (one already seen counts). */
-class EventLog {
-    readonly events: BackendEvent[] = [];
-    private waiters: Array<{ predicate: (event: BackendEvent) => boolean; resolve: (event: BackendEvent) => void }> = [];
-
-    onEvent(event: BackendEvent): void {
-        this.events.push(event);
-        const waiting = this.waiters;
-        this.waiters = [];
-
-        for (const waiter of waiting) {
-            if (waiter.predicate(event)) {
-                waiter.resolve(event);
-            } else {
-                this.waiters.push(waiter);
-            }
-        }
-    }
-
-    until(predicate: (event: BackendEvent) => boolean): Promise<BackendEvent> {
-        const seen = this.events.find(predicate);
-
-        return seen ? Promise.resolve(seen) : new Promise((resolve) => this.waiters.push({ predicate, resolve }));
-    }
-
-    get sessionId(): string {
-        return (this.events.find((event) => event.type === 'session') as { agentSessionId: string }).agentSessionId;
-    }
-}
-
 interface RigOptions {
+    httpError?: ChatCompletionsSpec['httpError'];
+    disconnected?: string;
     resume?: string;
     directory?: string;
     mode?: RuntimeMode;
     rounds?: ToolRounds;
     key?: string;
     hostTools?: ApiHostTools;
+    projectConfig?: boolean;
+    supportsTools?: boolean;
 }
 
 interface Body {
@@ -97,7 +73,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
     const tools: string[] = [];
     const usage: ChatCompletionsUsage[] = [];
     const state = { key: options.key ?? 'api-key', rounds: options.rounds ?? { roundsPerRun: 40, runs: 5 } };
-    const log = new EventLog();
+    const log = new EventLog<BackendEvent>();
 
     const spec: ChatCompletionsSpec = {
         name: 'Api',
@@ -116,9 +92,9 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
             resolveModel: (name) => (name === 'tool-model' ? name : null),
             contextWindowFor: () => 1000
         },
-        supportsTools: () => true,
+        supportsTools: () => options.supportsTools ?? true,
         toolRounds: () => state.rounds,
-        httpError: (status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`),
+        httpError: options.httpError ?? ((status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`)),
         onUsage: async (counted) => {
             usage.push(counted);
         },
@@ -126,7 +102,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         words: {
             noKey: 'Add an Api key.',
             unknownModel: 'Refresh the Api models.',
-            disconnected: 'Api was disconnected.',
+            disconnected: options.disconnected ?? 'Api was disconnected.',
             failed: 'Api could not finish this turn.',
             approval: 'Api requests access to this project.'
         }
@@ -148,10 +124,11 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         resume: options.resume ?? null,
         generation: 1,
         instructions: 'Be brief.',
-        resumeNote: null
+        resumeNote: null,
+        ...(options.projectConfig === undefined ? {} : { projectConfig: options.projectConfig })
     };
 
-    const backend = new ChatCompletionsBackend(launch, { onEvent: (event) => log.onEvent(event) }, spec, executeTool);
+    const backend = new ChatCompletionsBackend(launch, { onEvent: log.push }, spec, executeTool);
     backends.push(backend);
 
     return {
@@ -163,9 +140,14 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         tools,
         usage,
         get sessionId() {
-            return log.sessionId;
+            return (log.events.find((event) => event.type === 'session') as { agentSessionId: string }).agentSessionId;
         },
-        until: (predicate: (event: BackendEvent) => boolean) => log.until(predicate)
+        // The first event that fits; one already seen counts.
+        until: async (predicate: (event: BackendEvent) => boolean): Promise<BackendEvent> => {
+            await log.until((events) => events.some(predicate));
+
+            return log.events.find(predicate)!;
+        }
     };
 }
 
@@ -174,6 +156,15 @@ function isDone(event: BackendEvent) {
 }
 
 describe('a chat on a chat completions API', () => {
+    test('a chat closed while it starts stays closed', async () => {
+        const chat = await rig([]);
+        const starting = chat.backend.start();
+        await chat.backend.dispose();
+        await starting;
+        expect(chat.backend.running).toBe(false);
+        expect(chat.events.map((event) => event.type)).toEqual(['exit']);
+    });
+
     test('a tool runs only after approval and the model hears its result', async () => {
         const chat = await rig([listCall, () => reply('Two files.')]);
         await chat.backend.start();
@@ -365,6 +356,86 @@ describe('a chat on a chat completions API', () => {
         expect(JSON.stringify(chat.events)).not.toContain('api-key');
     });
 
+    test('a limit the host read behind a status ends the turn with that limit, and a status alone never does', async () => {
+        const limited = await rig([() => new Response('', { status: 429 })], {
+            httpError: async () => new ApiLimitError('Api reached the limit of the plan.', { kind: 'usage', resetsAt: 5000 })
+        });
+
+        await limited.backend.start();
+        limited.backend.sendTurn(turn);
+        expect(await limited.until(isDone)).toMatchObject({
+            state: 'error',
+            error: 'Api reached the limit of the plan.',
+            limit: { kind: 'usage', resetsAt: 5000 }
+        });
+
+        const busy = await rig([() => new Response('', { status: 429 })]);
+        await busy.backend.start();
+        busy.backend.sendTurn(turn);
+        expect(await busy.until(isDone)).not.toHaveProperty('limit');
+    });
+
+    test('a conversation that could not be saved ends without the limit, so nothing goes on with it once that passes', async () => {
+        const chat = await rig([() => new Response('', { status: 429 })], {
+            httpError: async () => {
+                await rm(chat.directory, { recursive: true });
+                await writeFile(chat.directory, 'in the way');
+
+                return new ApiLimitError('Api reached the limit of the plan.', { kind: 'usage', resetsAt: 5000 });
+            }
+        });
+
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        const done = await chat.until(isDone);
+        expect(done).toMatchObject({ state: 'error', error: 'Api could not save this conversation.' });
+        expect(done).not.toHaveProperty('limit');
+    });
+
+    test('a stop ends the turn at once while the host still reads what a status means', async () => {
+        const asked = Promise.withResolvers<void>();
+
+        const chat = await rig([() => new Response('', { status: 429 })], {
+            httpError: () => {
+                asked.resolve();
+
+                return new Promise<Error>(() => undefined);
+            }
+        });
+
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await asked.promise;
+        chat.backend.interrupt();
+        const done = await chat.until(isDone);
+        expect(done).toMatchObject({ state: 'aborted' });
+        expect(done).not.toHaveProperty('limit');
+    });
+
+    test('a host that never says what a status means costs the turn no more than a request may take', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const asked = Promise.withResolvers<void>();
+
+            const chat = await rig([() => new Response('', { status: 429 })], {
+                httpError: () => {
+                    asked.resolve();
+
+                    return new Promise<Error>(() => undefined);
+                }
+            });
+
+            await chat.backend.start();
+            chat.backend.sendTurn(turn);
+            await asked.promise;
+            jest.runOnlyPendingTimers();
+            expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api could not finish this turn.' });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('a failure that names nothing of its own ends the turn with the words for it', async () => {
         const chat = await rig([() => reply('Hi.')]);
         await chat.backend.start();
@@ -378,6 +449,23 @@ describe('a chat on a chat completions API', () => {
         broken.backend.sendTurn(turn);
 
         expect(await broken.until(isDone)).toMatchObject({ state: 'error', error: 'Api could not finish this turn.' });
+    });
+
+    test('the reason a key is gone reaches the person in the words of the host, whatever they start with', async () => {
+        const chat = await rig([], { disconnected: 'The key was removed.' });
+        await chat.backend.start();
+        chat.state.key = '';
+        chat.backend.sendTurn(turn);
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'The key was removed.' });
+    });
+
+    test('a conversation too large to save says to start a new chat', async () => {
+        const chat = await rig([]);
+        await chat.backend.start();
+        chat.backend.sendTurn({ ...turn, text: 'a'.repeat(21 * 1024 * 1024) });
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api conversation is too large. Start a new chat.' });
     });
 
     test('a resumed chat continues the saved conversation', async () => {
@@ -397,6 +485,20 @@ describe('a chat on a chat completions API', () => {
 
         const saved = JSON.parse(await readFile(join(first.directory, `${session}.json`), 'utf8'));
         expect(saved).toHaveLength(4);
+    });
+
+    test('a saved conversation that cannot be read fails the start, and its reason goes to the log', async () => {
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        try {
+            const session = randomUUID();
+            const chat = await rig([], { resume: session });
+            await mkdir(join(chat.directory, `${session}.json`));
+            await expect(chat.backend.start()).rejects.toThrow('Api could not read this conversation.');
+            expect(logged.mock.calls).toEqual([[expect.stringContaining(session), expect.stringContaining('EISDIR')]]);
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     test('a chat does not start without a key', async () => {
@@ -486,5 +588,128 @@ describe('the tools of the host', () => {
 
         const answers = chat.bodies.slice(1, 4).map((body) => body.messages.at(-1)?.content);
         expect(answers).toEqual(['Invalid or unsupported tool arguments.', 'Invalid or unsupported tool arguments.', 'Tool failed: the server went away']);
+    });
+});
+
+test('a closed backend stays closed on a second start', async () => {
+    const chat = await rig([]);
+    await chat.backend.start();
+    await chat.backend.dispose();
+    await chat.backend.start();
+
+    expect(chat.backend.running).toBe(false);
+    expect(chat.events.filter((event) => event.type === 'session')).toHaveLength(1);
+});
+
+describe('the instructions of the project', () => {
+    /* The system prompt of the first request, in a folder with these files. */
+    async function promptIn(files: Record<string, string>, options: RigOptions = {}, links: Record<string, string> = {}): Promise<string> {
+        const directory = await mkdtemp(join(tmpdir(), 'chat-completions-'));
+        folders.push(directory);
+        await Promise.all(Object.entries(files).map(([name, text]) => writeFile(join(directory, name), text)));
+        await Promise.all(Object.entries(links).map(([name, target]) => symlink(target, join(directory, name))));
+
+        const chat = await rig([() => reply('Done.')], { ...options, directory });
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await chat.until(isDone);
+
+        return chat.bodies[0]!.messages[0]!.content;
+    }
+
+    test('come from AGENTS.md, and from CLAUDE.md only without one', async () => {
+        const both = await promptIn({ 'AGENTS.md': 'Use tabs.', 'CLAUDE.md': 'Use spaces.' });
+        expect(both).toStartWith('Be brief.');
+        expect(both).toContain('AGENTS.md');
+        expect(both).toContain('Use tabs.');
+        expect(both).not.toContain('Use spaces.');
+
+        expect(await promptIn({ 'CLAUDE.md': 'Use spaces.' })).toContain('Use spaces.');
+        expect(await promptIn({ 'AGENTS.md': ' \n', 'CLAUDE.md': 'Use spaces.' })).toContain('Use spaces.');
+        expect(await promptIn({ 'README.md': 'Read me.' })).not.toContain('Read me.');
+    });
+
+    test('are the ones the chat started with, so the prompt cache holds', async () => {
+        const chat = await rig([() => reply('One.'), () => reply('Two.')]);
+        await writeFile(join(chat.directory, 'AGENTS.md'), 'Use tabs.');
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await chat.until(isDone);
+        await writeFile(join(chat.directory, 'AGENTS.md'), 'Use spaces.');
+        const seen = chat.events.length;
+        chat.backend.sendTurn(turn);
+        await chat.until((event) => isDone(event) && chat.events.indexOf(event, seen) >= seen);
+
+        expect(chat.bodies[1]!.messages[0]).toEqual(chat.bodies[0]!.messages[0]!);
+        expect(chat.bodies[1]!.messages[0]!.content).toContain('Use tabs.');
+    });
+
+    test('stop at 32 KiB on a whole character, and say where the rest is', async () => {
+        // Lines of 99 bytes after one byte, so the cut falls inside the 49th character of a line.
+        const line = `${'é'.repeat(49)}\n`;
+        const prompt = await promptIn({ 'AGENTS.md': `x${line.repeat(400)}THE END` });
+
+        expect(prompt).toContain(`x${line.repeat(330)}${'é'.repeat(48)}\n\nThis is the first 32 KiB.`);
+        expect(prompt).not.toContain('\uFFFD');
+        expect(prompt).not.toContain('THE END');
+        expect(prompt).toContain('Read the rest of AGENTS.md with read_file.');
+    });
+
+    test('name no read_file to a model without tools, nor for a file it refuses', async () => {
+        const line = `${'x'.repeat(63)}\n`;
+        const long = { 'AGENTS.md': line.repeat(600) };
+        const noTools = await promptIn(long, { supportsTools: false });
+        const tooLarge = await promptIn({ 'AGENTS.md': line.repeat(4097) });
+        const longLine = await promptIn({ 'AGENTS.md': `${line.repeat(600)}${'x'.repeat(6000)}\n` });
+        const binary = await promptIn({ 'AGENTS.md': `${line.repeat(600)}\u001b` });
+
+        for (const prompt of [noTools, tooLarge, longLine, binary]) {
+            expect(prompt).toContain('This is the first 32 KiB.');
+            expect(prompt).not.toContain('read_file');
+        }
+    });
+
+    test('name no read_file for a file with lines past its last offset', async () => {
+        const reachable = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_001) });
+        const tooMany = await promptIn({ 'AGENTS.md': 'x\n'.repeat(100_101) });
+
+        expect(reachable).toContain('Read the rest of AGENTS.md with read_file.');
+        expect(tooMany).toContain('This is the first 32 KiB.');
+        expect(tooMany).not.toContain('read_file');
+    });
+
+    // Windows has no file name with a backslash.
+    test.skipIf(process.platform === 'win32')('name no read_file for a link to a path it refuses', async () => {
+        const file = 'agents\\rules.md';
+        const prompt = await promptIn({ [file]: 'Use tabs.\n'.repeat(4000) }, {}, { 'AGENTS.md': file });
+
+        expect(prompt).toContain('This is the first 32 KiB.');
+        expect(prompt).not.toContain('read_file');
+    });
+
+    test('leave out a file with NUL bytes, which is no text', async () => {
+        const prompt = await promptIn({ 'AGENTS.md': 'U\0s\0e\0', 'CLAUDE.md': 'Use spaces.' });
+
+        expect(prompt).not.toContain('\0');
+        expect(prompt).toContain('Use spaces.');
+
+        const late = await promptIn({ 'AGENTS.md': `${'Use tabs.\n'.repeat(3277)}\0`, 'CLAUDE.md': 'Use spaces.' });
+
+        expect(late).not.toContain('Use tabs.');
+        expect(late).toContain('Use spaces.');
+    });
+
+    test('stay out of a folder the host does not trust', async () => {
+        expect(await promptIn({ 'AGENTS.md': 'Use tabs.' }, { projectConfig: false })).not.toContain('Use tabs.');
+    });
+
+    test('follow a link inside the folder, never one that leaves it or leads to a hidden file', async () => {
+        const outside = await mkdtemp(join(tmpdir(), 'chat-completions-'));
+        folders.push(outside);
+        await writeFile(join(outside, 'notes.md'), 'From outside.');
+
+        expect(await promptIn({ 'CLAUDE.md': 'Use spaces.' }, {}, { 'AGENTS.md': 'CLAUDE.md' })).toContain('Use spaces.');
+        expect(await promptIn({}, {}, { 'AGENTS.md': join(outside, 'notes.md') })).not.toContain('From outside.');
+        expect(await promptIn({ '.env': 'TOKEN=1' }, {}, { 'AGENTS.md': '.env' })).not.toContain('TOKEN=1');
     });
 });

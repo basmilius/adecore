@@ -33,8 +33,6 @@ export interface ShadowHomeReport {
     sharedLogin: boolean;
 }
 
-class ShadowHomeError extends Error {}
-
 type Existing = { kind: 'missing' } | { kind: 'link'; target: string } | { kind: 'real' };
 
 export async function existing(path: string): Promise<Existing> {
@@ -75,7 +73,7 @@ export async function prepareShadowHome(home: string, shadow: string): Promise<S
     const own = resolve(shadow);
 
     if (shared === own) {
-        throw new ShadowHomeError('The shadow home has to be another folder than the config folder');
+        throw new Error('The shadow home has to be another folder than the config folder');
     }
 
     for (const folder of SHARED_FOLDERS) {

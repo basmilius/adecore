@@ -1,3 +1,4 @@
+import { escapeRegExp } from '@adecore/utils/text';
 import type { GrammarState, Highlighter } from 'shiki';
 import { documentLanguageOf, loadDocumentLanguage } from './php-html.ts';
 import { scopeColorsOf, type ThemeRule } from './theme-scopes.ts';
@@ -30,7 +31,8 @@ function lineTokenizer(highlighter: Highlighter, language: string, theme: string
         tokenizeLine(text, state) {
             const options = {
                 lang: language,
-                theme,
+                // By registration, since Shiki keeps the old colors of a name whose theme was replaced.
+                theme: highlighter.getTheme(theme),
                 grammarState: (state ?? undefined) as GrammarState | undefined,
                 includeExplanation: 'tokenType'
             } as TokenOptions;
@@ -95,12 +97,7 @@ function loadOnce(highlighter: Highlighter, id: string): Promise<void> {
     })();
 
     loads.set(id, load);
-
-    void load.catch(() => {
-        if (loads.get(id) === load) {
-            loads.delete(id);
-        }
-    });
+    void load.catch(() => loads.delete(id));
 
     return load;
 }
@@ -138,7 +135,7 @@ function embedIndex(grammar: string): Promise<EmbeddedIndex> {
         } else if (grammar === 'vue' || grammar === 'svelte' || grammar === 'astro') {
             matcher = /\blang\s*=\s*["']([\w#+.-]+)["']/gi;
         } else {
-            const alternatives = [...names.keys()].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+            const alternatives = [...names.keys()].map(escapeRegExp).join('|');
             matcher = new RegExp(`(?<![\\w-])(${alternatives})(?![\\w-])`, 'gi');
         }
 
@@ -180,6 +177,13 @@ export async function loadGrammar(highlighter: Highlighter, grammar: string, tex
     return highlighter.getLoadedLanguages().includes(grammar);
 }
 
+/* Loading a theme that is there already replaces it for every other user of the shared highlighter. */
+export async function ensureTheme(highlighter: Highlighter, theme: string): Promise<void> {
+    if (!highlighter.getLoadedThemes().includes(theme)) {
+        await highlighter.loadTheme(theme as ThemeId);
+    }
+}
+
 /*
  * Colors with the viewer's highlighter, so a grammar loads once for both. A language Shiki has no
  * grammar for, or a theme it cannot load, is plain text.
@@ -194,9 +198,7 @@ export function shikiTokenizers(highlighter: () => Promise<Highlighter>): Tokeni
         const shiki = await highlighter();
 
         try {
-            if (!shiki.getLoadedThemes().includes(theme)) {
-                await shiki.loadTheme(theme as ThemeId);
-            }
+            await ensureTheme(shiki, theme);
 
             return (await loadGrammar(shiki, grammar, text)) ? lineTokenizer(shiki, grammar, theme, await embedIndex(grammar)) : null;
         } catch {
@@ -211,9 +213,7 @@ export function shikiScopeColors(highlighter: () => Promise<Highlighter>): Scope
         const shiki = await highlighter();
 
         try {
-            if (!shiki.getLoadedThemes().includes(theme)) {
-                await shiki.loadTheme(theme as ThemeId);
-            }
+            await ensureTheme(shiki, theme);
 
             return scopeColorsOf(shiki.getTheme(theme).settings as readonly ThemeRule[]);
         } catch {

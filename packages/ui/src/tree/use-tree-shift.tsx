@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { clampShift, maxShift, SHIFT_PROPERTY, shiftNeed, shiftThumb, sidewaysDelta } from './shift.ts';
+import { thumbOf } from '../scrollbar-geometry.ts';
+import { clampShift, maxShift, SHIFT_PROPERTY, shiftNeed, sidewaysDelta } from './shift.ts';
 
 const HIDE_AFTER = 900;
 
@@ -44,9 +45,10 @@ export function useTreeShift(source: TreeShiftSource, resetKey?: string): { atta
                 frame.style.setProperty(SHIFT_PROPERTY, `${shift}px`);
             }
 
-            const { left, width } = shiftThumb(shift, max, track.clientWidth, frame.clientWidth);
-            thumb.style.left = `${left}px`;
-            thumb.style.width = `${width}px`;
+            const view = frame.clientWidth;
+            const { offset, size } = thumbOf({ track: track.clientWidth, view, content: view + max }, shift);
+            thumb.style.left = `${offset}px`;
+            thumb.style.width = `${size}px`;
             track.toggleAttribute('data-visible', max > 0 && (scrolling || near));
         };
 

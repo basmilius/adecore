@@ -5,13 +5,17 @@ import type { AgentEvent, AgentSink } from '../events.ts';
 import { accountOfRecord, aggregate } from './aggregate.ts';
 import { ExchangeRates } from './exchange.ts';
 import { PriceBook } from './pricing.ts';
-import type { KnownProject } from './projects.ts';
+import { ProjectResolver, type KnownProject } from './projects.ts';
 import type { UsageRecord } from './record.ts';
 import type { UsageRootPath } from './roots.ts';
 import { UsageScanner, type ScanReport, type UsageScannerOptions } from './scanner.ts';
+import { indexBySession, sumSessions, type SessionIndex, type SessionUsage, type UsageSession } from './session-usage.ts';
 
 /* A scan this fresh answers the question the page is asking, so nothing is opened for it. */
 const SCAN_TTL_MS = 60_000;
+
+/* How long the history stays in memory after the last question: reading it again takes a moment, and it can be hundreds of megabytes. */
+const RELEASE_AFTER_MS = 10 * 60_000;
 
 interface UsageServiceOptions {
     home: string;
@@ -26,21 +30,28 @@ interface UsageServiceOptions {
     accounts?: () => UsageAccount[];
 }
 
-/* The accounts of the machine, and after them any a record names that the machine no longer has, under its id. */
-function withRecordAccounts(accounts: UsageAccount[], records: readonly UsageRecord[]): UsageAccount[] {
-    const listed = new Set(accounts.map((account) => account.id));
-    const gone: UsageAccount[] = [];
+/*
+ * The accounts the page can filter by: those of the machine, and after them any a record names that the
+ * machine no longer has, under its id. Every CLI has a default account, installed or not, so one no
+ * record names is left out; an account a person added stays, also before its first turn. So does one in
+ * `asked`, the accounts the page is held to, for the name and color it shows.
+ */
+function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[], asked: readonly string[]): UsageAccount[] {
+    const used = new Map<string, UsageAccount['kind']>();
 
     for (const record of records) {
         const id = accountOfRecord(record);
 
-        if (!listed.has(id)) {
-            listed.add(id);
-            gone.push({ id, kind: record.provider, label: id });
+        if (!used.has(id)) {
+            used.set(id, record.provider);
         }
     }
 
-    return [...accounts, ...gone];
+    const listed = accounts.filter((account) => account.id !== account.kind || used.has(account.id) || asked.includes(account.id));
+    const known = new Set(listed.map((account) => account.id));
+    const gone = [...used].filter(([id]) => !known.has(id)).map(([id, kind]) => ({ id, kind, label: id }));
+
+    return [...listed, ...gone];
 }
 
 const EMPTY_SCAN: ScanReport = { at: 0, files: 0, changedFiles: 0, durationMs: 0, roots: [] };
@@ -61,8 +72,10 @@ export class UsageService {
     private readonly followers = new Set<string>();
     private report: ScanReport = EMPTY_SCAN;
     private failed = false;
+    private bySession: { from: readonly UsageRecord[]; index: SessionIndex } | null = null;
     private inFlight: Promise<void> | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
+    private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(options: UsageServiceOptions) {
         this.scanner = new UsageScanner(options.home, options.roots, options.sessionAccounts ? { sessionAccounts: options.sessionAccounts } : {});
@@ -91,16 +104,20 @@ export class UsageService {
         if (this.followers.size === 0 && this.timer !== null) {
             clearInterval(this.timer);
             this.timer = null;
+            this.releaseLater();
         }
     }
 
     async summary(payload: UsageSummaryPayload): Promise<UsageSummaryResult> {
-        if (Date.now() - this.report.at > SCAN_TTL_MS) {
-            await this.rescan();
-        }
+        await this.fresh();
 
         const records = this.scanner.records();
-        const { buckets, models, projects, sessions } = await aggregate(records, payload, this.prices, await this.knownProjects());
+        const { buckets, models, projects, providers, slots, sessions } = await aggregate(
+            records,
+            payload,
+            this.prices,
+            new ProjectResolver(await this.knownProjects())
+        );
 
         return {
             from: payload.from,
@@ -110,6 +127,8 @@ export class UsageService {
             buckets,
             models,
             projects,
+            providers,
+            slots,
             sessions,
             scan: {
                 at: this.report.at,
@@ -122,14 +141,76 @@ export class UsageService {
             pricing: this.prices.pricing,
             rate: this.rates.current,
             roots: this.report.roots,
-            ...(this.accounts === null ? {} : { accounts: withRecordAccounts(this.accounts(), records) })
+            ...(this.accounts === null ? {} : { accounts: filterAccounts(this.accounts(), records, payload.accounts ?? []) })
         };
+    }
+
+    /*
+     * What each of these sessions spent since it began, in the order asked for; one nothing was counted for is left out.
+     * The records are laid out by session once per change of the history, so a call costs only the sessions it names.
+     */
+    async sessions(asked: readonly UsageSession[]): Promise<SessionUsage[]> {
+        await this.fresh();
+        const records = this.scanner.records();
+
+        if (this.bySession?.from !== records) {
+            this.bySession = { from: records, index: indexBySession(records, this.scanner.parents()) };
+        }
+
+        return sumSessions(asked, this.bySession.index, this.prices);
     }
 
     stop(): void {
         if (this.timer !== null) {
             clearInterval(this.timer);
             this.timer = null;
+        }
+
+        this.cancelRelease();
+    }
+
+    /* Every question starts here, so the time until the history is let go starts over with it. */
+    private async fresh(): Promise<void> {
+        this.releaseLater();
+
+        if (!this.scanner.holds || Date.now() - this.report.at > SCAN_TTL_MS) {
+            await this.rescan();
+        }
+
+        // A history that did not read back would count as no usage at all, while the caller still has its last answer.
+        if (!this.scanner.holds) {
+            throw new Error('The usage history could not be read');
+        }
+    }
+
+    private releaseLater(): void {
+        this.cancelRelease();
+
+        this.releaseTimer = setTimeout(() => {
+            this.releaseTimer = null;
+
+            // A page that is open keeps the history until it closes, which starts the wait again.
+            if (this.followers.size > 0) {
+                return;
+            }
+
+            if (this.inFlight !== null) {
+                this.releaseLater();
+
+                return;
+            }
+
+            this.scanner.release();
+            this.bySession = null;
+        }, RELEASE_AFTER_MS);
+
+        this.releaseTimer.unref?.();
+    }
+
+    private cancelRelease(): void {
+        if (this.releaseTimer !== null) {
+            clearTimeout(this.releaseTimer);
+            this.releaseTimer = null;
         }
     }
 

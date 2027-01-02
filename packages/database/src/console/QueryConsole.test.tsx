@@ -1,12 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { DatabaseStorage } from '../actions.ts';
-import type { Connection, DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
+import type { Connection } from '../client/types.ts';
 import type { StatementResult } from '../protocol/index.ts';
+import { render } from '../testing/markup.tsx';
 import { historyKey, serializeHistory, type HistoryEntry } from './history.ts';
 import { HistoryPanel } from './HistoryPanel.tsx';
 import { statementLabel } from './labels.ts';
@@ -14,22 +10,6 @@ import { QueryConsole } from './QueryConsole.tsx';
 import { SchemaPicker } from './SchemaPicker.tsx';
 import { StatementResultView } from './StatementResultView.tsx';
 import { TransactionControls } from './TransactionControls.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = { session: () => ({}) } as unknown as DatabaseClient;
-
-function render(node: ReactNode, storage?: DatabaseStorage): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client} storage={storage}>
-                {node}
-            </DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const connection: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite' } };
 
@@ -72,10 +52,9 @@ describe('QueryConsole toolbar', () => {
         expect(markup).not.toContain('aria-label="Schema"');
     });
 
-    test('keeps the history closed until it is asked for, behind a button like Run all', () => {
+    test('keeps the history closed until it is asked for', () => {
         const markup = render(<QueryConsole connection={connection} />);
         expect(markup).toMatch(/aria-pressed="false"[^>]*>.*History/);
-        expect(markup).toMatch(/<button[^>]*class="[^"]*border-field-border[^"]*"[^>]*aria-pressed="false"/);
         expect(markup).not.toContain('Search history');
     });
 
@@ -98,7 +77,7 @@ describe('QueryConsole toolbar', () => {
 
     test('opens the history beside the editor with the runs kept for this connection', () => {
         const storage: DatabaseStorage = { get: (key) => (key === historyKey('one') ? serializeHistory(entries) : null), set: () => {} };
-        const markup = render(<QueryConsole connection={connection} defaultHistoryOpen />, storage);
+        const markup = render(<QueryConsole connection={connection} defaultHistoryOpen />, { storage });
         expect(markup).toContain('aria-label="Search history"');
         expect(markup).toContain('SELECT * FROM users');
         expect(markup).toContain('DELETE FROM orders');
@@ -108,20 +87,19 @@ describe('QueryConsole toolbar', () => {
 
     test('has nothing in the history of a connection that never ran', () => {
         const storage: DatabaseStorage = { get: (key) => (key === historyKey('other') ? serializeHistory(entries) : null), set: () => {} };
-        const markup = render(<QueryConsole connection={connection} defaultHistoryOpen />, storage);
+        const markup = render(<QueryConsole connection={connection} defaultHistoryOpen />, { storage });
         expect(markup).toContain('No history yet');
         expect(markup).not.toContain('DELETE FROM orders');
     });
 });
 
 describe('HistoryPanel', () => {
-    test('says when nothing was run and when the search finds nothing', () => {
-        expect(render(<HistoryPanel entries={[]} onPick={() => {}} onClear={() => {}} />)).toContain('No history yet');
-    });
-
     test('lists the runs with their outcome and does not offer to clear an empty list', () => {
         const markup = render(<HistoryPanel entries={entries} onPick={() => {}} onClear={() => {}} />);
         expect(markup).toContain('Click to edit, double click to run.');
+        expect(markup.indexOf('SELECT * FROM users')).toBeLessThan(markup.indexOf('lucide-circle-check'));
+        expect(markup.indexOf('lucide-circle-check')).toBeLessThan(markup.indexOf('DELETE FROM orders'));
+        expect(markup.indexOf('DELETE FROM orders')).toBeLessThan(markup.indexOf('lucide-circle-alert'));
         expect(render(<HistoryPanel entries={[]} onPick={() => {}} onClear={() => {}} />)).toMatch(
             /<button[^>]* disabled=""[^>]*aria-label="Clear history"|aria-label="Clear history"[^>]* disabled=""/
         );
@@ -160,6 +138,9 @@ describe('SchemaPicker', () => {
 });
 
 describe('StatementResultView', () => {
+    const view = (props: Omit<Parameters<typeof StatementResultView>[0], 'onValuePanelOpenChange'>) =>
+        render(<StatementResultView onValuePanelOpenChange={() => {}} {...props} />);
+
     test('shows a result set in a grid with its row count and time', () => {
         const result: StatementResult = {
             kind: 'rows',
@@ -170,14 +151,14 @@ describe('StatementResultView', () => {
             elapsedMs: 1.25
         };
 
-        const markup = render(<StatementResultView result={result} />);
+        const markup = view({ result });
         expect(markup).toContain('role="grid"');
         expect(markup).toContain('Rows: 2');
         expect(markup).toContain('More rows not shown.');
         expect(markup).toContain('1.3 ms');
     });
 
-    test('offers the value panel toggle only when someone listens', () => {
+    test('says in the value panel toggle whether the panel is open', () => {
         const result: StatementResult = {
             kind: 'rows',
             sql: 'SELECT 1',
@@ -187,11 +168,8 @@ describe('StatementResultView', () => {
             elapsedMs: 1
         };
 
-        expect(render(<StatementResultView result={result} />)).not.toContain('Value panel');
-        expect(render(<StatementResultView result={result} onValuePanelOpenChange={() => {}} />)).toMatch(/aria-label="Value panel"[^>]* aria-pressed="false"/);
-        expect(render(<StatementResultView result={result} valuePanelOpen onValuePanelOpenChange={() => {}} />)).toMatch(
-            /aria-label="Value panel"[^>]* aria-pressed="true"/
-        );
+        expect(view({ result })).toMatch(/aria-label="Value panel"[^>]* aria-pressed="false"/);
+        expect(view({ result, valuePanelOpen: true })).toMatch(/aria-label="Value panel"[^>]* aria-pressed="true"/);
     });
 
     test('pages: counts rows on from the page before and offers previous and next', () => {
@@ -204,7 +182,7 @@ describe('StatementResultView', () => {
             elapsedMs: 1
         };
 
-        const markup = render(<StatementResultView result={result} offset={500} pager={{ page: 2, loading: false, onPrevious: () => {}, onNext: () => {} }} />);
+        const markup = view({ result, offset: 500, pager: { page: 2, loading: false, onPrevious: () => {}, onNext: () => {} } });
         expect(markup).toContain('Rows: 501 to 502');
         expect(markup).toContain('Page 2');
         expect(markup).not.toContain('More rows not shown.');
@@ -222,7 +200,7 @@ describe('StatementResultView', () => {
             elapsedMs: 1
         };
 
-        const markup = render(<StatementResultView result={result} pager={{ page: 1, loading: false, onPrevious: () => {}, onNext: () => {} }} />);
+        const markup = view({ result, pager: { page: 1, loading: false, onPrevious: () => {}, onNext: () => {} } });
         expect(markup).toMatch(/aria-label="Previous page"[^>]* disabled=""|disabled=""[^>]*aria-label="Previous page"/);
         expect(markup).toMatch(/aria-label="Next page"[^>]* disabled=""|disabled=""[^>]*aria-label="Next page"/);
     });
@@ -237,25 +215,21 @@ describe('StatementResultView', () => {
             elapsedMs: 1
         };
 
-        expect(render(<StatementResultView result={result} />)).not.toContain('Export result');
-        expect(render(<StatementResultView result={result} onExport={() => {}} />)).toContain('aria-label="Export result"');
+        expect(view({ result })).not.toContain('Export result');
+        expect(view({ result, onExport: () => {} })).toContain('aria-label="Export result"');
     });
 
     test('says how many rows a statement affected, and the last insert id', () => {
-        const markup = render(<StatementResultView result={{ kind: 'done', sql: 'INSERT', affected: 1, lastInsertId: 42, elapsedMs: 3 }} />);
+        const markup = view({ result: { kind: 'done', sql: 'INSERT', affected: 1, lastInsertId: 42, elapsedMs: 3 } });
         expect(markup).toContain('1 row affected');
         expect(markup).toContain('Last insert id: 42');
-        expect(render(<StatementResultView result={{ kind: 'done', sql: 'UPDATE', affected: 1234, lastInsertId: null, elapsedMs: 3 }} />)).toContain(
-            '1,234 rows affected'
-        );
+        expect(view({ result: { kind: 'done', sql: 'UPDATE', affected: 1234, lastInsertId: null, elapsedMs: 3 } })).toContain('1,234 rows affected');
     });
 
     test('shows the error with its SQLSTATE', () => {
-        const markup = render(
-            <StatementResultView
-                result={{ kind: 'error', sql: 'SELEC', error: { code: 'query-failed', message: 'syntax error', sqlState: '42000' }, elapsedMs: 1 }}
-            />
-        );
+        const markup = view({
+            result: { kind: 'error', sql: 'SELEC', error: { code: 'query-failed', message: 'syntax error', sqlState: '42000' }, elapsedMs: 1 }
+        });
 
         expect(markup).toContain('syntax error');
         expect(markup).toContain('SQLSTATE 42000');

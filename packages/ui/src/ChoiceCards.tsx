@@ -93,7 +93,7 @@ export function ChoiceCards<Value extends string | number>({
         <RadioGroup
             ref={ref}
             value={value}
-            onValueChange={(next) => onValueChange(next as Value)}
+            onValueChange={(next) => onValueChange(next)}
             disabled={disabled}
             aria-label={label}
             className={clsx('grid gap-2', columns !== undefined || vertical ? 'grid-flow-row' : 'auto-cols-fr grid-flow-col', className)}

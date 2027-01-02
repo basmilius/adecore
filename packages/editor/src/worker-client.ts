@@ -1,3 +1,5 @@
+import { scheduleTimer } from './schedule.ts';
+
 export type WorkerRequestPort = Pick<Worker, 'addEventListener' | 'removeEventListener' | 'postMessage' | 'terminate'>;
 export type WorkerRequestErrorKind = 'timeout' | 'superseded' | 'unavailable' | 'error' | 'disposed';
 
@@ -26,12 +28,6 @@ export interface WorkerRequestClient<Input extends { id: number }, Output extend
     cancel(): void;
     release(): void;
     dispose(): void;
-}
-
-function scheduleTimer(callback: () => void, delay: number): () => void {
-    const timer = setTimeout(callback, delay);
-
-    return () => clearTimeout(timer);
 }
 
 export function createWorkerRequestClient<Input extends { id: number }, Output extends { id: number }>(

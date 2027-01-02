@@ -163,18 +163,6 @@ export function createSyntaxService(options: DiffSyntaxServiceOptions): DiffSynt
 
     const key = (generation: number, index: number): string => `${generation}:${index}`;
 
-    const cancel = (generation: number): void => {
-        for (const [id, request] of requests) {
-            if (request.generation === generation) {
-                requests.delete(id);
-
-                for (const resolve of request.resolve) {
-                    resolve();
-                }
-            }
-        }
-    };
-
     const trim = (): void => {
         for (const [generation, entry] of entries) {
             if (count <= maxLines) {
@@ -197,6 +185,14 @@ export function createSyntaxService(options: DiffSyntaxServiceOptions): DiffSynt
 
         for (const resolve of request.resolve) {
             resolve();
+        }
+    };
+
+    const cancel = (generation: number): void => {
+        for (const request of requests.values()) {
+            if (request.generation === generation) {
+                finish(request);
+            }
         }
     };
 
@@ -288,10 +284,6 @@ export function createSyntaxService(options: DiffSyntaxServiceOptions): DiffSynt
 
     const dispose = (): void => {
         stopped = true;
-
-        for (const generation of entries.keys()) {
-            cancel(generation);
-        }
 
         for (const request of requests.values()) {
             finish(request);

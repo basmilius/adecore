@@ -1,38 +1,44 @@
 import type { AgentKind, ChatQueuedMessage, ModelSelection } from '@adecore/agent-contracts';
-import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
+import { Button, Icon, Kbd, PromptDialog, shortcut, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
+import type { EditorState } from '@codemirror/state';
 import clsx from 'clsx';
-import { ChevronDown } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ListPlus } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../chat-client';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
-import { useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from '../../host/host-hooks';
+import { useHostCanOrderQueue, useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
 import { failedSendOutcome, sendOutcome, type ChatSendAnswer } from '../composer-send';
-import { isEmptyDraft, outgoingText, useFilesUnstored } from '../drafts';
+import { isEmptyDraft, outgoingMessage, useUnstoredPart } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
+import { sendDestination, waitingTasks, type SendDestination } from '../logic/send-destination';
 import { canSteer } from '../logic/steer';
 import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
+import type { DraftQuote } from '../quote';
 import { dismissResumeCompaction } from '../resume-compaction-dismissals';
 import { sendShortcut } from '../send-key';
-import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd } from '../timeline-scroll';
+import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd, timelineReadBack } from '../timeline-scroll';
 import { ChatActivity } from './ChatActivity';
 import { chipDecorations } from './composer/chips';
 import { ComposerBox } from './composer/ComposerBox';
 import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
-import { DraftAttachments, DraftQuote } from './composer/DraftParts';
+import { DraftAttachments } from './composer/DraftParts';
 import { imagesOf, type ImagesChange } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
-import { QueuedMessages } from './composer/QueuedMessages';
+import { QuestionHint } from './composer/QuestionHint';
+import { quotesOf } from './composer/quote-field';
 import { pointSurface, pressSurface } from './composer/surface';
+import { TaskList } from './composer/TaskList';
+import { useAltHeld } from './composer/use-alt-held';
 import { useChatControls } from './composer/use-chat-controls';
 import { useCompactionOffer } from './composer/use-compaction-offer';
 import { useComposerDraft } from './composer/use-composer-draft';
@@ -43,6 +49,7 @@ import { LEAVE_DROPS_TO_THE_CARD, useDraftFiles } from './composer/use-draft-fil
 import { useEffortStepper } from './composer/use-effort-stepper';
 import { heldMessageNotice, imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
 import { usePendingRequests } from './composer/use-pending-requests';
+import { usePointHold } from './composer/use-point-hold';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
 import { usePromptSuggestion } from './composer/use-prompt-suggestion';
@@ -68,6 +75,12 @@ interface ComposerProps {
     readOnly?: boolean;
     /* Off where the app shows the chat's workflows somewhere else, such as beside its node. */
     workflowPill?: boolean;
+    /*
+     * Shows only the input while the focus is somewhere else and there is nothing to act on: no draft, running turn,
+     * queue or notice. For a view where the composer is not what a person comes for. With `scrolled` it does so while
+     * a person reads back in the thread, also with a draft, until they press or type in it.
+     */
+    collapsible?: boolean | 'scrolled';
     /* Opened for one CLI from a menu. The model is the remembered one and there is nothing to pick. */
     providerFixed: boolean;
     /*
@@ -86,17 +99,32 @@ interface ComposerProps {
 }
 
 const NO_IMAGE_REFS: readonly ImageRef[] = [];
+const NO_QUOTES: readonly DraftQuote[] = [];
 
-function sendLabelKey(busy: boolean, steerable: boolean, delivery: 'queue' | 'steer'): string {
-    if (!busy) {
-        return 'composer.send';
+/* What the person wrote: the text with spaces where a pill or a question stands. */
+function ownText(text: string, state: EditorState): string {
+    return withoutRanges(text, [...imagesOf(state).refs, ...quotesOf(state)]);
+}
+
+const ALT_ENTER = shortcut('Alt+Enter');
+
+/* The words for where a press sends, with what Option or Alt makes of it where that is something else. */
+function sendLabelKey(destination: SendDestination, other: SendDestination, asked: boolean, alternate: boolean): string {
+    const hinted = !alternate && other !== destination;
+
+    if (destination === 'list') {
+        return hinted ? 'composer.sendTo.listOrAgent' : 'composer.sendTo.list';
     }
 
-    if (!steerable) {
-        return 'composer.queueButton';
+    if (destination === 'steer') {
+        return hinted ? 'composer.sendTo.steerOrList' : 'composer.sendTo.steer';
     }
 
-    return delivery === 'steer' ? 'composer.steerButton' : 'composer.queueWithSteerButton';
+    if (asked) {
+        return hinted ? 'composer.sendTo.answerOrList' : 'composer.sendTo.answer';
+    }
+
+    return hinted ? 'composer.sendTo.agentOrList' : 'composer.sendTo.agent';
 }
 
 function ChatComposer({
@@ -107,6 +135,7 @@ function ChatComposer({
     disabled,
     readOnly = false,
     workflowPill = true,
+    collapsible = false,
     providerFixed,
     onSend,
     onRetarget
@@ -121,6 +150,7 @@ function ChatComposer({
     const capabilities = provider?.capabilities;
     const steerable = canSteer(capabilities);
     const writable = !disabled && !readOnly;
+    const ordersQueue = useHostCanOrderQueue(scope.id, chatId);
     const busy = info.activeTurnId !== null;
     const inputRef = useRef<ComposerInputHandle>(null);
     const [dictationToolbar, setDictationToolbar] = useState<HTMLDivElement | null>(null);
@@ -157,7 +187,8 @@ function ChatComposer({
     });
 
     // Counted as it leaves: trimmed, and with each pill as the label it is sent as.
-    const guard = promptGuard(outgoingText(draft));
+    const outgoing = outgoingMessage(draft).text;
+    const guard = promptGuard(outgoing);
     const continuable = useContinuableTurn(chatId, info);
     // The stopped turn something went out for, since the chat takes a moment to answer and Continue must not stand there meanwhile.
     const [sentFor, setSentFor] = useState<string | null>(null);
@@ -183,12 +214,28 @@ function ChatComposer({
         }
     });
 
+    // As it leaves too: a question that opens with a slash is no command.
+    const sendInput = { info, text: outgoing, steerable, sendDelivery, ordersQueue };
+
+    const deliver = (alternate: boolean): Pick<ChatSendExtras, 'delivery' | 'listed'> => {
+        const destination = sendDestination(sendInput, alternate);
+
+        if (destination === 'list') {
+            return { delivery: 'queue', ...(ordersQueue ? { listed: true } : {}) };
+        }
+
+        // Where nothing runs a steer goes to the agent ahead of a list that a stop or an error holds.
+        const ahead = !busy && (info.queue ?? []).length > 0;
+        const prefersSteer = steerable && (sendDelivery === 'steer') !== alternate;
+
+        return { delivery: destination === 'steer' || ahead || prefersSteer ? 'steer' : 'queue' };
+    };
+
     const { submit, continueTurn, restoreStashed, toggleStash, cancelWaiting } = useComposerSubmit({
         chatId,
         writable,
         guard,
-        steerable,
-        sendDelivery,
+        deliver,
         draft: box,
         menus,
         controls,
@@ -250,7 +297,9 @@ function ChatComposer({
     const heldLine = waitingBeside === undefined ? null : heldMessageNotice(waitingBeside, editingId !== null, t);
 
     // A queued message open in the box is no draft: its files are kept by the machine.
-    const filesUnstored = useFilesUnstored(chatId) && box.editing === null && draft.attachments.length > 0;
+    const unstoredPart = useUnstoredPart(chatId);
+    const draftUnstored = unstoredPart === 'draft' && box.editing === null && !isEmptyDraft(draft);
+    const filesUnstored = unstoredPart === 'files' && box.editing === null && draft.attachments.length > 0;
 
     const pending = usePendingRequests(chatId);
     const compactionOffer = useCompactionOffer(chatId, info, capabilities?.compaction);
@@ -269,7 +318,7 @@ function ChatComposer({
     const editorExtensions = [
         chipDecorations({
             mentions: draft.mentions,
-            skills: draft.skills,
+            skills: menus.pickedSkills,
             references: menus.referenceChips,
             referenceIcon: host.ReferenceIcon,
             named: menus.namedLook,
@@ -321,16 +370,34 @@ function ChatComposer({
     };
 
     const strip = draftFiles(draft.text, draft.imageRefs ?? NO_IMAGE_REFS, draft.attachments);
-    const queue = info.queue ?? [];
-    const heldTask = info.queueHeld?.task;
-    const held = info.queueHeld === undefined ? undefined : { task: (info.background ?? []).find((task) => task.id === heldTask) ?? null };
     const empty = isEmptyDraft(draft);
+    const hasTasks = waitingTasks(info).length > 0 || (info.queueStarted ?? []).length > 0;
+
+    const usual = sendDestination(sendInput, false);
+    const withAlt = sendDestination(sendInput, true);
+    const altHeld = useAltHeld(editingId === null && !empty && usual !== withAlt);
+    const destination = altHeld ? withAlt : usual;
+
+    const canContinue = continuable !== null && continuable !== sentFor && empty && writable && pending.length === 0 && extraPrompts.length === 0;
+    const byScroll = collapsible === 'scrolled';
+    const readBack = useSyncExternalStore(subscribeTimelineEnd, () => timelineReadBack(chatId));
+    const inUse =
+        (!empty && !byScroll) ||
+        busy ||
+        canContinue ||
+        hasTasks ||
+        editingId !== null ||
+        heldLine !== null ||
+        notice.notice !== null ||
+        controls.modelPickerOpen;
 
     useEffect(() => {
         if (focused) {
             inputRef.current?.focus();
         }
     }, [focused]);
+
+    const points = usePointHold({ draft, generation: box.generation, inputRef, setNotice: notice.setNotice });
 
     const onKeyDown = composerKeyHandler({
         chatId,
@@ -344,7 +411,9 @@ function ChatComposer({
         toggleStash,
         submit,
         cancelEdit: () => queueEdit?.cancel() ?? false,
-        cancelImport: files.cancelImport
+        cancelImport: files.cancelImport,
+        holdPoints: points.hold,
+        pointsHeld: points.held
     });
 
     return (
@@ -367,7 +436,10 @@ function ChatComposer({
             {/* Above the status line, whose fade starts under the card's lower edge. */}
             <ComposerBox
                 dragging={files.dragging}
-                className="@container/composer pointer-events-auto relative z-1 shadow-float backdrop-blur-[14px]"
+                collapsible={collapsible !== false}
+                away={byScroll ? readBack : undefined}
+                expanded={inUse}
+                className="@container/composer pointer-events-auto relative z-1 shadow-float [backdrop-filter:var(--composer-backdrop,blur(14px))]"
                 {...files.dropTarget}
             >
                 {host.ComposerHeaderSlot && <host.ComposerHeaderSlot scopeId={scope.id} chatId={chatId} disabled={!writable} focused={focused} />}
@@ -398,66 +470,57 @@ function ChatComposer({
                             />
                         )}
                         <ComposerMenu menus={menus} />
-                        {(queue.length > 0 || editingId !== null) && (
-                            <QueuedMessages
+                        {(hasTasks || editingId !== null) && (
+                            <TaskList
                                 chatId={chatId}
-                                queue={queue}
-                                paused={info.queuePaused === true}
-                                held={held}
+                                info={info}
                                 takingBack={takingBack !== null || queueEdit?.starting === true}
                                 editingId={editingId}
                                 onEdit={editQueued}
                             />
                         )}
-                        {draft.quote !== '' && (
-                            <DraftQuote
-                                chatId={chatId}
-                                quote={draft.quote}
-                                source={draft.quoteSource}
-                                onRemove={box.removeQuote}
-                                onSourceGone={() => notice.setNotice(t('rows.user.quoteGone'), 'info')}
-                            />
-                        )}
                         {strip.length > 0 && (
                             <DraftAttachments files={strip} lit={lit} onLit={setLit} onRemove={box.removeAttachment} onName={files.nameImage} />
                         )}
-                        <ComposerInput
-                            ref={inputRef}
-                            dictationToolbar={dictationToolbar}
-                            className="composer-input select-text text-sm leading-normal text-text"
-                            value={draft.text}
-                            images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS }}
-                            draftId={box.generation}
-                            placeholder={placeholder}
-                            disabled={!writable}
-                            tabbable={focused}
-                            extensions={editorExtensions}
-                            aria={menus.inputAria}
-                            onChange={(value, selection, state) => {
-                                hold.noteInput();
-                                // The next edit closes an offer to undo the one before it.
-                                notice.dismissAction();
+                        <QuestionHint>
+                            <ComposerInput
+                                ref={inputRef}
+                                dictationToolbar={dictationToolbar}
+                                className="composer-input select-text text-sm leading-normal text-text"
+                                value={draft.text}
+                                images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS, quotes: draft.quotes ?? NO_QUOTES }}
+                                draftId={box.generation}
+                                placeholder={placeholder}
+                                disabled={!writable}
+                                tabbable={focused || collapsible === true}
+                                extensions={editorExtensions}
+                                aria={menus.inputAria}
+                                onChange={(value, selection, state) => {
+                                    hold.noteInput();
+                                    // The next edit closes an offer to undo the one before it.
+                                    notice.dismissAction();
 
-                                if (!files.landing.current) {
-                                    cancelWaiting();
-                                }
+                                    if (!files.landing.current) {
+                                        cancelWaiting();
+                                    }
 
-                                box.edited(value);
-                                menus.setMenuIndex(0);
-                                menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
-                                history.edited(value);
-                            }}
-                            onImagesChange={onImagesChange}
-                            onSelectionChange={(value, selection, state) => menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state)}
-                            onBlur={() => {
-                                menus.close();
-                                hold.release('blur');
-                            }}
-                            onComposing={hold.setComposing}
-                            onKeyDown={onKeyDown}
-                            onPaste={files.onPaste}
-                            onCopy={files.onCopy}
-                        />
+                                    box.edited(value);
+                                    menus.setMenuIndex(0);
+                                    menus.trackTriggers(ownText(value, state), selection, state);
+                                    history.edited(value);
+                                }}
+                                onImagesChange={onImagesChange}
+                                onSelectionChange={(value, selection, state) => menus.trackTriggers(ownText(value, state), selection, state)}
+                                onBlur={() => {
+                                    menus.close();
+                                    hold.release('blur');
+                                }}
+                                onComposing={hold.setComposing}
+                                onKeyDown={onKeyDown}
+                                onPaste={files.onPaste}
+                                onCopy={files.onCopy}
+                            />
+                        </QuestionHint>
                         {waitingBeside && heldLine && (
                             <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
                                 <span className="min-w-0">{heldLine.text}</span>
@@ -468,9 +531,13 @@ function ChatComposer({
                                 )}
                             </div>
                         )}
-                        {filesUnstored && (
+                        {(draftUnstored || filesUnstored) && (
                             <div className="px-5 pb-1 text-xs text-text-muted @max-md/composer:px-3.5" role="status">
-                                <span>{t('composer.notice.filesUnstored', { count: draft.attachments.length })}</span>
+                                <span>
+                                    {draftUnstored
+                                        ? t('composer.notice.draftUnstored')
+                                        : t('composer.notice.filesUnstored', { count: draft.attachments.length })}
+                                </span>
                             </div>
                         )}
                         {notice.notice && (
@@ -513,13 +580,14 @@ function ChatComposer({
                             send={{
                                 visible: !busy || !empty,
                                 disabled: empty || !writable || guard.tooLong,
-                                label: editingId === null ? t(sendLabelKey(busy, steerable, sendDelivery)) : t('composer.save'),
-                                kbd: sendShortcut(sendKey, draft.text.includes('\n')),
+                                icon: editingId !== null ? Check : destination === 'list' ? ListPlus : ArrowUp,
+                                label:
+                                    editingId === null
+                                        ? t(sendLabelKey(destination, altHeld ? usual : withAlt, info.queueAsked !== undefined && !busy, altHeld))
+                                        : t('composer.save'),
+                                kbd: altHeld ? ALT_ENTER : sendShortcut(sendKey, draft.text.includes('\n')),
                                 onSend: (alternate) => submit(alternate ? 'alternate' : 'default'),
-                                onContinue:
-                                    continuable !== null && continuable !== sentFor && empty && writable && pending.length === 0 && extraPrompts.length === 0
-                                        ? continueTurn
-                                        : null
+                                onContinue: canContinue ? continueTurn : null
                             }}
                             dictationToolbar={setDictationToolbar}
                             onFiles={(picked) => {

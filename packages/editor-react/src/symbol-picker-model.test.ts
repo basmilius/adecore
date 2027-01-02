@@ -1,10 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { entriesOf, filterEntries, groupEntries, groupOfKind, letterOfKind, modeOf, scoreOf, workspaceEntriesOf } from './symbol-picker-model.ts';
-
-function at(line: number, character = 0) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function range(line: number) {
     return { start: at(line), end: at(line + 2) };

@@ -1,6 +1,6 @@
 import type { UiTone } from '@adecore/intelligent-ui';
 import type { PillProps } from '@adecore/ui';
-import { CircleCheck, Info, MessageCircle, OctagonAlert, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info, MessageCircle, TriangleAlert, type LucideIcon } from 'lucide-react';
 
 /* Every tone has an icon of its own, so color is never the only thing that tells two apart. */
 export const UI_TONE_ICONS: Readonly<Record<UiTone, LucideIcon>> = {
@@ -8,7 +8,7 @@ export const UI_TONE_ICONS: Readonly<Record<UiTone, LucideIcon>> = {
     info: Info,
     success: CircleCheck,
     warning: TriangleAlert,
-    danger: OctagonAlert
+    danger: CircleAlert
 };
 
 export const UI_TONE_TEXT: Readonly<Record<UiTone, string>> = {
@@ -19,15 +19,6 @@ export const UI_TONE_TEXT: Readonly<Record<UiTone, string>> = {
     danger: 'text-status-error'
 };
 
-/* The tone mixed over the ground, for a surface such as a callout. */
-export const UI_TONE_SURFACE: Readonly<Record<UiTone, string>> = {
-    neutral: 'bg-text/7',
-    info: 'bg-status-running/10',
-    success: 'bg-positive/10',
-    warning: 'bg-status-needs-you/12',
-    danger: 'bg-status-error/10'
-};
-
 export const UI_TONE_PILL: Readonly<Record<UiTone, NonNullable<PillProps['tone']>>> = {
     neutral: 'muted',
     info: 'accent',
@@ -36,9 +27,9 @@ export const UI_TONE_PILL: Readonly<Record<UiTone, NonNullable<PillProps['tone']
     danger: 'error'
 };
 
-/* The tone at full strength, for the square that carries the icon of a Summary. */
+/* The tone at full strength, for the bar beside a Quote. */
 export const UI_TONE_FILL: Readonly<Record<UiTone, string>> = {
-    neutral: 'bg-text-muted',
+    neutral: 'bg-border-strong',
     info: 'bg-status-running',
     success: 'bg-positive',
     warning: 'bg-status-needs-you',

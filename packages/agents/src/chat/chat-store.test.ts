@@ -2,28 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatEvent, ChatInfo, ChatItem } from '@adecore/agent-contracts';
+import type { ChatEvent, ChatItem } from '@adecore/agent-contracts';
 import { ChatLog } from './chat-log.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
-
-function info(patch: Partial<ChatInfo> = {}): ChatInfo {
-    return {
-        chatId: 'chat',
-        provider: 'claude',
-        cwd: '/',
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 0,
-        ...patch
-    };
-}
 
 function user(id: string, text: string): ChatItem {
     return { id, kind: 'user', createdAt: 1, turnId: null, text };
@@ -68,6 +50,27 @@ describe('ChatStore', () => {
         expect(read?.uiAccess).toEqual({ reply: { root: '/old' } });
         expect(read?.items[0]).toMatchObject({ uiQueries: { authorChatId: 'chat', blocks: {} } });
         expect(JSON.stringify(read?.items)).not.toContain('/old');
+    });
+
+    test('reads the quote source a message used to name as its one quote, in the snapshot, the queue and the log', async () => {
+        const text = '> One.\n>\n> Two.\n\nWhy?';
+        const quotes = [{ from: 0, to: 15, answer: { from: 17, to: 21 }, source: { kind: 'reply', itemId: 'reply' } }];
+        const old = { text, quoteSource: { itemId: 'reply' } };
+        await store.write('chat', info(), []);
+        const path = join(store.dir, 'chat.json');
+        const record = JSON.parse(await readFile(path, 'utf8'));
+        record.items = [{ ...user('u1', ''), ...old }];
+        record.info.queue = [{ id: 'q1', createdAt: 1, ...old }];
+        await writeFile(path, JSON.stringify(record));
+        expect((await store.readInfo('chat'))?.queue?.[0]?.quotes).toEqual(quotes as never);
+
+        await appendFile(store.logPath('chat'), `${JSON.stringify({ seq: 1, at: 1, event: { type: 'item', item: { ...user('u2', ''), ...old } } })}\n`);
+        const read = await store.read('chat');
+        expect(read?.items).toEqual([
+            { ...user('u1', text), quotes },
+            { ...user('u2', text), quotes }
+        ] as never);
+        expect(read?.info.queue?.[0]?.quotes).toEqual(quotes as never);
     });
 
     test('plays the log over the snapshot from the seq the snapshot holds', async () => {

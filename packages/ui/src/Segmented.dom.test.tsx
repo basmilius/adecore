@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { act, useState, type ReactNode } from 'react';
-import type { Root } from 'react-dom/client';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { useState, type ReactNode } from 'react';
+import { press, testPage } from './render.fixture.test.tsx';
 import { Segmented, type SegmentedProps } from './Segmented.tsx';
 
 const OPTIONS = [
@@ -12,9 +12,8 @@ const OPTIONS = [
 type View = (typeof OPTIONS)[number]['id'];
 
 describe('a segmented control under the keyboard', () => {
-    let container: HTMLDivElement;
+    const { container, render } = testPage();
     let changes: string[];
-    let root: Root;
 
     function Harness(props: Partial<SegmentedProps<View>> & { initial: View }) {
         const { initial, ...rest } = props;
@@ -35,17 +34,9 @@ describe('a segmented control under the keyboard', () => {
     }
 
     const mount = async (node: ReactNode): Promise<HTMLButtonElement[]> => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(node));
+        await render(node);
 
         return [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    };
-
-    const press = async (key: string): Promise<void> => {
-        await act(async () => {
-            (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-        });
     };
 
     const state = (radios: readonly HTMLButtonElement[]) => ({
@@ -56,13 +47,6 @@ describe('a segmented control under the keyboard', () => {
 
     beforeEach(() => {
         changes = [];
-        container = document.createElement('div');
-        document.body.append(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
     });
 
     test('picks and focuses the next option with the arrows, around the ends, and the ends with Home and End', async () => {

@@ -10,6 +10,8 @@ const TONES: Record<ChartTone, string> = {
 };
 
 /* The CSS color of a tone or of an app's own color; `undefined` leaves the series to the categorical order. */
+export function colorOf(tone: ChartColor): string;
+export function colorOf(tone: ChartColor | undefined): string | null;
 export function colorOf(tone: ChartColor | undefined): string | null {
     if (tone === undefined) {
         return null;

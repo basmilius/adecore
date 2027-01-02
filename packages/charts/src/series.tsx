@@ -109,8 +109,9 @@ type Point = readonly [number, number] | null;
 function pointsOf(chart: ChartContextValue, values: readonly (number | null)[]): Point[] {
     return values.map((value, index) => {
         const pixel = value === null ? null : chart.pixelOfY(value);
+        const center = chart.centerOf(index);
 
-        return pixel === null ? null : [chart.centerOf(index), pixel];
+        return pixel === null || !Number.isFinite(center) ? null : [center, pixel];
     });
 }
 
@@ -132,19 +133,7 @@ function useSeriesValues<Row>(part: string, value: ChartAccessor<Row, number | n
     return [chart, id, (chart.data as Row[]).map((row, index) => numberOf(readValue(value, row, index)))];
 }
 
-function LinePath({
-    points,
-    curve,
-    dashed,
-    dots,
-    width = 2
-}: {
-    points: readonly Point[];
-    curve: ChartCurve;
-    dashed: boolean;
-    dots: boolean;
-    width?: 0 | 1 | 2;
-}) {
+function LinePath({ points, curve, dashed, dots, width }: { points: readonly Point[]; curve: ChartCurve; dashed: boolean; dots: boolean; width: 0 | 1 | 2 }) {
     if (width === 0) {
         return null;
     }
@@ -181,7 +170,7 @@ function LinePath({
 /* The colors of a series per row when its tone is a function of the row, and its one color otherwise. */
 function tonesOf<Row>(chart: ChartContextValue, tone: ChartBarTone<Row> | undefined): [string | null, string[] | null] {
     const rows = chart.data as Row[];
-    const rowColors = typeof tone === 'function' ? rows.map((row, index) => colorOf(tone(row, index))!) : null;
+    const rowColors = typeof tone === 'function' ? rows.map((row, index) => colorOf(tone(row, index))) : null;
 
     return [typeof tone === 'function' ? (rowColors?.[0] ?? null) : colorOf(tone), rowColors];
 }
@@ -191,7 +180,7 @@ export function ChartLine<Row>({ value, label, tone, icon, curve = 'linear', das
     const [chart, id, values] = useSeriesValues('Chart.Line', value);
     const [color, rowColors] = tonesOf(chart, tone);
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'line',
         label,
         color,
@@ -250,7 +239,7 @@ export function ChartPoint<Row>({ value, label, tone, icon, className, ref }: Ch
     const [chart, id, values] = useSeriesValues('Chart.Point', value);
     const [color, rowColors] = tonesOf(chart, tone);
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'point',
         label,
         color,
@@ -313,7 +302,7 @@ export function ChartArea<Row>({
     const flat = stack || fillKind === 'flat';
     const gradient = `chart-area-${id.replace(/[^\w-]/g, '')}`;
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'area',
         label,
         color: colorOf(tone),
@@ -404,10 +393,10 @@ export function ChartBar<Row>({
     // A horizontal stack has room for one value past its end: its total, which its last part with labels writes.
     const totals = horizontal && stack !== null;
     const writesLabels = labeled && (!totals || [...chart.series].findLast(([, entry]) => entry.stack === stack && entry.valueLabels)?.[0] === id);
-    const others = totals ? [...chart.series].flatMap(([seriesId, entry]) => (entry.stack === stack && seriesId !== id ? [entry] : [])) : [];
+    const others = totals ? [...chart.series].filter(([seriesId, entry]) => entry.stack === stack && seriesId !== id) : [];
 
     const labelValueAt = (index: number): number | null => {
-        const parts = [values[index], ...others.map((entry) => entry.values[index])].filter((part): part is number => part !== null && part !== undefined);
+        const parts = [values[index], ...others.map(([, entry]) => entry.values[index])].filter((part): part is number => part !== null && part !== undefined);
 
         return parts.length === 0 ? null : parts.reduce((sum, part) => sum + part, 0);
     };
@@ -419,9 +408,15 @@ export function ChartBar<Row>({
     });
 
     const widthOf = (text: string): number => widths.get(text) ?? guessLabelWidth(text, valueLabelSize);
-    const endRoom = horizontal && writesLabels ? Math.max(0, ...rowTexts.map(widthOf)) + LABEL_INSET + 2 : 0;
 
-    useRegistration(chart.store, 'series', id, {
+    // A negative value is written left of its bar, so each side keeps the room of its own labels.
+    const labelRoom = (negative: boolean): number => {
+        const side = rowTexts.filter((text, index) => text !== '' && labelValueAt(index)! < 0 === negative);
+
+        return side.length === 0 ? 0 : Math.max(...side.map(widthOf)) + LABEL_INSET + 2;
+    };
+
+    useRegistration(chart.store.setSeries, id, {
         kind: 'bar',
         label,
         color,
@@ -433,11 +428,12 @@ export function ChartBar<Row>({
         icon: icon ?? null,
         valueLabels: labeled,
         dimOpacity,
-        endRoom
+        endRoom: labelRoom(false),
+        startRoom: labelRoom(true)
     });
 
     // A time scale learns how long a bucket is from the distance between two rows, so one row alone has no slot.
-    const noSlot = chart.xScale === 'time' && chart.data.length > 0 && chart.bucketAt(0) === null;
+    const noSlot = chart.xScale === 'time' && chart.placedRows.length > 0 && chart.bucketAt(chart.placedRows[0]!) === null;
 
     useEffect(() => {
         if (noSlot) {
@@ -505,6 +501,13 @@ export function ChartBar<Row>({
               valueLabelSize
           );
 
+    // Negative parts of a stack pile up apart from the positive ones, so the total of both lies inside the longer pile.
+    const stackEnd = (index: number, total: number): number => {
+        const tops = [id, ...others.map(([seriesId]) => seriesId)].map((seriesId) => chart.stacked.get(seriesId)?.top[index] ?? 0);
+
+        return total >= 0 ? Math.max(total, ...tops) : Math.min(total, ...tops);
+    };
+
     // A value stands past the end of its bar, or of its stack, in the middle of the bar's height.
     const rowLabels = rowTexts.flatMap((text, index) => {
         const total = labelValueAt(index);
@@ -516,7 +519,7 @@ export function ChartBar<Row>({
 
         const column = columnsIn(bucket.left, bucket.width, count, columnWidth)[slot]!;
         const own = totals ? undefined : drawn.find((entry) => entry.index === index)?.box;
-        const end = own === undefined ? (chart.pixelOfY(total) ?? chart.plot.left) : total >= 0 ? own.x + own.width : own.x;
+        const end = own === undefined ? (chart.pixelOfY(stackEnd(index, total)) ?? chart.plot.left) : total >= 0 ? own.x + own.width : own.x;
 
         return [
             {

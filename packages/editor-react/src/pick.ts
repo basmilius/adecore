@@ -63,7 +63,8 @@ export class PickFeature {
 
     private refusals = new Map<string, string>();
 
-    private attempting = false;
+    /* The attempt that keeps other choices out; an attempt that settles after its list closed is no longer this one. */
+    private attempting: object | null = null;
 
     constructor(language: LanguageContext, timers: Timers = realTimers) {
         this.language = language;
@@ -123,6 +124,7 @@ export class PickFeature {
         }
 
         this.spec = null;
+        this.attempting = null;
         this.timers.clear(this.previewTimer);
         this.controller?.abort();
         this.controller = null;
@@ -159,7 +161,7 @@ export class PickFeature {
     choose(id: string, modifiers: { readonly toggle?: boolean; readonly range?: boolean } = {}): void {
         const spec = this.spec;
 
-        if (spec === null || !this.ids.includes(id) || this.attempting) {
+        if (spec === null || !this.ids.includes(id) || this.attempting !== null) {
             return;
         }
 
@@ -182,17 +184,18 @@ export class PickFeature {
             return;
         }
 
-        this.attempting = true;
+        const attempt = {};
+        this.attempting = attempt;
 
         void spec
             .attempt(id)
             .catch(() => null)
             .then((reason) => {
-                this.attempting = false;
-
-                if (this.spec !== spec) {
+                if (this.attempting !== attempt) {
                     return;
                 }
+
+                this.attempting = null;
 
                 if (reason === null) {
                     this.close();
@@ -207,17 +210,13 @@ export class PickFeature {
     }
 
     private activate(id: string, force = false): void {
-        const moved = id !== this.active;
-
-        this.active = id;
-
-        if (moved) {
+        if (id !== this.active) {
+            this.active = id;
             this.controller?.abort();
             this.schedulePreview();
-        }
-
-        if (moved || force) {
             this.publish(null);
+        } else if (force) {
+            this.publish(this.language.popups.slot('pick').get()?.preview ?? null);
         }
     }
 
@@ -253,7 +252,7 @@ export class PickFeature {
 
         const ids = this.chosen.length > 0 ? this.chosen : [this.active];
 
-        if (this.active !== '' && !this.attempting) {
+        if (this.active !== '' && this.attempting === null) {
             this.close();
             spec.acceptMany(ids);
         }
@@ -450,7 +449,7 @@ export class PickFeature {
 function locationRow(location: Location, stored: string | null): { label: string; detail: string; path: true } {
     const path = stored ?? fileUriToPath(location.uri) ?? location.uri;
     const name = basenameOf(path);
-    const folder = path.slice(0, Math.max(0, path.length - name.length)).replace(/\/$/, '');
+    const folder = path.slice(0, Math.max(0, path.length - name.length)).replace(/[\\/]$/, '');
 
     return { label: `${name}:${location.range.start.line + 1}`, detail: folder, path: true };
 }

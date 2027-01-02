@@ -4,6 +4,7 @@ export { AnsiOutput } from './AnsiOutput';
 export { BackgroundCommand } from './BackgroundCommand';
 export { BookmarkSubmenu } from './BookmarkSubmenu';
 export { ChatActivity, StatusIcon } from './ChatActivity';
+export { ChatList, type ChatListEntry, type ChatListProps } from './ChatList';
 export { DisplayImage } from './DisplayImage';
 export { CodeBlock } from './CodeBlock';
 export { Composer } from './Composer';
@@ -33,20 +34,23 @@ export { WelcomeGreeting } from './Welcome';
 export { externalChange, composerEditorExtensions } from './composer/editor';
 
 export { FileLinkContext, useFileLinkCwd } from './file-links';
-export { type ChatFindField, type FindReveal } from './find-reveal';
+export type { ChatFindField, FindReveal } from '../../host/host';
 export type { DiffContents } from './full-diff';
 export { type UiBlockFrameProps, UiBlockFrame, type UiBlockFix } from './intelligent-ui/UiBlockFrame';
 export { uiChartData, type UiChartValues, type UiChartData } from './intelligent-ui/chart-data';
 export { uiNodeLabel } from './intelligent-ui/node-text';
 export { UI_RENDERERS } from './intelligent-ui/registry';
 
-export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
+export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiProject, UiLiveStatus, UiLiveNodeState } from './intelligent-ui/render-context';
 
 export { uiTableColumns, type UiTableColumn } from './intelligent-ui/table-data';
 export { ForksRow } from './rows/ForksRow';
 export { GeneratedImageRow } from './rows/GeneratedImageRow';
+export { LineCard } from './rows/LineCard';
 export { ReportRow, NoteRow, AgentTurnRow, CompactionRow } from './rows/MessageRows';
 export { TaskRow, TaskRowHead } from './rows/TaskRow';
-export { WorkRow, WorkGroupRow, WorkingRow } from './rows/WorkRows';
+export { TodosRow } from './rows/TodosRow';
+export { WorkingRow } from './rows/TurnHeader';
+export { WorkRow, WorkGroupRow } from './rows/WorkRows';
 export { WorkflowRow } from './rows/WorkflowRow';
 export { WorkflowAgentLine } from './WorkflowAgentLine';

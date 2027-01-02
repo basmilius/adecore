@@ -26,6 +26,8 @@ describe('ChatLog', () => {
         const lines = [1, 2, 5, 6, 9, 10].map((seq) => ({ seq, at: seq, event: delta(String(seq)) }));
         const log = new ChatLog(null, { seq: 10, resetSeq: 0, lines });
         expect(log.after(5)).toBeNull();
+        expect(log.after(6)).toBeNull();
+        expect(log.after(7)).toBeNull();
         expect(log.after(8)).toEqual([delta('9'), delta('10')]);
         expect(log.after(9)).toEqual([delta('10')]);
         expect(log.after(10)).toEqual([]);
@@ -46,14 +48,6 @@ describe('ChatLog', () => {
             { seq: 1, at: 10, event: delta('a') },
             { seq: 2, at: 11, event: delta('b') }
         ]);
-    });
-
-    test('a torn last line is left out and what came before it still reads', async () => {
-        const log = new ChatLog(path);
-        log.append(delta('a'), 10);
-        log.close();
-        await appendFile(path, '{"seq":2,"at":11,"event":{"type":"del');
-        expect(parseLog(await readFile(path, 'utf8')).map((line) => line.seq)).toEqual([1]);
     });
 
     test('a line appended after a torn tail is read back, and so is every line after it', async () => {

@@ -1,16 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseStorage } from './actions.ts';
 import { useDatabaseAction, useDatabaseClient, useDatabaseFiles, useDatabaseNotice, useDatabaseStorage, useNumberNotation } from './client-context.ts';
 import { DatabaseProvider } from './DatabaseProvider.tsx';
+import { i18n } from './testing/markup.tsx';
 import { stubClient } from './testing/stub.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 const outerClient = stubClient({});
 const innerClient = stubClient({});

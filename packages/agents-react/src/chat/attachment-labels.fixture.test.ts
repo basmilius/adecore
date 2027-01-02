@@ -5,7 +5,33 @@
  * ship it; it holds none.
  */
 
-export interface ChatImageCase {
+import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { placeholderOf, uploadKey, type ImageRef } from './image-refs';
+
+export function upload(name: string, mime = 'image/png'): ChatAttachmentUpload {
+    return { name, mime, data: 'AAAA' };
+}
+
+/* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
+export function parse(template: string, uploads: Record<string, ChatAttachmentUpload>): { text: string; refs: ImageRef[] } {
+    const refs: ImageRef[] = [];
+    let text = '';
+    let cursor = 0;
+
+    for (const match of template.matchAll(/\{(\w+)\}/g)) {
+        const file = uploads[match[1]!]!;
+        const placeholder = placeholderOf(file);
+
+        text += template.slice(cursor, match.index);
+        refs.push({ from: text.length, to: text.length + placeholder.length, key: uploadKey(file) });
+        text += placeholder;
+        cursor = match.index + match[0].length;
+    }
+
+    return { text: text + template.slice(cursor), refs };
+}
+
+interface ChatImageCase {
     name: string;
     text: string;
     // The attachments of the message in wire order.
@@ -16,7 +42,7 @@ export interface ChatImageCase {
 
 // What a composer must agree on when it writes the labels: the text and the order of the attachments
 // that leave it.
-export interface ChatAttachmentOrderCase {
+interface ChatAttachmentOrderCase {
     name: string;
     // The draft as a person reads it: `{i}` is a pill of the attachment at index i of `attachments`.
     draft: string;

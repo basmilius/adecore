@@ -7,7 +7,7 @@ import { hasProviderLogo } from './provider-paths';
  * date, and with the version number put back together (`claude-opus-4-5` is one 4.5, not a 4 and a
  * 5).
  */
-export function modelNameFromSlug(slug: string): string {
+function modelNameFromSlug(slug: string): string {
     const bare = slug.slice(slug.lastIndexOf('/') + 1).replace(/-\d{6,8}$/, '');
     const words: string[] = [];
 
@@ -57,7 +57,7 @@ export function useModelName(provider: AgentKind | undefined, slug: string): str
  * The leading words every model of a catalog shares, so a tight spot can say `Opus 5.5` where the
  * CLI says `Claude Opus 5.5`. Whole words only, so `GPT-6` never loses its `GPT-`, and never all of a name.
  */
-export function sharedModelPrefix(models: readonly ModelInfo[]): string {
+function sharedModelPrefix(models: readonly ModelInfo[]): string {
     const names = models.map((entry) => entry.name.split(' '));
     const first = names[0];
 

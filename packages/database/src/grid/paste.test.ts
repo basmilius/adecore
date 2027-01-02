@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { formatCopy } from './copy-formats.ts';
 import { parsePasted, pasteWrites } from './paste.ts';
 
 describe('parsePasted', () => {
@@ -48,6 +49,20 @@ describe('pasteWrites', () => {
             { row: 1, column: 0, text: '2' },
             { row: 1, column: 1, text: 'b' }
         ]);
+    });
+
+    test('writes back a copied column that ends in an empty cell', () => {
+        const copied = (cells: readonly string[]): string =>
+            formatCopy('tsv', { columns: [{ name: 'name', kind: 'text' }], rows: cells.map((cell) => [cell]) });
+
+        for (const cells of [
+            ['Ada', ''],
+            ['Ada', 'Bob', ''],
+            ['', '']
+        ]) {
+            const writes = pasteWrites(copied(cells), { top: 0, bottom: cells.length - 1, columns: [0] });
+            expect(writes.map((write) => write.text)).toEqual(cells);
+        }
     });
 
     test('writes nothing for empty text', () => {

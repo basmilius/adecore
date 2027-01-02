@@ -1,9 +1,9 @@
-import { valueOfCell, type Cell, type Value } from '../protocol/index.ts';
+import { valueOfCell, type Value } from '../protocol/index.ts';
 import type { Shown } from './display.ts';
 
 /* The whole value of a cell, or `undefined` when it is only a preview (or a pending DEFAULT, which holds no value). */
 export function wholeValueOf(cell: Shown): Value | undefined {
-    return cell !== null && typeof cell === 'object' && cell.kind === 'default' ? undefined : valueOfCell(cell as Cell);
+    return cell !== null && typeof cell === 'object' && cell.kind === 'default' ? undefined : valueOfCell(cell);
 }
 
 export function previewValueOf(cell: Shown): Value {

@@ -3,20 +3,15 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHostComposerPlaceholder } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
+import type { PlusMenuSigils } from './ComposerPlusMenu';
 
 interface PlaceholderHint {
     key: string;
     label: string;
 }
 
-interface HintConditions {
-    mentionable: boolean;
-    referable: boolean;
-    hasSkills: boolean;
-}
-
 /* The keys that open a picker in this chat, in the order a person reads them. */
-export function placeholderHints(t: TFunction<'agent-chat'>, { mentionable, referable, hasSkills }: HintConditions): PlaceholderHint[] {
+export function placeholderHints(t: TFunction<'agent-chat'>, { mentionable, referable, hasSkills }: PlusMenuSigils): PlaceholderHint[] {
     return [
         { key: '/', label: t('composer.placeholder.commands') },
         ...(mentionable ? [{ key: '@', label: t('composer.placeholder.files') }] : []),
@@ -47,7 +42,7 @@ function hintedPlaceholder(lead: string, joiner: string, hints: ReadonlyArray<Pl
     return root;
 }
 
-interface PlaceholderInput extends HintConditions {
+interface PlaceholderInput extends PlusMenuSigils {
     chatId: string;
     disabled: boolean;
     readOnly: boolean;

@@ -1,20 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
-import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as Menu from './menu/index.parts.ts';
 import { ProjectSwitcherRow } from './project-switcher-row.tsx';
 import type { ProjectSwitcherItem } from './project-switcher-row.tsx';
 import { ProjectSwitcher, ProjectSwitcherGroups, type ProjectSwitcherProps } from './ProjectSwitcher.tsx';
+import { render } from './render.fixture.test.tsx';
 import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-}
 
 const project: ProjectSwitcherItem = { id: 'studio', name: 'Studio', icon: <span aria-hidden>Folder</span> };
 

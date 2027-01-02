@@ -1,14 +1,7 @@
 import { expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { wrap } from './charts.fixture.test.tsx';
 import { Timeline, type TimelineSpan } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 const SPANS: TimelineSpan[] = [
     { id: 'request', parent: null, label: 'GET /orders', start: 1000, duration: 340, kind: 'http' },
@@ -21,10 +14,6 @@ const KINDS = [
     { id: 'db', label: 'Database' },
     { id: 'http', label: 'Network' }
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 test('a row is named by its label, kind, start and duration', () => {
     const markup = renderToStaticMarkup(

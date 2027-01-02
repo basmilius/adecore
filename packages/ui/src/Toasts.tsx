@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { CircleAlert, CircleCheck, Copy, Trash, X } from 'lucide-react';
-import { useState, type ReactNode, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Button } from './Button.tsx';
@@ -173,6 +173,21 @@ export interface ToastsProps<T extends Toast> {
 export function Toasts<T extends Toast>({ store, footer, className, ref }: ToastsProps<T>) {
     // Through `useStore`: the compiler takes a call of the prop itself for a plain function and would skip it on a later draw.
     const toasts = useStore(store, (state) => state.toasts);
+    const focused = useRef<Element | null>(null);
+    const pointerOver = useRef(false);
+
+    // React reports no blur for an element it removes, so a dismissed toast that had the focus would hold the rest.
+    useLayoutEffect(() => {
+        if (focused.current === null || focused.current.isConnected) {
+            return;
+        }
+
+        focused.current = null;
+
+        if (!pointerOver.current) {
+            store.getState().release();
+        }
+    }, [store, toasts]);
 
     // Stays mounted with nothing in it: a screen reader skips what a live region says the moment it is inserted.
     return (
@@ -182,10 +197,21 @@ export function Toasts<T extends Toast>({ store, footer, className, ref }: Toast
             role="status"
             aria-live="polite"
             onPointerEnter={() => store.getState().hold()}
-            onPointerLeave={() => store.getState().release()}
-            onFocus={() => store.getState().hold()}
+            // A menu of a toast bubbles through here as well, but the pointer on it is not on the stack.
+            onPointerOver={(event) => {
+                pointerOver.current = event.currentTarget.contains(event.target as Element);
+            }}
+            onPointerLeave={() => {
+                pointerOver.current = false;
+                store.getState().release();
+            }}
+            onFocus={(event) => {
+                focused.current = event.target;
+                store.getState().hold();
+            }}
             onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) {
+                    focused.current = null;
                     store.getState().release();
                 }
             }}

@@ -29,7 +29,6 @@ export interface Hop {
 
 /* A group seen across the flow: one block per layer it spans, at the same place in every one of them. */
 export interface Band {
-    group: number;
     first: number;
     last: number;
     /* The units inside, per layer from `first`, in order. */

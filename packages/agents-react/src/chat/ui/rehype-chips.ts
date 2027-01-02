@@ -1,15 +1,21 @@
 import { attachmentTokenRanges, type ChatAttachmentKind } from '@adecore/agent-contracts';
-import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { chipText, linkedReferenceId, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
 import type { HastElement, HastNode, HastParent } from './hast';
+import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
 export interface ChipOptions {
     mentions?: string[];
     skills?: string[];
     references?: readonly ReferenceToken[];
+}
+
+/* What `remarkSourceChips` leaves in the data of the file for `rehypeChips`. */
+export interface ChipNotes {
+    /** Every `#name` is drawn, so one that only Markdown made is none. */
+    hasReferences?: boolean;
 }
 
 export interface NamedReferenceOptions {
@@ -177,7 +183,7 @@ export function messagePills(text: string, counts: { images: number; files: numb
         return [];
     }
 
-    const tree = unified().use(remarkParse).use(remarkGfm).parse(text) as MarkdownNode;
+    const tree = unified().use(remarkParse).use(remarkChatGfm).parse(text) as MarkdownNode;
     remarkHtmlAsText()(tree);
 
     return markPills(tree, text, counts);
@@ -217,12 +223,14 @@ function split(parent: HastParent, tokenize: (text: string) => ChipSegment[], sk
 
 /* The `@path`, `$name` and `#name` tokens a person picked in the composer, and every model and account it spells, cut out of the text as chips. */
 export function rehypeChips({ mentions = [], skills = [], references = [] }: ChipOptions = {}) {
-    return (tree: HastParent) => {
-        if (mentions.length === 0 && skills.length === 0 && references.length === 0 && !NAMED_CHIP_HINT.test(textOf(tree))) {
+    return (tree: HastParent, file: { data: object }) => {
+        const names = (file.data as ChipNotes).hasReferences ? [] : references;
+
+        if (mentions.length === 0 && skills.length === 0 && names.length === 0 && !NAMED_CHIP_HINT.test(textOf(tree))) {
             return;
         }
 
-        split(tree, (text) => tokenizeChips(text, mentions, skills, references), SKIPPED);
+        split(tree, (text) => tokenizeChips(text, mentions, skills, names), SKIPPED);
     };
 }
 

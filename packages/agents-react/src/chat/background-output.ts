@@ -1,4 +1,5 @@
 import type { ChatBackgroundOutputResult } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { useEffect, useState } from 'react';
 import { errorCode } from '../transport';
 import { useChatActions } from './actions';
@@ -42,7 +43,7 @@ export function followBackgroundOutput(
                 return;
             }
 
-            onChange({ error: error instanceof Error ? error.message : String(error) });
+            onChange({ error: messageOf(error) });
             again = running && !FINAL_CODES.has(errorCode(error) ?? '');
         }
 

@@ -4,18 +4,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
 import { useProviderAccountsStore } from '../../../state/provider-accounts';
 import { NoteRow } from './MessageRows';
 
-const scope: ChatScope = {
-    id: 'note-login',
-    keyOf: (chatId) => `note-login/${chatId}`,
-    owns: (key) => key.startsWith('note-login/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('note-login');
 const info = { chatId: 'chat', provider: 'claude', status: 'idle', activeTurnId: null } as unknown as ChatThreadInfo;
 const accounts: ProviderAccounts = {
     accounts: { claude: { kind: 'claude' }, claude_work: { kind: 'claude', label: 'Work' } },

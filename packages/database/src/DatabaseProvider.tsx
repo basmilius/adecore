@@ -1,5 +1,5 @@
 import { use, useMemo, type ReactNode } from 'react';
-import type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseStorage } from './actions.ts';
+import type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseSelectionAction, DatabaseStorage } from './actions.ts';
 import { DatabaseContext } from './client-context.ts';
 import type { DatabaseClient } from './client/types.ts';
 import type { NumberNotation } from './number-notation.ts';
@@ -14,6 +14,8 @@ export interface DatabaseProviderProps {
     onNotice?(notice: DatabaseNotice): void;
     storage?: DatabaseStorage;
     files?: DatabaseFiles;
+    /* Something the app does with selected rows or the error of a statement, offered in the menu of a grid and on that error. */
+    selectionAction?: DatabaseSelectionAction;
     /*
      * How cells show integers, decimals and floats. `'database'` draws them as the server wrote them, which is what a
      * database tool is read for; `'region'` draws them in the number format of `@adecore/ui`'s format source.
@@ -24,7 +26,7 @@ export interface DatabaseProviderProps {
 }
 
 /* Hands every view below it the client and the app's hooks, and adds the package's words to the i18next the app's `UIProvider` was given. Mount it inside that provider. */
-export function DatabaseProvider({ client, onAction, onNotice, storage, files, numberNotation, children }: DatabaseProviderProps) {
+export function DatabaseProvider({ client, onAction, onNotice, storage, files, selectionAction, numberNotation, children }: DatabaseProviderProps) {
     useDatabaseResources();
     const outer = use(DatabaseContext);
 
@@ -33,14 +35,23 @@ export function DatabaseProvider({ client, onAction, onNotice, storage, files, n
     const ownNotice = onNotice ?? outer?.onNotice;
     const ownStorage = storage ?? outer?.storage;
     const ownFiles = files ?? outer?.files;
+    const ownSelectionAction = selectionAction ?? outer?.selectionAction;
     const ownNotation = numberNotation ?? outer?.numberNotation ?? 'database';
 
     const value = useMemo(
         () =>
             ownClient === undefined
                 ? null
-                : { client: ownClient, onAction: ownAction, onNotice: ownNotice, storage: ownStorage, files: ownFiles, numberNotation: ownNotation },
-        [ownClient, ownAction, ownNotice, ownStorage, ownFiles, ownNotation]
+                : {
+                      client: ownClient,
+                      onAction: ownAction,
+                      onNotice: ownNotice,
+                      storage: ownStorage,
+                      files: ownFiles,
+                      selectionAction: ownSelectionAction,
+                      numberNotation: ownNotation
+                  },
+        [ownClient, ownAction, ownNotice, ownStorage, ownFiles, ownSelectionAction, ownNotation]
     );
 
     if (value === null) {

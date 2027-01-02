@@ -1,22 +1,13 @@
 import type { ChatFileChange } from '@adecore/agent-contracts';
 import type { FileChange } from '../../logic/tools';
-import type { DiffContents } from '../full-diff';
 
 export interface ReviewEntry {
     readonly key: string;
     readonly path: string;
-    readonly change:
-        | { readonly kind: 'edit'; readonly edit: FileChange }
-        | { readonly kind: 'patch'; readonly patch: ChatFileChange; readonly contents?: DiffContents };
+    readonly change: { readonly kind: 'edit'; readonly edit: FileChange } | { readonly kind: 'patch'; readonly patch: ChatFileChange };
 }
 
-interface ReviewBudget {
-    readonly editors: number;
-    readonly rows: number;
-    readonly characters: number;
-}
-
-const REVIEW_BUDGET: ReviewBudget = { editors: 3, rows: 2000, characters: 2000000 };
+const REVIEW_BUDGET = { editors: 3, rows: 2000, characters: 2000000 };
 
 export type ReviewSlot = 'editor' | 'deferred';
 
@@ -27,12 +18,12 @@ export function reviewEntries(patches: readonly ChatFileChange[], edits: readonl
     ];
 }
 
-export function reviewSize(entry: ReviewEntry, budget: ReviewBudget = REVIEW_BUDGET): { rows: number; characters: number } {
+export function reviewSize(entry: ReviewEntry): { rows: number; characters: number } {
     const texts = entry.change.kind === 'edit' ? [entry.change.edit.before, entry.change.edit.after] : [entry.change.patch.diff];
     const characters = texts.reduce((sum, text) => sum + text.length, 0);
 
-    if (characters > budget.characters) {
-        return { rows: budget.rows + 1, characters };
+    if (characters > REVIEW_BUDGET.characters) {
+        return { rows: REVIEW_BUDGET.rows + 1, characters };
     }
 
     let rows = 0;
@@ -43,7 +34,7 @@ export function reviewSize(entry: ReviewEntry, budget: ReviewBudget = REVIEW_BUD
         }
 
         for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) {
-            if (++rows > budget.rows) {
+            if (++rows > REVIEW_BUDGET.rows) {
                 return { rows, characters };
             }
         }
@@ -52,7 +43,7 @@ export function reviewSize(entry: ReviewEntry, budget: ReviewBudget = REVIEW_BUD
     return { rows, characters };
 }
 
-export function planReview(entries: readonly ReviewEntry[], promoted: string | null, budget: ReviewBudget = REVIEW_BUDGET): ReadonlyMap<string, ReviewSlot> {
+export function planReview(entries: readonly ReviewEntry[], promoted: string | null): ReadonlyMap<string, ReviewSlot> {
     const priority = entries.find((entry) => entry.key === promoted);
     const ordered = priority === undefined ? entries : [priority, ...entries.filter((entry) => entry !== priority)];
     const slots = new Map<string, ReviewSlot>();
@@ -61,10 +52,13 @@ export function planReview(entries: readonly ReviewEntry[], promoted: string | n
     let characters = 0;
 
     for (const entry of ordered) {
-        const size = reviewSize(entry, budget);
+        const size = reviewSize(entry);
 
         // The first review keeps its own omission and error handling, even when the group estimate exceeds the budget.
-        if (editors === 0 || (editors < budget.editors && rows + size.rows <= budget.rows && characters + size.characters <= budget.characters)) {
+        if (
+            editors === 0 ||
+            (editors < REVIEW_BUDGET.editors && rows + size.rows <= REVIEW_BUDGET.rows && characters + size.characters <= REVIEW_BUDGET.characters)
+        ) {
             slots.set(entry.key, 'editor');
             editors++;
             rows += size.rows;

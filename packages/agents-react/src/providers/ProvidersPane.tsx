@@ -5,13 +5,15 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { accountLoginOf, accountsOfKind, type AccountEntry } from '../agents/accounts';
 import { useChatHost } from '../host/host';
-import { useHostLoginBlocked } from '../host/host-hooks';
+import { useHostCanReorderAccounts, useHostLoginBlocked } from '../host/host-hooks';
 import { useChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
 import { useProviders } from '../state/providers';
+import { reorderAccounts } from './account-actions';
 import { AccountDetail } from './AccountDetail';
 import { AddAccountForm } from './AddAccountForm';
 import { CliDetail } from './CliDetail';
+import { useDefaultAccountOf } from './default-account';
 import type { ProviderInstallStep } from './install-steps';
 import { InstallPage } from './InstallPage';
 import { pickOfCli, pickOfTarget, type Picked } from './pane-target';
@@ -37,13 +39,16 @@ interface ProvidersPaneProps {
 
 export function ProvidersPane({ target = null, detailOf, defaults = true, installStepOf, setupStatusOf, sectionsOf, addPage }: ProvidersPaneProps) {
     const { t } = useTranslation('agent-providers');
-    const { id: scopeId } = useChatScope();
+    const scope = useChatScope();
+    const { id: scopeId } = scope;
     const providers = useProviders((s) => s.providers);
     const loaded = useProviders((s) => s.loaded);
     const accounts = useProviderAccounts((s) => s.accounts);
     const host = useChatHost();
     const { openLogin } = host;
     const loginBlocked = useHostLoginBlocked(scopeId);
+    const canReorder = useHostCanReorderAccounts(scopeId);
+    const defaultOf = useDefaultAccountOf();
     const [picked, setPicked] = useState<Picked | null>(() => pickOfTarget(target, providers));
 
     const groups = groupProviders(providers, accounts, setupStatusOf);
@@ -53,19 +58,22 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
 
     const loginOf = (kind: AgentKind) => accountLoginOf(accounts, kind);
 
-    // What was picked may be gone since (an account removed elsewhere); the first CLI stands in for it.
-    const pickedEntry = picked?.kind === 'account' ? (Object.hasOwn(accounts?.accounts ?? {}, picked.id) ? picked.id : null) : null;
+    const hasCli = (kind: string): boolean => !loaded || installed.some((provider) => provider.kind === kind);
 
-    // A CLI taken off the host since it was picked makes way too, so the detail never stays empty.
+    // What was picked may be gone since, an account or the CLI it stands on; the first CLI stands in for it, so the detail never stays empty.
     const keeps = (entry: Picked): boolean => {
         switch (entry.kind) {
-            case 'account':
-                return pickedEntry !== null;
+            case 'account': {
+                const account = accounts?.accounts[entry.id];
+
+                return account !== undefined && hasCli(account.kind);
+            }
             case 'catalog':
                 return addPage !== undefined;
             case 'cli':
-                return !loaded || installed.some((provider) => provider.kind === entry.cli);
-            default:
+            case 'add':
+                return hasCli(entry.cli);
+            case 'install':
                 return true;
         }
     };
@@ -109,9 +117,11 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
         <ProviderList
             groups={groups}
             current={current}
+            defaultOf={defaultOf}
             canAddAccount={(kind) => loginOf(kind) !== null}
             canAddProvider={addPage !== undefined}
             onPick={setPicked}
+            onReorderAccounts={canReorder ? (kind, ids) => void reorderAccounts(scope, host, kind, ids) : null}
         />
     );
 

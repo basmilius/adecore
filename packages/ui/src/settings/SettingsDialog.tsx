@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs';
 import clsx from 'clsx';
 import { Search, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CloseButton } from '../CloseButton.tsx';
 import { DialogDescription, DialogPopup, DialogRoot, DialogTitle } from '../dialog/parts.tsx';
@@ -10,14 +10,27 @@ import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
 import { Input } from '../Input.tsx';
 import { LazyBoundary } from '../LazyBoundary.tsx';
+import { markScrollFade } from '../scroll-fade.ts';
 import { ScrollArea } from '../ScrollArea.tsx';
 import { Select } from '../Select.tsx';
+import type { ThemeSide } from '../theme-scope.ts';
 import { SettingsTabSlotContext } from './tab-slot.ts';
 import { SettingsTargetContext } from './target.ts';
 
 /* A pane that is not split scrolls as one column: the panel's own props land on the viewport, which stays the tab panel. */
 function renderScrollingPanel({ ref, className, ...props }: ComponentProps<'div'>) {
     return <ScrollArea ref={ref} className="min-h-0 min-w-0 grow" viewportClassName={className} {...props} />;
+}
+
+export interface SettingsHeroBar {
+    /* How many pixels the pane scrolls before the bar starts to fill in; none by default. */
+    from?: number;
+
+    /* Over how many pixels it fills in from there; 70 by default. */
+    over?: number;
+
+    /* The side of the theme the bar's words take until it is half filled in, for a hero that keeps one side in both. */
+    theme?: ThemeSide;
 }
 
 export interface SettingsSectionEntry {
@@ -34,6 +47,13 @@ export interface SettingsSectionEntry {
 
     /* Runs to the pane's edges, with the title bar floating over its top; a `split` section draws none. */
     hero?: ComponentType;
+
+    /* How the title bar over the `hero` fills in. */
+    heroBar?: SettingsHeroBar;
+
+    /* Stands still behind the `hero`, the pane and the title bar. It and the hero read how far the pane has scrolled
+       from `--settings-scroll`, a number of pixels without a unit. */
+    backdrop?: ComponentType;
 }
 
 export interface SettingsGroupEntry {
@@ -107,37 +127,13 @@ function NavTab({ section }: { section: SettingsSectionEntry }) {
     );
 }
 
-function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'groups' | 'footer' | 'account'>) {
+function SettingsNav({ groups, footer, account }: Required<Pick<SettingsDialogProps, 'groups' | 'footer'>> & Pick<SettingsDialogProps, 'account'>) {
     const { t } = useTranslation('ui');
-    const list = useRef<HTMLDivElement>(null);
-
-    // A list cut off by the footer fades at the edge that hides a section, so the cut never reads as the end.
-    useEffect(() => {
-        const element = list.current;
-
-        if (!element) {
-            return;
-        }
-
-        const mark = (): void => {
-            element.toggleAttribute('data-fade-start', element.scrollTop > 0);
-            element.toggleAttribute('data-fade-end', Math.ceil(element.scrollTop + element.clientHeight) < element.scrollHeight);
-        };
-
-        mark();
-        const observer = new ResizeObserver(mark);
-        observer.observe(element);
-        element.addEventListener('scroll', mark, { passive: true });
-
-        return () => {
-            observer.disconnect();
-            element.removeEventListener('scroll', mark);
-        };
-    }, []);
 
     return (
         <Tabs.List aria-label={t('settings.sections')} activateOnFocus className="flex min-h-0 grow flex-col">
-            <ScrollArea viewportRef={list} viewportClassName="scroll-fade-y flex flex-col gap-3.5">
+            {/* A list cut off by the footer fades at the edge that hides a section, so the cut never reads as the end. */}
+            <ScrollArea viewportRef={markScrollFade} viewportClassName="scroll-fade-y flex flex-col gap-3.5">
                 {groups.map((group) => (
                     <div key={group.sections[0]!.id} className="flex flex-col gap-0.5">
                         {group.label !== null && <span className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-text-faint">{group.label}</span>}
@@ -147,9 +143,9 @@ function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'gro
                     </div>
                 ))}
             </ScrollArea>
-            {(footer?.length || account) && (
+            {(footer.length > 0 || account) && (
                 <div className="mt-auto flex flex-col gap-3 pt-3.5">
-                    {footer?.map((section) => (
+                    {footer.map((section) => (
                         <NavTab key={section.id} section={section} />
                     ))}
                     {account && <div className="-mx-3 -mb-1 border-t border-border px-3 pt-3">{account.tab}</div>}
@@ -191,6 +187,11 @@ function SearchField({ search, query, onQuery, onPick }: SearchFieldProps) {
                 autoComplete="off"
                 onChange={(event) => onQuery(event.target.value)}
                 onKeyDown={(event) => {
+                    // Enter and Escape belong to the input method while it composes.
+                    if (event.nativeEvent.isComposing) {
+                        return;
+                    }
+
                     // Escape clears the search first; the dialog only closes on an empty field.
                     if (event.key === 'Escape' && query) {
                         event.stopPropagation();
@@ -286,7 +287,20 @@ export function SettingsDialog({
     const items = sections.map((entry) => ({ value: entry.id, label: entry.label }));
     const searching = search !== undefined && query.trim() !== '';
     const floating = meta.hero !== undefined && !meta.split;
+    const Backdrop = floating ? meta.backdrop : undefined;
+    const barTheme = floating ? meta.heroBar?.theme : undefined;
+    const column = useRef<HTMLDivElement>(null);
     const barFill = useRef<HTMLDivElement>(null);
+    const [barFilled, setBarFilled] = useState(false);
+    // The next pane opens at its top, and so does this one when the dialog opens again.
+    const openPane = open ? meta.id : null;
+    const [filledPane, setFilledPane] = useState(openPane);
+
+    if (filledPane !== openPane) {
+        setFilledPane(openPane);
+        setBarFilled(false);
+    }
+
     const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
     // The latest callback behind a stable one, so a lit row's timer does not start over on every render.
     const latestShown = useRef(onTargetShown);
@@ -294,6 +308,24 @@ export function SettingsDialog({
     useEffect(() => {
         latestShown.current = onTargetShown;
     });
+
+    useLayoutEffect(() => {
+        column.current?.style.removeProperty('--settings-scroll');
+    }, [openPane]);
+
+    const onPaneScroll = (top: number): void => {
+        const { from = 0, over = BAR_FILL_DISTANCE } = meta.heroBar ?? {};
+        const fill = Math.min(Math.max((top - from) / over, 0), 1);
+        barFill.current?.style.setProperty('opacity', String(fill));
+
+        if (barTheme !== undefined) {
+            setBarFilled(fill > 0.5);
+        }
+
+        if (Backdrop) {
+            column.current?.style.setProperty('--settings-scroll', String(top));
+        }
+    };
 
     const targetValue = { target, shown: () => latestShown.current?.() };
 
@@ -347,7 +379,16 @@ export function SettingsDialog({
                     </div>
                     {/* The header sits outside the panels: inside one it remounts on every section
                         change, which throws the keyboard's focus away mid-arrow-key. */}
-                    <div className="relative flex min-h-0 min-w-0 grow flex-col">
+                    <div ref={column} className={clsx('relative flex min-h-0 min-w-0 grow flex-col', Backdrop && 'isolate')}>
+                        {Backdrop && (
+                            <div key={meta.id} className="absolute inset-0 -z-10 overflow-hidden" aria-hidden>
+                                <ErrorBoundary label={t('settings.failed')} compact>
+                                    <LazyBoundary>
+                                        <Backdrop />
+                                    </LazyBoundary>
+                                </ErrorBoundary>
+                            </div>
+                        )}
                         <div
                             className={clsx('flex min-w-0 items-start gap-4 px-8 pt-5.5 pb-4.5 max-[960px]:px-4', floating && 'absolute inset-x-0 top-0 z-10')}
                         >
@@ -360,11 +401,13 @@ export function SettingsDialog({
                                     aria-hidden
                                 />
                             )}
-                            <div className="min-w-0 grow">
+                            <div className="min-w-0 grow" data-theme={barFilled ? undefined : barTheme}>
                                 <h2 className="text-lg font-semibold text-text">{meta.label}</h2>
                                 <p className="mt-0.5 text-xs break-words text-text-muted">{meta.description}</p>
                             </div>
-                            <CloseButton label={t('settings.close')} dialog />
+                            <div className="contents" data-theme={barFilled ? undefined : barTheme}>
+                                <CloseButton label={t('settings.close')} dialog />
+                            </div>
                         </div>
                         {/* The tabs of the pane in front (`SettingsTabs`), outside the panel so they stay while it scrolls. */}
                         <div ref={setTabSlot} className="shrink-0 px-8 pb-4.5 empty:hidden max-[960px]:px-4" />
@@ -389,7 +432,7 @@ export function SettingsDialog({
                                         onScroll={(event) => {
                                             const top = event.currentTarget.scrollTop;
                                             event.currentTarget.toggleAttribute('data-fade-start', top > 0);
-                                            barFill.current?.style.setProperty('opacity', String(Math.min(top / BAR_FILL_DISTANCE, 1)));
+                                            onPaneScroll(top);
                                         }}
                                     >
                                         <ErrorBoundary label={t('settings.failed')} className="min-h-0 grow">

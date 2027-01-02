@@ -33,9 +33,9 @@ export function documentLanguageOf(language: string): string {
     return language === 'php' ? PHP_DOCUMENT_ID : language;
 }
 
-/* Loads what a language needs besides its own grammar; a grammar that is already in is left alone. */
+/* Loads what a language needs besides its own grammar. */
 export async function loadDocumentLanguage(highlighter: Highlighter, language: string): Promise<void> {
-    if (language !== PHP_DOCUMENT_ID || highlighter.getLoadedLanguages().includes(PHP_DOCUMENT_ID)) {
+    if (language !== PHP_DOCUMENT_ID) {
         return;
     }
 

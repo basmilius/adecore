@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APP_SCHEME_PRIVILEGES, createAppScheme, segmentsOf } from './app-scheme.ts';
+import { createAppScheme, segmentsOf } from './app-scheme.ts';
 
 const ROOT = mkdtempSync(join(tmpdir(), 'app-scheme-'));
 const PAGE = join(ROOT, 'page');
@@ -72,7 +72,10 @@ describe('createAppScheme', () => {
     });
 
     test('names the scheme with its privileges for the registration', () => {
-        expect(scheme.privileged).toEqual({ scheme: 'app', privileges: APP_SCHEME_PRIVILEGES });
+        expect(scheme.privileged).toEqual({
+            scheme: 'app',
+            privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true, allowServiceWorkers: true }
+        });
         expect(scheme.url).toBe('app://app/');
     });
 

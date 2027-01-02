@@ -115,6 +115,24 @@ describe('a pointer drag onto a drop target', () => {
         expect(clicks).toBe(0);
     });
 
+    test('handles the move that starts the drag once', async () => {
+        const { target, send } = await mount();
+        let looks = 0;
+
+        document.elementFromPoint = () => {
+            looks += 1;
+
+            return target;
+        };
+
+        await send(pointer('pointerdown'));
+        await send(pointer('pointermove', 20, 10));
+        expect(looks).toBe(1);
+
+        await send(pointer('pointermove', 21, 10));
+        expect(looks).toBe(2);
+    });
+
     test('lets a click from the keyboard through after a drag', async () => {
         const { send } = await mount();
 
@@ -177,6 +195,68 @@ describe('a pointer drag onto a drop target', () => {
 
         expect(document.querySelector('.preview')).toBeNull();
         expect(dropped).toEqual([{ title: 'Invoice' }]);
+    });
+
+    const mountTwo = async () => {
+        const { createRoot } = await import('react-dom/client');
+        root = createRoot(container);
+
+        await act(async () =>
+            root.render(
+                <>
+                    <Source payload={{ title: 'First' }} />
+                    <Source payload={{ title: 'Second' }} />
+                    <Target />
+                    <PointerDragLayer />
+                </>
+            )
+        );
+
+        const [first, second] = [...container.querySelectorAll<HTMLElement>('.source')];
+        document.elementFromPoint = () => container.querySelector('.target');
+
+        const send = async (type: string, source: HTMLElement, pointerId: number, clientX: number): Promise<void> => {
+            source.setPointerCapture = () => {};
+            await act(async () => source.dispatchEvent(Object.assign(pointer(type, clientX), { pointerId })));
+        };
+
+        return { first: first!, second: second!, send };
+    };
+
+    test('a second pointer on another source starts no drag while one is on', async () => {
+        const { first, second, send } = await mountTwo();
+
+        await send('pointerdown', first, 1, 0);
+        await send('pointermove', first, 1, 20);
+        await send('pointerdown', second, 2, 0);
+        await send('pointermove', second, 2, 20);
+        expect(document.querySelector('.preview')?.textContent).toBe('First');
+
+        await send('pointerup', second, 2, 20);
+        await send('pointerup', first, 1, 20);
+        expect(dropped).toEqual([{ title: 'First' }]);
+    });
+
+    test.each(['pointerup', 'pointercancel'])('a press that ends in a %s on another source leaves the next drag to that one', async (release) => {
+        const { first, second, send } = await mountTwo();
+
+        await send('pointerdown', first, 1, 0);
+        await send(release, second, 1, 2);
+        await send('pointerdown', second, 1, 2);
+        await send('pointermove', second, 1, 30);
+        expect(document.querySelector('.preview')?.textContent).toBe('Second');
+
+        await send('pointerup', second, 1, 30);
+        expect(dropped).toEqual([{ title: 'Second' }]);
+    });
+
+    test('drags out of an ancestor that keeps pointer moves to itself', async () => {
+        const { send } = await mount();
+        container.addEventListener('pointermove', (event) => event.stopPropagation());
+
+        await send(pointer('pointerdown'));
+        await send(pointer('pointermove', 20, 10));
+        expect(document.querySelector('.preview')?.textContent).toBe('Invoice');
     });
 
     test('says when the pointer leaves the window, and whether it is still held out there', async () => {

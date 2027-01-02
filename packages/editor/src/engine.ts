@@ -64,6 +64,7 @@ import type {
     EditorTrackedRange,
     EditorTheme,
     EditorWhitespaceCleanup,
+    EditorViewState,
     EditorWidget,
     SmartEditorEngineOptions
 } from './types.ts';
@@ -103,8 +104,6 @@ class SmartEditor implements Editor {
     private lensRevisions = new Map<string, { signature: string; revision: number }>();
     private tokenizerRequest = 0;
     private settingText = false;
-    /* The hints of each owner, in the order the owners first set theirs. */
-    private readonly inlayOwners = new Map<string, readonly EditorInlayHint[]>();
     private disposed = false;
 
     private readonly engine: SmartEditorEngineOptions;
@@ -185,11 +184,18 @@ class SmartEditor implements Editor {
 
         this.loadTokenizer();
 
-        if (options.folds !== undefined || options.foldDefaults !== undefined) {
-            this.view.restoreFolds(options.folds ?? null, options.foldDefaults);
-        }
+        this.view.place(() => {
+            if (options.folds !== undefined || options.foldDefaults !== undefined) {
+                this.view.restoreFolds(options.folds ?? null, options.foldDefaults);
+            }
 
-        this.placeCursor(options);
+            this.placeCursor(options);
+        });
+
+        if (options.scrollTop !== undefined || options.top !== undefined) {
+            // Right after the write that laid the page out, so the draw reads its geometry for free.
+            this.view.render();
+        }
     }
 
     private placeCursor(options: EditorOptions): void {
@@ -199,16 +205,24 @@ class SmartEditor implements Editor {
             const offset = Math.min(bounds.end, bounds.start + Math.max(0, (options.column ?? 1) - 1));
             this.model.setSelections([{ anchor: offset, head: offset }]);
 
-            if (options.scrollTop === undefined) {
+            if (options.scrollTop === undefined && options.top === undefined) {
                 // A file opens where it is told to, without traveling there.
                 this.view.revealOffset(offset, 'center', false);
             }
         }
 
-        if (options.scrollTop !== undefined) {
-            this.view.render();
-            this.view.viewport.scrollTop = options.scrollTop;
-            this.view.render();
+        if (options.top !== undefined) {
+            this.view.openAtLine(this.clampLine(options.top.line), options.top.offset);
+        } else if (options.scrollTop !== undefined) {
+            this.view.openAt(options.scrollTop);
+        }
+    }
+
+    /* Applies a setting, unless it has that value already: hosts hand over on mounting what the editor mounted with. */
+    private applySetting<Key extends keyof ViewSettings>(key: Key, value: ViewSettings[Key]): void {
+        if (this.settings[key] !== value) {
+            this.settings[key] = value;
+            this.view.applySettings();
         }
     }
 
@@ -221,7 +235,7 @@ class SmartEditor implements Editor {
             .catch(() => null)
             .then((colors) => {
                 if (!this.disposed && request === this.tokenizerRequest) {
-                    this.view.setScopeColors(colors ?? null);
+                    this.view.setScopeColors(colors);
                 }
             });
 
@@ -296,6 +310,19 @@ class SmartEditor implements Editor {
 
     getScrollTop(): number {
         return this.view.scrollPlace.y;
+    }
+
+    getViewState(): EditorViewState {
+        const caret = this.getCaret();
+        const top = this.view.keptTopLine;
+
+        return {
+            scrollTop: this.view.keptScrollTop,
+            ...(top === null ? {} : { top: { line: top.line + 1, offset: top.offset } }),
+            line: caret.line + 1,
+            column: caret.character + 1,
+            folds: this.getFolds()
+        };
     }
 
     setScrollTop(top: number): void {
@@ -453,14 +480,12 @@ class SmartEditor implements Editor {
     }
 
     setInlayHints(hints: readonly EditorInlayHint[], owner: string = DEFAULT_WIDGET_OWNER): void {
-        if (hints.length === 0) {
-            this.inlayOwners.delete(owner);
-        } else {
-            this.inlayOwners.set(owner, hints);
-        }
+        const prefix = owner === DEFAULT_WIDGET_OWNER ? '' : `${owner}:`;
+
         this.view.setInlays(
-            [...this.inlayOwners.values()].flat().map((hint, index) => ({
-                id: hint.id ?? `hint-${index}`,
+            owner,
+            hints.map((hint, index) => ({
+                id: hint.id ?? `${prefix}hint-${index}`,
                 at: this.offsetAt(hint.position),
                 text: hint.label,
                 ...(hint.parts === undefined ? {} : { parts: hint.parts }),
@@ -555,7 +580,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const match = find.currentMatch;
 
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return false;
         }
 
@@ -573,16 +598,10 @@ class SmartEditor implements Editor {
             return false;
         }
 
-        try {
-            // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
-            find.pendingAnchor = match.to;
+        // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
+        find.pendingAnchor = match.to;
 
-            if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
-                find.pendingAnchor = undefined;
-
-                return false;
-            }
-        } catch {
+        if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
             find.pendingAnchor = undefined;
 
             return false;
@@ -598,7 +617,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const query = find.activeQuery;
 
-        if (query === null || find.state.noSelection === true || this.blockedByReadOnly()) {
+        if (query === null || find.state.noSelection === true || this.view.blockedByReadOnly()) {
             return 0;
         }
 
@@ -637,7 +656,7 @@ class SmartEditor implements Editor {
     async replaceAllAsync(replacement: string, options: EditorReplaceOptions = {}): Promise<number> {
         const { find } = this.view;
 
-        if (this.disposed || this.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
+        if (this.disposed || this.view.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
             return 0;
         }
 
@@ -728,10 +747,6 @@ class SmartEditor implements Editor {
         }
     }
 
-    private blockedByReadOnly(): boolean {
-        return this.view.blockedByReadOnly();
-    }
-
     onFind(listener: (state: EditorFindState) => void): () => void {
         return this.view.onFind(listener);
     }
@@ -748,13 +763,11 @@ class SmartEditor implements Editor {
     }
 
     setWrap(wrap: boolean): void {
-        this.settings.wrap = wrap;
-
-        if (wrap) {
+        if (wrap && !this.settings.wrap) {
             this.view.viewport.scrollLeft = 0;
         }
 
-        this.view.applySettings();
+        this.applySetting('wrap', wrap);
     }
 
     setChangeMarks(marks: readonly EditorChangeMark[], layer?: string): void {
@@ -933,33 +946,27 @@ class SmartEditor implements Editor {
     }
 
     setGuides(guides: boolean): void {
-        this.settings.guides = guides;
-        this.view.applySettings();
+        this.applySetting('guides', guides);
     }
 
     setStickyScroll(sticky: boolean): void {
-        this.settings.stickyScroll = sticky;
-        this.view.applySettings();
+        this.applySetting('stickyScroll', sticky);
     }
 
     setWhitespace(whitespace: boolean): void {
-        this.settings.whitespace = whitespace;
-        this.view.applySettings();
+        this.applySetting('whitespace', whitespace);
     }
 
     setRightMargin(column: number | null): void {
-        this.settings.rightMargin = column;
-        this.view.applySettings();
+        this.applySetting('rightMargin', column);
     }
 
     setFoldOutline(outline: EditorFoldOutline): void {
-        this.settings.foldOutline = outline;
-        this.view.applySettings();
+        this.applySetting('foldOutline', outline);
     }
 
     setLabel(label: string): void {
-        this.settings.label = label;
-        this.view.applySettings();
+        this.applySetting('label', label);
     }
 
     setTodoWords(words: readonly string[]): void {
@@ -1081,9 +1088,8 @@ class SmartEditor implements Editor {
     }
 
     setReadOnly(readOnly: boolean, reason?: string): void {
-        this.settings.readOnly = readOnly;
         this.settings.readOnlyReason = reason;
-        this.view.applySettings();
+        this.applySetting('readOnly', readOnly);
     }
 
     isReadOnly(): boolean {
@@ -1147,18 +1153,6 @@ class SmartEditor implements Editor {
     }
 }
 
-class SmartEditorEngine implements EditorEngine {
-    private readonly options: SmartEditorEngineOptions;
-
-    constructor(options: SmartEditorEngineOptions) {
-        this.options = options;
-    }
-
-    mount(element: HTMLElement, options: EditorOptions): Editor {
-        return new SmartEditor(this.options, element, options);
-    }
-}
-
-export function createSmartEditorEngine(options: SmartEditorEngineOptions): EditorEngine {
-    return new SmartEditorEngine(options);
+export function createSmartEditorEngine(engineOptions: SmartEditorEngineOptions): EditorEngine {
+    return { mount: (element, options) => new SmartEditor(engineOptions, element, options) };
 }

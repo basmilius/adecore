@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import { scanBrackets } from './brackets.ts';
+import { scanStructure } from './structure.ts';
 
 it('pairs nested source while ignoring comments, strings, regexes and template text', () => {
     const source = 'function f() { const s = "}"; /* { */ const r = /[{}]/g; return `text { ${fn({ value: 1 })} }`; }';
@@ -38,6 +39,14 @@ it('skips HTML comments only in markup languages', () => {
     const source = '<!-- ( --> (a)';
     expect(scanBrackets(source, 'html').pairs.size).toBe(2);
     expect(scanBrackets(source, 'typescript').unmatched.size).toBe(1);
+});
+
+it('goes on with a string after a backslash at the end of its line, whatever the line break', () => {
+    for (const newline of ['\n', '\r\n']) {
+        const source = `f({ a: "x\\${newline}}" })`;
+        expect(scanBrackets(source).pairs.get(2)).toBe(source.length - 2);
+        expect(scanStructure(source).filter((range) => range.kind === 'string')).toHaveLength(1);
+    }
 });
 
 it('has no line comments in CSS and no block comments in JSON', () => {

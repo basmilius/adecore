@@ -46,28 +46,39 @@ const DANGEROUS =
 
 const SAFE_SCHEME = /^(https?:|mailto:)/i;
 
+/* Where the bracket that opens the text is closed again; -1 when it never is. */
+function closingIndex(text: string, open: string, close: string): number {
+    let depth = 0;
+
+    for (let i = 0; i < text.length; i++) {
+        depth += text[i] === open ? 1 : text[i] === close ? -1 : 0;
+
+        if (depth === 0) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
 /* Reads a type that starts the text: in braces as JSDoc writes it, or as one word with its brackets as PHPDoc does. */
 function takeType(text: string, braces: boolean): { type: string | null; rest: string } {
     const trimmed = text.trimStart();
 
     if (trimmed.startsWith('{')) {
-        let depth = 0;
+        const end = closingIndex(trimmed, '{', '}');
 
-        for (let i = 0; i < trimmed.length; i++) {
-            depth += trimmed[i] === '{' ? 1 : trimmed[i] === '}' ? -1 : 0;
-
-            if (depth === 0) {
-                return { type: trimmed.slice(1, i).trim(), rest: trimmed.slice(i + 1).trimStart() };
-            }
-        }
-
-        return { type: null, rest: trimmed };
+        return end === -1 ? { type: null, rest: trimmed } : { type: trimmed.slice(1, end).trim(), rest: trimmed.slice(end + 1).trimStart() };
     }
 
     if (braces || /^[$&.]/.test(trimmed)) {
         return { type: null, rest: trimmed };
     }
 
+    return takeBareType(trimmed);
+}
+
+function takeBareType(trimmed: string): { type: string | null; rest: string } {
     let depth = 0;
     let end = 0;
 
@@ -78,7 +89,8 @@ function takeType(text: string, braces: boolean): { type: string | null; rest: s
             depth++;
         } else if ('>)]}'.includes(character)) {
             depth--;
-        } else if (/\s/.test(character) && depth <= 0) {
+        } else if (/\s/.test(character) && depth <= 0 && !trimmed.slice(0, end).endsWith('):')) {
+            // The return type in `callable(int): string` follows a space and is still the same type.
             break;
         }
     }
@@ -86,15 +98,21 @@ function takeType(text: string, braces: boolean): { type: string | null; rest: s
     return { type: end === 0 ? null : trimmed.slice(0, end), rest: trimmed.slice(end).trimStart() };
 }
 
-/* The first word of a tag's text: a name with its sigils and the `[name=default]` form of JSDoc. */
-function takeSubject(text: string): { subject: string | null; rest: string } {
-    const optional = /^\[([^\]]+)\]\s*/.exec(text);
+const NAME = /^(?:\.\.\.|&)?[$\w.\\:-]+/;
+const PHP_VARIABLE = /^&?(?:\.\.\.)?\$\w+/;
 
-    if (optional !== null) {
-        return { subject: optional[1]!, rest: text.slice(optional[0].length) };
+/* The name a tag's text starts with, with its sigils, or in the `[name=default]` form of JSDoc. */
+function takeSubject(text: string, name: RegExp): { subject: string | null; rest: string } {
+    if (text.startsWith('[')) {
+        const balanced = closingIndex(text, '[', ']');
+        const end = balanced === -1 ? text.indexOf(']') : balanced;
+
+        if (end > 1) {
+            return { subject: text.slice(1, end), rest: text.slice(end + 1).trimStart() };
+        }
     }
 
-    const word = /^(?:\.\.\.|&)?[$\w.\\:-]+/.exec(text);
+    const word = name.exec(text);
 
     if (word === null) {
         return { subject: null, rest: text };
@@ -133,14 +151,23 @@ function entryOf(name: string, text: string, php: boolean): DocTagEntry {
     let type: string | null = null;
     let subject: string | null = null;
 
-    if (TYPED.has(name)) {
-        const taken = name === 'return' && rest.startsWith('$this') ? { type: '$this', rest: rest.slice(5).trimStart() } : takeType(rest, !php);
+    if (name === 'template' && php) {
+        const word = takeSubject(rest, NAME);
+        const bound = /^(?:of|as)\s+/.exec(word.rest);
+        const taken = bound === null ? { type: null, rest: word.rest } : takeType(word.rest.slice(bound[0].length), false);
+
+        subject = word.subject;
+        type = taken.type;
+        rest = taken.rest;
+    } else if (TYPED.has(name)) {
+        const taken = name === 'return' && /^\$this\b/.test(rest) ? takeBareType(rest) : takeType(rest, !php);
         type = taken.type;
         rest = taken.rest;
 
         // A type that stands alone is the whole text of a tag that has no subject.
         if (SUBJECT_FIRST.has(name) || (name === 'throws' && type === null)) {
-            const word = takeSubject(rest);
+            // PHP writes a variable with its sigil, so any other word there is the start of the text.
+            const word = takeSubject(rest, php ? PHP_VARIABLE : NAME);
             subject = word.subject;
             rest = word.rest;
         }
@@ -158,12 +185,24 @@ function entryOf(name: string, text: string, php: boolean): DocTagEntry {
     return { name, type, subject, text: rest.replace(DASH, '').trim() };
 }
 
+const MARKDOWN_CODE = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/;
+
 /* Text outside backtick code, which is the only text HTML and inline tags are read in. */
 function outsideCode(markdown: string, convert: (text: string) => string): string {
     return markdown
-        .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/)
+        .split(new RegExp(`(${MARKDOWN_CODE.source})`))
         .map((part, index) => (index % 2 === 1 ? part : convert(part)))
         .join('');
+}
+
+/*
+ * Replaces the matches that start outside backtick code. Unlike with `outsideCode`, a match may hold backticks of its own.
+ * The first group of `pattern` has to be in every match: without it, what was found is code.
+ */
+export function replaceOutsideCode(markdown: string, pattern: RegExp, replace: (...groups: (string | undefined)[]) => string): string {
+    return markdown.replace(new RegExp(`${MARKDOWN_CODE.source}|${pattern.source}`, pattern.flags), (match: string, ...groups: (string | undefined)[]) =>
+        groups[0] === undefined ? match : replace(...groups)
+    );
 }
 
 const ENTITIES: Readonly<Record<string, string>> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', hellip: '...' };
@@ -201,8 +240,13 @@ function stripTags(html: string): string {
 export function safeAddress(address: string): string | null {
     const trimmed = decodeEntities(address.trim());
 
-    return SAFE_SCHEME.test(trimmed) || trimmed.startsWith(DOC_LINK_PREFIX) ? trimmed.replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29') : null;
+    return SAFE_SCHEME.test(trimmed) ? trimmed.replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29') : null;
 }
+
+const PREFORMATTED = /<(pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+const CODE_BLOCK = /<(code)>([^<]*\n[^<]*)<\/\1>/gi;
+const CODE_SPAN = /<(code|tt|kbd|samp)\b[^>]*>([^\n]*?)<\/\1\s*>/gi;
+const TAG = /<(\/?)(p|br|b|strong|i|em|u|code|tt|kbd|samp|var|a|ul|ol|li|h[1-6]|blockquote|hr|div|span|dl|dt|dd|sup|sub|small|center)\b([^>]*?)(\/?)>/gi;
 
 /*
  * The HTML subset docblocks use, as Markdown: paragraphs and breaks, bold, italic, code, preformatted
@@ -219,88 +263,87 @@ export function htmlToMarkdown(source: string): string {
     const counters: number[] = [];
     let anchor: string | null = null;
 
-    const blocks = source
-        .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi, (_match, body: string) => fenced(body))
-        .replace(/<code>([^<]*\n[^<]*)<\/code>/gi, (_match, body: string) => fenced(body));
+    const preformatted = replaceOutsideCode(source, PREFORMATTED, (_tag, body) => fenced(body!));
+    const blocks = replaceOutsideCode(preformatted, CODE_BLOCK, (_tag, body) => fenced(body!));
 
-    const converted = outsideCode(blocks, (text) =>
-        text
-            .replace(DANGEROUS, '')
-            .replace(
-                /<(\/?)(p|br|b|strong|i|em|u|code|tt|kbd|samp|var|a|ul|ol|li|h[1-6]|blockquote|hr|div|span|dl|dt|dd|sup|sub|small|center)\b([^>]*?)(\/?)>/gi,
-                (_match, close: string, tag: string, attributes: string) => {
-                    const closing = close === '/';
+    // Decoded here, since the passes below leave a code span as it is.
+    const spans = outsideCode(blocks, (text) =>
+        text.replace(DANGEROUS, '').replace(CODE_SPAN, (_match, _tag: string, body: string) => `\`${decodeEntities(body.replace(TAG, ''))}\``)
+    );
 
-                    switch (tag.toLowerCase()) {
-                        case 'p':
-                        case 'div':
-                        case 'dl':
-                            return '\n\n';
-                        case 'br':
-                            return '\n';
-                        case 'hr':
-                            return '\n\n---\n\n';
-                        case 'b':
-                        case 'strong':
-                            return '**';
-                        case 'i':
-                        case 'em':
-                        case 'var':
-                            return '*';
-                        case 'code':
-                        case 'tt':
-                        case 'kbd':
-                        case 'samp':
-                            return '`';
-                        case 'a': {
-                            if (closing) {
-                                const target = anchor;
-                                anchor = null;
+    const converted = outsideCode(spans, (text) =>
+        text.replace(TAG, (_match, close: string, tag: string, attributes: string) => {
+            const closing = close === '/';
 
-                                return target === null ? '' : `](${target})`;
-                            }
+            switch (tag.toLowerCase()) {
+                case 'p':
+                case 'div':
+                case 'dl':
+                    return '\n\n';
+                case 'br':
+                    return '\n';
+                case 'hr':
+                    return '\n\n---\n\n';
+                case 'b':
+                case 'strong':
+                    return '**';
+                case 'i':
+                case 'em':
+                case 'var':
+                    return '*';
+                case 'code':
+                case 'tt':
+                case 'kbd':
+                case 'samp':
+                    return '`';
+                case 'a': {
+                    if (closing) {
+                        const target = anchor;
+                        anchor = null;
 
-                            const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
-                            anchor = href === null ? null : safeAddress(href[1] ?? href[2] ?? href[3] ?? '');
-
-                            return anchor === null ? '' : '[';
-                        }
-                        case 'ul':
-                        case 'ol':
-                            if (closing) {
-                                lists.pop();
-                                counters.pop();
-                            } else {
-                                lists.push(tag.toLowerCase() as 'ul' | 'ol');
-                                counters.push(0);
-                            }
-
-                            return '\n';
-                        case 'li': {
-                            if (closing) {
-                                return '';
-                            }
-
-                            const depth = Math.max(0, lists.length - 1);
-                            const marker = lists.at(-1) === 'ol' ? `${(counters[depth] = (counters[depth] ?? 0) + 1)}.` : '-';
-
-                            return `\n${'  '.repeat(depth)}${marker} `;
-                        }
-                        case 'blockquote':
-                            return closing ? '\n\n' : '\n\n> ';
-                        case 'dt':
-                            return closing ? '**\n\n' : '\n\n**';
-                        case 'dd':
-                            return '\n\n';
-                        default:
-                            if (/^h[1-6]$/i.test(tag)) {
-                                return closing ? '\n\n' : `\n\n${'#'.repeat(Number(tag[1]))} `;
-                            }
-
-                            return '';
+                        return target === null ? '' : `](${target})`;
                     }
+
+                    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
+                    anchor = href === null ? null : safeAddress(href[1] ?? href[2] ?? href[3] ?? '');
+
+                    return anchor === null ? '' : '[';
                 }
-            )
+                case 'ul':
+                case 'ol':
+                    if (closing) {
+                        lists.pop();
+                        counters.pop();
+                    } else {
+                        lists.push(tag.toLowerCase() as 'ul' | 'ol');
+                        counters.push(0);
+                    }
+
+                    return '\n';
+                case 'li': {
+                    if (closing) {
+                        return '';
+                    }
+
+                    const depth = Math.max(0, lists.length - 1);
+                    const marker = lists.at(-1) === 'ol' ? `${(counters[depth] = (counters[depth] ?? 0) + 1)}.` : '-';
+
+                    return `\n${'  '.repeat(depth)}${marker} `;
+                }
+                case 'blockquote':
+                    return closing ? '\n\n' : '\n\n> ';
+                case 'dt':
+                    return closing ? '**\n\n' : '\n\n**';
+                case 'dd':
+                    return '\n\n';
+                default:
+                    if (/^h[1-6]$/i.test(tag)) {
+                        return closing ? '\n\n' : `\n\n${'#'.repeat(Number(tag[1]))} `;
+                    }
+
+                    return '';
+            }
+        })
     );
 
     // Entities last, so `&lt;b&gt;` stays the text it spells and is not read as a tag above.
@@ -360,6 +403,9 @@ export function parseDocComment(body: string, options: { php?: boolean } = {}): 
 
 /* Tags in the order a reader looks for them; every other tag follows in the order it was written. */
 const ORDER = ['deprecated', 'template', 'param', 'property', 'type', 'var', 'return', 'yield', 'throws', 'see', 'example', 'since', 'version', 'author'];
+
+/* The tags with a label of their own in the words. */
+export const LABELED_TAGS: ReadonlySet<string> = new Set(ORDER);
 
 export interface DocTagSection {
     readonly name: string;

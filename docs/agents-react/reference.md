@@ -42,6 +42,8 @@ The stores the views read: chats, providers, accounts and usage. See [Chat clien
 
 `ChatSink.replay` is optional. A sink that implements it receives missed events as one ordered batch when a chat reconnects; other sinks receive the same events one by one through `apply`. The built-in `chatSink` publishes the batch once, and keeps earlier snapshots and the timeline's structural state. Live events still use `apply`.
 
+`ChatSink.statusList` is optional too. A sink that implements it receives the statuses `chat.list` answered as one change; other sinks receive each through `status`.
+
 <ExportTable entry="@adecore/agents-react/state" />
 
 ## `@adecore/agents-react/usage`
@@ -65,6 +67,8 @@ Prompts in every state, for tests and demos. See [Testing](/agents-react/guide/t
 ## `@adecore/agents-react/images`
 
 `imageForDisplay(blob)` decodes HEIC and HEIF into PNG for a browser display URL or canvas. Other formats keep their original blob. The decoder loads on demand and works under a CSP without `unsafe-eval`.
+
+`copyImage(source)` puts a picture on the clipboard as PNG, from a URL or a `Blob`, and returns whether it worked. Call it from a press without awaiting anything first. An SVG is drawn at twice its size. A remote URL must allow cross-origin reads.
 
 `DisplayImage` (also exported by `@adecore/agents-react/chat/ui`) adds a HEIC and HEIF fallback to native image props. Remote sources must allow cross-origin reads.
 

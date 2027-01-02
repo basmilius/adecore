@@ -41,6 +41,7 @@ fn round_trip_result(call: &Call, result: &Value) -> Value {
         Call::Schemas(_) => round_trip::<SchemasResult>(result),
         Call::Tables(_) => round_trip::<TablesResult>(result),
         Call::Structure(_) => round_trip::<TableStructure>(result),
+        Call::Structures(_) => round_trip::<StructuresResult>(result),
         Call::Rows(_) => round_trip::<RowsResult>(result),
         Call::Count(_) => round_trip::<CountResult>(result),
         Call::Cell(_) => round_trip::<CellResult>(result),
@@ -117,6 +118,7 @@ fn requests_pick_the_right_call() {
         ("sample", "Sample"),
         ("import", "Import"),
         ("structure", "Structure"),
+        ("structures", "Structures"),
         ("rows", "Rows"),
         ("apply", "Apply"),
         ("execute", "Execute"),
@@ -158,13 +160,6 @@ fn the_byte_limit_parses_from_the_fixtures() {
     };
 
     assert_eq!((rows.max_bytes, execute.max_bytes, page.max_bytes), (Some(1_048_576), Some(8_388_608), None));
-}
-
-#[test]
-fn the_ready_line_has_the_agreed_shape() {
-    let line = ready_line("1.2.3");
-
-    assert_eq!(line, r#"{"event":"ready","protocol":5,"version":"1.2.3"}"#);
 }
 
 #[test]

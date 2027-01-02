@@ -1,32 +1,34 @@
 import type { DatabaseTransport } from '../client/types.ts';
-import type {
-    Cell,
-    CheckInfo,
-    ColumnInfo,
-    DatabaseErrorCode,
-    DatabaseMethod,
-    DatabaseParams,
-    DatabaseRequest,
-    DatabaseResponse,
-    DatabaseResult,
-    DockerContainer,
-    ForeignKeyInfo,
-    IndexInfo,
-    ResultColumn,
-    RowKey,
-    RowsResult,
-    ServerInfo,
-    StatementResult,
-    TableKind,
-    TriggerInfo,
-    Value
+import {
+    PROTOCOL_VERSION,
+    type Cell,
+    type CheckInfo,
+    type ColumnInfo,
+    type DatabaseErrorCode,
+    type DatabaseMethod,
+    type DatabaseParams,
+    type DatabaseRequest,
+    type DatabaseResponse,
+    type DatabaseResult,
+    type DockerContainer,
+    type ForeignKeyInfo,
+    type IndexInfo,
+    type ResultColumn,
+    type RowKey,
+    type RowsResult,
+    type ServerInfo,
+    type StatementResult,
+    type TableKind,
+    type TableStructure,
+    type TriggerInfo,
+    type Value
 } from '../protocol/index.ts';
 
 export interface FakeTable {
     /* `table` when left out. A view cannot be edited. */
     readonly kind?: TableKind;
     readonly columns: readonly ColumnInfo[];
-    /* Also the row key. A table without one is read only. */
+    /* Also the row key. Without one, a unique index over columns that cannot be null is the row key; a table with neither is read only. */
     readonly primaryKey?: readonly string[];
     readonly rows: readonly (readonly Value[])[];
     readonly indexes?: readonly IndexInfo[];
@@ -139,6 +141,22 @@ function findTable(session: Session, schema: string, name: string): Table {
     return table;
 }
 
+function structureOf(table: Table, schema: string, name: string): TableStructure {
+    return {
+        schema,
+        name,
+        kind: table.kind,
+        columns: table.columns,
+        primaryKey: table.primaryKey,
+        rowKey: rowKeyOf(table),
+        indexes: table.indexes,
+        foreignKeys: table.foreignKeys,
+        ...(table.checks === undefined ? {} : { checks: table.checks }),
+        ...(table.triggers === undefined ? {} : { triggers: table.triggers }),
+        ddl: table.ddl
+    };
+}
+
 function rowKeyOf(table: Table): string[] | null {
     if (table.primaryKey.length > 0) {
         return table.primaryKey;
@@ -174,8 +192,11 @@ function matches(table: Table, row: readonly Value[], key: RowKey): boolean {
 }
 
 function toCell(value: Value, cellLimit: number): Cell {
-    if (typeof value === 'string' && value.length > cellLimit) {
-        return { kind: 'longText', preview: value.slice(0, cellLimit), length: value.length };
+    if (typeof value === 'string') {
+        // The helper counts characters, of which some take two places in a string.
+        const characters = [...value];
+
+        return characters.length > cellLimit ? { kind: 'longText', preview: characters.slice(0, cellLimit).join(''), length: characters.length } : value;
     }
 
     if (value !== null && typeof value === 'object') {
@@ -270,6 +291,27 @@ function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes'])
     const key = rowKeyOf(table);
     const draft = { ...table, rows: table.rows.map((row) => [...row]) };
 
+    const targetOf = (change: Exclude<(typeof changes)[number], { kind: 'insert' }>, position: number): Value[] => {
+        if (key === null) {
+            throw new FakeError('no-row-key', 'The table has no primary key or unique key to pick a row with.');
+        }
+
+        const found = draft.rows.filter((row) => matches(table, row, change.key));
+
+        if (found.length !== 1) {
+            throw new FakeError('conflict', `The ${change.kind} matched ${found.length === 0 ? 'no row' : 'more than one row'}.`, undefined, position);
+        }
+
+        return found[0]!;
+    };
+
+    const generatedKey = table.columns.some((column) => column.generated && key?.includes(column.name));
+
+    // Like the helper, every row is looked up first once one of them may move to another key.
+    if (changes.some((change) => change.kind === 'update' && (generatedKey || key?.some((name) => Object.hasOwn(change.values, name))))) {
+        changes.forEach((change, position) => change.kind !== 'insert' && targetOf(change, position));
+    }
+
     changes.forEach((change, position) => {
         if (change.kind === 'insert') {
             for (const name of Object.keys(change.values)) {
@@ -296,17 +338,7 @@ function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes'])
             return;
         }
 
-        if (key === null) {
-            throw new FakeError('no-row-key', 'The table has no primary key or unique key to pick a row with.');
-        }
-
-        const found = draft.rows.filter((row) => matches(table, row, change.key));
-
-        if (found.length !== 1) {
-            throw new FakeError('conflict', `The ${change.kind} matched ${found.length === 0 ? 'no row' : 'more than one row'}.`, undefined, position);
-        }
-
-        const row = found[0]!;
+        const row = targetOf(change, position);
 
         if (change.kind === 'delete') {
             draft.rows.splice(draft.rows.indexOf(row), 1);
@@ -413,7 +445,7 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
             const id = `fake-${++counter}`;
             sessions.set(id, session);
 
-            return { session: id, server: serverOf(connection) };
+            return { session: id, server: serverOf(connection), protocol: PROTOCOL_VERSION };
         },
         close: ({ session }) => {
             sessionOf(session);
@@ -434,23 +466,10 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
 
             return { tables: [...tables].map(([name, table]) => ({ name, kind: table.kind, rowEstimate: table.rows.length, comment: null })) };
         },
-        structure: ({ session, schema, table: name }) => {
-            const table = findTable(sessionOf(session), schema, name);
-
-            return {
-                schema,
-                name,
-                kind: table.kind,
-                columns: table.columns,
-                primaryKey: table.primaryKey,
-                rowKey: rowKeyOf(table),
-                indexes: table.indexes,
-                foreignKeys: table.foreignKeys,
-                ...(table.checks === undefined ? {} : { checks: table.checks }),
-                ...(table.triggers === undefined ? {} : { triggers: table.triggers }),
-                ddl: table.ddl
-            };
-        },
+        structure: ({ session, schema, table: name }) => structureOf(findTable(sessionOf(session), schema, name), schema, name),
+        structures: ({ session, schema }) => ({
+            structures: [...findSchema(sessionOf(session), schema)].map(([name, table]) => structureOf(table, schema, name))
+        }),
         rows: ({ session, schema, table: name, offset, limit, cellLimit, maxBytes }) => {
             const table = findTable(sessionOf(session), schema, name);
 
@@ -482,8 +501,13 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
 
             return { affected: applyChanges(findTable(target, schema, name), changes) };
         },
-        execute: ({ session, sql, schema, limit, cellLimit, maxBytes }) => {
+        execute: ({ session, sql, schema, limit, cellLimit, maxBytes, needsTransaction }) => {
             const target = sessionOf(session);
+
+            if (needsTransaction && !target.inTransaction) {
+                throw new FakeError('no-transaction', 'No transaction is open in the session, so nothing ran.');
+            }
+
             selectSchema(target, schema);
 
             const results: StatementResult[] = [];

@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { CodedError } from '../coded-error.ts';
-import { ToolRefusal, createToolRegistry, defineTool, defineToolkit, parseToolInput, requiredField, type ToolCallBase } from './tool.ts';
-
-interface Call extends ToolCallBase {
-    written: string[];
-}
+import { ToolRefusal, defineTool, defineToolkit, parseToolInput, requiredField } from './tool.ts';
 
 const write = defineTool('note', {
     name: 'note_write',
@@ -14,14 +10,10 @@ const write = defineTool('note', {
         text: requiredField('note_write needs text'),
         tail: z.number().int().optional()
     }),
-    async run(input, call: Call) {
-        call.written.push(input.text);
-
+    async run(input) {
         return [`written\t${input.text}\t${input.tail ?? '-'}`];
     }
 });
-
-const notes = defineToolkit('note', [write]);
 
 async function refusalOf(run: () => unknown): Promise<ToolRefusal> {
     try {
@@ -61,6 +53,10 @@ describe('defineToolkit', () => {
 });
 
 describe('parseToolInput', () => {
+    test('a tool runs on the input it checked', async () => {
+        expect(await write.run(parseToolInput(write, { text: 'Hi', tail: 3 }), {})).toEqual(['written\tHi\t3']);
+    });
+
     test('a null field counts as left out', () => {
         expect(parseToolInput(write, { text: 'Hi', tail: null })).toEqual({ text: 'Hi' });
     });
@@ -89,27 +85,7 @@ describe('parseToolInput', () => {
     });
 });
 
-describe('createToolRegistry', () => {
-    test('runs a tool by name with its input checked', async () => {
-        const call: Call = { written: [] };
-
-        expect(await createToolRegistry([notes]).run('note_write', { text: 'Hi', tail: 3 }, call)).toEqual(['written\tHi\t3']);
-        expect(call.written).toEqual(['Hi']);
-    });
-
-    test('refuses a name no toolkit has, and nothing runs', async () => {
-        const call: Call = { written: [] };
-        const refusal = await refusalOf(() => createToolRegistry([notes]).run('note_read', {}, call));
-
-        expect(refusal.code).toBe('unknown-tool');
-        expect(refusal.lines).toEqual(['tools\tnote_write']);
-        expect(call.written).toEqual([]);
-    });
-
-    test('two toolkits that share a tool name are a mistake in the code', () => {
-        expect(() => createToolRegistry([notes, defineToolkit('other', [{ ...write, toolkit: 'other' }])])).toThrow('Two tools are named note_write');
-    });
-
+describe('ToolRefusal', () => {
     test('a refusal is a coded error, so a host that catches those catches it too', () => {
         expect(new ToolRefusal('code', 'message')).toBeInstanceOf(CodedError);
     });

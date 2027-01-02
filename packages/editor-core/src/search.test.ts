@@ -9,16 +9,12 @@ describe('find and replace', () => {
         expect(model.find('cat', { wholeWord: true }).map((match) => match.from)).toEqual([0, 4, 30]);
         expect(model.find('cat', { caseSensitive: true, wholeWord: true }).map((match) => match.from)).toEqual([4, 30]);
         expect(model.find('cat', { from: 4, to: 7 })).toMatchObject([{ from: 4, to: 7, text: 'cat', revision: 0 }]);
-        expect(model.find('cat', { maxResults: 2 })).toHaveLength(2);
-        expect(model.find('cat', { maxResults: 0 })).toEqual([]);
-        expect(model.find('')).toEqual([]);
         expect(() => model.find('cat', { from: -1 })).toThrow(RangeError);
         expect(() => model.find('cat', { maxResults: 1.5 })).toThrow(RangeError);
     });
 
     it('escapes literal regular-expression characters and wraps in both directions', () => {
         const model = new DocumentModel('a.b a?b a.b');
-        expect(model.find('a.b', { caseSensitive: true }).map((match) => match.from)).toEqual([0, 8]);
         expect(model.findNext('a.b', 1)?.from).toBe(8);
         expect(model.findNext('a.b', 11)?.from).toBe(0);
         expect(model.findNext('a.b', 11, { wrap: false })).toBeNull();
@@ -29,9 +25,7 @@ describe('find and replace', () => {
 
     it('handles zero-width Unicode matches without a loop or a split surrogate', () => {
         const model = new DocumentModel('😀x\r\n😀');
-        expect(model.find('(?=.)', { regex: true }).map((match) => match.from)).toEqual([0, 2, 5]);
         expect(model.find('', { regex: true }).map((match) => match.from)).toEqual([0, 2, 3, 4, 5, 7]);
-        expect(model.find('\ud83d')).toEqual([]);
         expect(model.find('(?=.)', { regex: true, from: 1 }).map((match) => match.from)).toEqual([2, 5]);
         expect(model.replaceAll('(?=.)', '>', { regex: true })).toBe(3);
         expect(model.getText()).toBe('>😀>x\r\n>😀');

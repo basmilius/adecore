@@ -48,6 +48,14 @@ export function parseHunkHeader(line: string): HunkHeader | undefined {
     };
 }
 
+/* Which side a patch says the file is missing on, read from its header so no line of the file can pass for it. */
+export function missingSides(patch: string): { old: boolean; new: boolean } {
+    const start = patch.search(/^@@/m);
+    const header = start === -1 ? patch : patch.slice(0, start);
+
+    return { old: /^--- \/dev\/null(?:\t|$)/m.test(header), new: /^\+\+\+ \/dev\/null(?:\t|$)/m.test(header) };
+}
+
 export function parsePatch(patch: string): ParsedPatch {
     const hunks: Hunk[] = [];
     const lines = patch.split('\n');
@@ -57,7 +65,6 @@ export function parsePatch(patch: string): ParsedPatch {
     let partial = false;
     let oldEnded = false;
     let newEnded = false;
-    const header: string[] = [];
 
     const finish = (): void => {
         if (current !== undefined && (oldCount !== current.oldCount || newCount !== current.newCount)) {
@@ -118,9 +125,7 @@ export function parsePatch(patch: string): ParsedPatch {
         }
 
         if (current === undefined) {
-            if (hunks.length === 0) {
-                header.push(metadata);
-            } else if (line !== '') {
+            if (hunks.length > 0 && line !== '') {
                 partial = true;
             }
 
@@ -172,7 +177,7 @@ export function parsePatch(patch: string): ParsedPatch {
     return {
         text: patch,
         hunks,
-        missing: { old: header.some((line) => /^--- \/dev\/null(?:\t|$)/.test(line)), new: header.some((line) => /^\+\+\+ \/dev\/null(?:\t|$)/.test(line)) },
+        missing: missingSides(patch),
         partial
     };
 }

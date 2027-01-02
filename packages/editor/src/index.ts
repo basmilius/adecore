@@ -78,6 +78,8 @@ export type {
     EditorTheme,
     EditorViewCommand,
     EditorWhitespaceCleanup,
+    EditorTopLine,
+    EditorViewState,
     EditorWidget,
     EditorZoom,
     FoldRole,

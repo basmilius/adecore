@@ -13,6 +13,7 @@ A host keeps everything in its data folder. Give each host its own folder. The s
 | `chats/<id>.visuals.json`                       | Its [visuals](/agents/chats#visuals), as `{ version: 1, visuals }`.                                   |
 | `attachments/<id>/`                             | The files attached to its messages, and the page of each visual as `<visual id>.html`.                |
 | `providers.json`                                | The accounts, as `{ version: 1, accounts }`, without secrets.                                         |
+| `providers.json.unreadable`                     | A copy of `providers.json` as it was when a part of it last could not be read, since the next save writes only what could. |
 | `accounts/`                                     | The folders of accounts the host made.                                                                |
 | `usage/history.jsonl`                           | The usage of every transcript ever read. See [Usage](#usage).                                         |
 | `usage/scan-state.json`                         | Where the usage scan left each transcript it can still see.                                           |
@@ -40,7 +41,7 @@ A tool's `output` or a turn's `checkpointDiff` past `CHAT_PAYLOAD_INLINE_BYTES` 
 - A missing payload fails with `payload-missing`.
 - Records from earlier versions move their large values out on the next read.
 - A fork copies the payloads it names, so removing the original leaves the fork whole. A clear lets its payloads go.
-- A loaded chat and its attached clients keep its own outputs whole until the chat is opened again. Thread search and agents reading a chat as text see only the beginning.
+- A loaded chat keeps a new output whole until its record is written, and only the beginning after that. An attached client keeps what it received until it attaches again. A running call and a `Workflow` call stay whole in memory. Read the whole with `chat.toolOutput`, since code that walks the thread sees only the beginning.
 
 ## Writing
 
@@ -54,7 +55,7 @@ A line of the log is `{ seq, at, event }`. Once the log passes `COMPACT_ABOVE_BY
 
 Atomic writes, serializers and the error checks the stores use come from [`@adecore/utils`](/utils/).
 
-`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
+`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. One that cannot be read is skipped and logged. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
 
 ## Other helpers
 

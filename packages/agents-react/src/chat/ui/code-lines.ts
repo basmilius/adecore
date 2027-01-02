@@ -6,8 +6,11 @@ export interface CodeToken {
     fontStyle?: number;
 }
 
-/* Tokenizes `code` as lines, carrying on from `state` when there is one, and answers the state after it. */
-export type Tokenize<State> = (code: string, state: State | undefined) => { lines: CodeToken[][]; state: State | undefined };
+/*
+ * Tokenizes `code` as lines, carrying on from `state` when there is one, and answers the state after it.
+ * `growing` says more of the text is on its way, so a cache has no use for these tokens.
+ */
+export type Tokenize<State> = (code: string, state: State | undefined, growing?: boolean) => { lines: CodeToken[][]; state: State | undefined };
 
 // Virtual rows unmount offscreen; share this budget across their languages and themes.
 const TOKEN_CACHE_BUDGET = 4 * 1024 * 1024;
@@ -18,8 +21,8 @@ export class TokenCache<State> {
     private size = 0;
 
     wrap(namespace: string, tokenize: Tokenize<State>): Tokenize<State> {
-        return (code, state) => {
-            if (state !== undefined) {
+        return (code, state, growing) => {
+            if (state !== undefined || growing) {
                 return tokenize(code, state);
             }
 
@@ -76,7 +79,7 @@ export class IncrementalLines<State> {
         if (code.includes('\r')) {
             this.reset();
 
-            return this.tokenize(code, undefined).lines;
+            return this.tokenize(code, undefined, !complete).lines;
         }
 
         const end = complete ? code.length : code.lastIndexOf('\n') + 1;
@@ -100,7 +103,7 @@ export class IncrementalLines<State> {
             return this.lines;
         }
 
-        return [...this.lines, ...this.tokenize(code.slice(end), this.state).lines];
+        return [...this.lines, ...this.tokenize(code.slice(end), this.state, true).lines];
     }
 
     private reset(): void {

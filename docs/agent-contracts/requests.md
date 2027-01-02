@@ -28,6 +28,8 @@ Not every host implements every request. A host that only runs chats refuses the
 | `chat.send` | `ChatSendPayloadSchema` (`ChatSendPayload`) | `ChatSendResultSchema` (`ChatSendResult`) |
 | `chat.unqueue` | `ChatQueuePayloadSchema` (`ChatQueuePayload`) | `ChatUnqueueResultSchema` (`ChatUnqueueResult`) |
 | `chat.editQueued` | `ChatEditQueuedPayloadSchema` (`ChatEditQueuedPayload`) | `ChatEditQueuedResultSchema` (`ChatEditQueuedResult`) |
+| `chat.moveQueued` | `ChatMoveQueuedPayloadSchema` (`ChatMoveQueuedPayload`) | `ChatMoveQueuedResultSchema` (`ChatMoveQueuedResult`) |
+| `chat.stopQueue` | `ChatStopQueuePayloadSchema` (`ChatStopQueuePayload`) | `EmptySchema` |
 | `chat.sendNow` | `ChatQueuePayloadSchema` | `EmptySchema` |
 | `chat.cancel` | `ChatCancelPayloadSchema` (`ChatCancelPayload`) | `EmptySchema` |
 | `chat.compact` | `ChatTargetPayloadSchema` | `EmptySchema` |
@@ -35,7 +37,7 @@ Not every host implements every request. A host that only runs chats refuses the
 | `chat.restart` | `ChatTargetPayloadSchema` | `EmptySchema` |
 | `chat.kill` | `ChatTargetPayloadSchema` | `EmptySchema` |
 
-`chat.send` answers `{ queued, turnId? }` once the host took the message. A queued message is a `ChatQueuedMessage` (`ChatQueuedMessageSchema`) in `ChatInfo.queue`. `chat.unqueue` and `chat.sendNow` name it by `messageId`, and `chat.unqueue` returns it so the client can put it back in the draft. `chat.cancel` with `subagents: true` also stops every agent the chat opened. `chat.clear` refuses a chat in the middle of a turn unless it carries `force: true`.
+`chat.send` answers `{ queued, turnId? }` once the host took the message. A queued message is a `ChatQueuedMessage` (`ChatQueuedMessageSchema`) in `ChatInfo.queue`. `chat.unqueue` and `chat.sendNow` name it by `messageId`, and `chat.unqueue` returns it so the client can put it back in the draft. `chat.sendNow` hands it to the running turn, or stops that turn where it cannot take a message. `chat.moveQueued` puts a queued message behind the one `after` names, or first with `after: null`, and answers `{ moved: false }` once the message went out. `chat.stopQueue` with `stops: true` keeps the queue from going on after the running turn; with `false` it goes on, also after a stop, an error or a question. Pass the `seq` you read the chat at with `false`, and the host answers `request-not-found` when something else holds the queue by then, so a late press never lifts a hold the person did not see. A host that predates the two refuses them, so check what it answers before you offer them. `chat.cancel` with `subagents: true` also stops every agent the chat opened. `chat.clear` refuses a chat in the middle of a turn unless it carries `force: true`.
 
 ## Answer
 
@@ -144,4 +146,4 @@ See [Usage](/agent-contracts/usage).
 | `usage.changed` | `UsageChangedEventSchema` (`UsageChangedEvent`) | `{ scannedAt }`: ask for the period on screen again. |
 | `usage.limitsChanged` | `UsageLimitsSnapshotSchema` | The whole plan limit snapshot. |
 
-`chat.status` goes to every client, so a chat waiting on a person shows it everywhere. `info.requests` carries a card-sized summary of the waiting approvals and questions. `ChatEventSchema` (`ChatEvent`) is the event inside a `chat.event`; [Attaching and replay](/agent-contracts/protocol#attaching-and-replay) lists its kinds.
+`chat.status` goes to every client, so a chat waiting on a person shows it everywhere. `info.requests` carries a card-sized summary of the waiting approvals and questions, and a change to `info.queue` or to what holds it sends the status too. `ChatEventSchema` (`ChatEvent`) is the event inside a `chat.event`; [Attaching and replay](/agent-contracts/protocol#attaching-and-replay) lists its kinds.

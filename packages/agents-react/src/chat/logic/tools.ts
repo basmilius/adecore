@@ -1,5 +1,6 @@
-import { toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
+import { mcpOutcomeOf, toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import { patchCounts } from './patch-counts';
 import { toolEntry } from './tool-catalog';
 
 export interface FileChange {
@@ -47,6 +48,23 @@ export function toolSummary(name: string, input: unknown): string {
     }
 
     return '';
+}
+
+/*
+ * What the row of a call says after its icon: its command rather than what the agent called it, since the command is
+ * what ran. A command that went to the background keeps its description, which is what its end is announced with.
+ */
+export function toolLine(name: string, input: unknown): string {
+    const command = isRecord(input) && input.run_in_background === true ? null : shellCommand(name, input);
+
+    return command ?? toolSummary(name, input);
+}
+
+/* The server and the tool of an MCP call, as `mcp__<server>__<tool>` or Codex's `<server>/<tool>`, or null for any other. */
+export function mcpToolOf(name: string): { server: string; tool: string } | null {
+    const match = /^mcp__(.+?)__(.+)$/.exec(name) ?? /^([^/\s]+)\/([^/\s]+)$/.exec(name);
+
+    return match === null ? null : { server: match[1]!, tool: match[2]! };
 }
 
 const PATH_KEYS = new Set(['file_path', 'notebook_path']);
@@ -124,6 +142,30 @@ export function toolFailed(tool: ChatToolItem): boolean {
     return tool.state === 'error' && tool.stopped !== true;
 }
 
+/* Whether a call only started a command that goes on in the background, so its own end says nothing of the command's. */
+export function runsInBackground(tool: ChatToolItem): boolean {
+    return isRecord(tool.input) && tool.input.run_in_background === true;
+}
+
+function jsonObjectOf(output: string | null): Record<string, unknown> | null {
+    if (output === null || !output.trimStart().startsWith('{')) {
+        return null;
+    }
+
+    try {
+        const parsed: unknown = JSON.parse(output);
+
+        return isRecord(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+/* Whether nothing in the envelope around an answer, which `toolResultText` leaves out, puts in doubt that the call went well. */
+export function answeredWell(output: string | null): boolean {
+    return mcpOutcomeOf(jsonObjectOf(output)) === 'ok';
+}
+
 const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);
 
 /*
@@ -159,19 +201,9 @@ function mcpResultText(result: Record<string, unknown>): string | null {
  * JSON. Any other output stays as it is.
  */
 export function toolResultText(output: string | null): string | null {
-    if (output === null || !output.trimStart().startsWith('{')) {
-        return output;
-    }
+    const parsed = jsonObjectOf(output);
 
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(output);
-    } catch {
-        return output;
-    }
-
-    if (!isRecord(parsed)) {
+    if (parsed === null) {
         return output;
     }
 
@@ -198,7 +230,7 @@ export function hasToolBody(tool: ChatToolItem): boolean {
     return lines.command !== null || lines.args.length > 0 || lines.text !== null;
 }
 
-// What `GET /fs/file` will serve; a path with another suffix is not worth asking the host about.
+// The formats every browser draws; a path with another suffix is not worth asking the host about.
 const IMAGE_SUFFIXES = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
 
 export function readImagePath(name: string, input: unknown): string | null {
@@ -252,6 +284,56 @@ export function approvalChanges(input: unknown): ChatFileChange[] {
 /* Whether a settled call is worth a row in the turn's changed files card. */
 export function hasFileChanges(tool: ChatToolItem): boolean {
     return unifiedChanges(tool).length > 0 || fileChanges(tool.name, tool.input).length > 0;
+}
+
+// Past this many lines a side, counting is not worth the time it takes a row to draw.
+const COUNTED_LINES = 400;
+
+function linesOf(text: string): string[] {
+    return text === '' ? [] : text.replace(/\n$/, '').split('\n');
+}
+
+/* How many lines the two texts have in common, in order. */
+function commonLines(before: readonly string[], after: readonly string[]): number {
+    let row = new Array<number>(after.length + 1).fill(0);
+
+    for (const line of before) {
+        const next = [0];
+
+        for (let index = 0; index < after.length; index++) {
+            next.push(line === after[index] ? row[index]! + 1 : Math.max(row[index + 1]!, next[index]!));
+        }
+
+        row = next;
+    }
+
+    return row.at(-1)!;
+}
+
+/* How many lines a call added and removed, or null for one that changed no file or too much to count. */
+export function changedLines(tool: ChatToolItem): { added: number; removed: number } | null {
+    const patches = unifiedChanges(tool);
+
+    if (patches.length > 0) {
+        const counts = patches.map((patch) => patchCounts(patch.diff));
+
+        return { added: counts.reduce((sum, { added }) => sum + added, 0), removed: counts.reduce((sum, { removed }) => sum + removed, 0) };
+    }
+
+    const changes = fileChanges(tool.name, tool.input).map((change) => ({ before: linesOf(change.before), after: linesOf(change.after) }));
+
+    if (changes.length === 0 || changes.some(({ before, after }) => before.length > 0 && Math.max(before.length, after.length) > COUNTED_LINES)) {
+        return null;
+    }
+
+    return changes.reduce(
+        (sum, { before, after }) => {
+            const common = before.length === 0 ? 0 : commonLines(before, after);
+
+            return { added: sum.added + after.length - common, removed: sum.removed + before.length - common };
+        },
+        { added: 0, removed: 0 }
+    );
 }
 
 /* When a running call started: what the CLI reported, or the moment the call appeared. */

@@ -5,15 +5,14 @@ import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import { failedSendOutcome, registerComposerSender, sendOutcome, type ChatSendAnswer, type ChatSendOutcome, type ComposerSend } from '../../composer-send';
-import { isEmptyDraft, outgoingText } from '../../drafts';
+import { isEmptyDraft, outgoingMessage } from '../../drafts';
 import type { PromptGuard } from '../../guards';
-import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
-import { presentMentions, presentReferences, presentSkills } from '../../mentions';
 import { returnMessage } from '../../returned-messages';
 import { restorableChats, stashDraft, unstashInto, useStash, type StashedPrompt } from '../../stash';
 import { scrollTimelineToEnd } from '../../timeline-scroll';
 import type { ComposerInputHandle } from '../ComposerInput';
+import { promptPicks } from './prompt-picks';
 import type { ChatControls } from './use-chat-controls';
 import type { ComposerDraft } from './use-composer-draft';
 import type { ComposerMenus } from './use-composer-menus';
@@ -25,10 +24,8 @@ interface SubmitInput {
     chatId: string;
     writable: boolean;
     guard: PromptGuard;
-    /* Whether the provider lets a send join a running turn; without it every send queues. */
-    steerable: boolean;
-    /* Where a running turn takes a send by default; Alt sends the other way. */
-    sendDelivery: 'queue' | 'steer';
+    /* What the send, or the same send with Alt, does with the message. */
+    deliver(alternate: boolean): Pick<ChatSendExtras, 'delivery' | 'listed'>;
     draft: ComposerDraft;
     menus: ComposerMenus;
     controls: ChatControls;
@@ -53,8 +50,7 @@ export function useComposerSubmit({
     chatId,
     writable,
     guard,
-    steerable,
-    sendDelivery,
+    deliver,
     draft: box,
     menus,
     controls,
@@ -104,8 +100,9 @@ export function useComposerSubmit({
             .catch(() => undefined);
     };
 
-    const { returned, generation, generationNow, version } = box;
+    const { returned, offeredUnder, generation, generationNow, version } = box;
     const saidFor = useRef(returned);
+    const saidUnderFor = useRef(offeredUnder);
 
     // A message the host did not take is back in the box. Said once per message that came back, whatever else drew again since.
     useEffect(() => {
@@ -114,6 +111,13 @@ export function useComposerSubmit({
             setNotice(t('composer.notice.notSent'), 'error');
         }
     }, [returned, setNotice, t]);
+
+    useEffect(() => {
+        if (offeredUnder !== saidUnderFor.current) {
+            saidUnderFor.current = offeredUnder;
+            setNotice(t('composer.notice.offeredUnderEdit'), 'info');
+        }
+    }, [offeredUnder, setNotice, t]);
 
     /*
      * Hands a message to the host and empties the box. What was in it is held until the host says it
@@ -151,13 +155,6 @@ export function useComposerSubmit({
             return;
         }
 
-        const alternate = how === 'alternate';
-        const delivery = steerable && (alternate ? sendDelivery === 'queue' : sendDelivery === 'steer') ? 'steer' : 'queue';
-        const { quote, quoteSource } = draft;
-        // The one way out: pills leave as the wire's labels, with the pictures they name first.
-        const wire = toWire(draft);
-        const trimmed = wire.text.trim();
-
         if (reading > 0) {
             wait({ how, picks, generation: generationNow.current, version, started, lost });
 
@@ -186,10 +183,19 @@ export function useComposerSubmit({
         const { commandQuery } = menus;
 
         // With the menu closed, or passed over with a modifier, only a command typed in full is one.
-        const chosen = picks && menus.commandMenuOpen ? menus.commands[menus.activeIndex] : menus.commands.find((command) => command.name === commandQuery);
+        const chosen =
+            (picks && menus.commandMenuOpen
+                ? menus.commands[menus.activeIndex]
+                : menus.commands.find((command) => command.name.toLowerCase() === commandQuery)) ?? menus.typedExpanding;
 
         if (chosen?.local && controls.runCommand(chosen.name)) {
             box.clear();
+
+            return;
+        }
+
+        if (chosen?.expand) {
+            menus.expandInto(chosen);
 
             return;
         }
@@ -209,20 +215,19 @@ export function useComposerSubmit({
             return;
         }
 
-        const chats = presentReferences(trimmed, draft.chats, menus.referenceChips);
-        // A machine without `viewReferences` drops the field, so only the chats it does know reach it.
-        const references = menus.referables.chatsOnly ? [] : presentReferences(trimmed, draft.references, menus.referenceChips);
+        // The one way out: pills leave as the wire's labels, with the pictures they name first.
+        const { text, attachments, quotes } = outgoingMessage(draft);
+        // A question names nothing the person picked, and one without an answer is not sent.
+        const { references, ...named } = promptPicks({ ...draft, skills: menus.pickedSkills }, menus.referables, { text, quotes });
 
         send(
-            outgoingText(draft),
+            text,
             {
-                delivery,
-                mentions: presentMentions(trimmed, draft.mentions),
-                skills: presentSkills(trimmed, draft.skills),
-                chats,
-                quoteSource: quote !== '' && quoteSource !== null ? { itemId: quoteSource } : undefined,
-                attachments: wire.attachments,
-                references: references.length > 0 ? references : undefined
+                ...deliver(how === 'alternate'),
+                ...named,
+                quotes,
+                attachments,
+                references: references?.length ? references : undefined
             },
             how === 'and-new'
         );

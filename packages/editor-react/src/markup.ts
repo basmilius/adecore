@@ -4,11 +4,13 @@ import { KEY_PRIORITY } from './key-priority.ts';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf } from './line-text.ts';
 import { isVoidElement, markupPlaceAt, markupSyntaxOf, tagPairAt, type MarkupSyntax } from './markup-context.ts';
+import { isEmptyRange } from './proposal-model.ts';
 import { isShortcut } from './shortcut-keys.ts';
 import { indentSnippet } from './snippet-indent.ts';
+import { dedentLines, indentUnitOf } from './snippet-insert.ts';
 import { positionInInsertion } from './snippet-session.ts';
 import type { SnippetFeature } from './snippet-session.ts';
-import { parseSnippet } from './snippet.ts';
+import { parseSnippet, tabOrder } from './snippet.ts';
 
 /* Each is on unless false. */
 export interface MarkupSettings {
@@ -36,14 +38,14 @@ const NAME_BEFORE = /<\/?[\w:.-]*$/;
 
 /* The sibling features MarkupFeature drives, which the editor language hands over. */
 interface MarkupPeers {
-    readonly snippets: Pick<SnippetFeature, 'applyEdits' | 'begin' | 'beginInstances' | 'isActive' | 'token'>;
+    readonly snippets: Pick<SnippetFeature, 'applyEdits' | 'begin' | 'isActive' | 'token'>;
 }
 
 /*
  * Writing HTML, XML, the template of a Vue file and the markup of PHP: Emmet abbreviations, end tags that
  * write themselves and tag names that change in pairs. The edits it adds join the undo step of the key that
- * caused them. It does nothing in other languages, in a document over `MAX_MARKUP_SCAN` characters, or with more
- * than one caret.
+ * caused them. It does nothing in other languages or with more than one caret. In a document over `MAX_MARKUP_SCAN`
+ * characters only wrapping works, which scans nothing.
  */
 export class MarkupFeature {
     private readonly language: LanguageContext;
@@ -119,7 +121,7 @@ export class MarkupFeature {
         if (markupPlaceAt(editor.getText(), editor.offsetAt(range.start), syntax)?.kind !== 'text') {
             return null;
         }
-        const expanded = expandAbbreviation(found.abbreviation, { syntax, indent: this.indent() });
+        const expanded = expandAbbreviation(found.abbreviation, { syntax, indent: indentUnitOf(editor) });
         return expanded === null ? null : { range, expanded, line };
     }
 
@@ -148,7 +150,7 @@ export class MarkupFeature {
             this.cancelWrap();
             return false;
         }
-        const expanded = expandAbbreviation(abbreviation.trim(), { syntax, indent: this.indent(), wrap: this.wrapLines(range) });
+        const expanded = expandAbbreviation(abbreviation.trim(), { syntax, indent: indentUnitOf(editor), wrap: this.wrapLines(range) });
         if (expanded === null) {
             popups.slot('wrap').set({ anchor: range.start, error: project.i18n.t('editor:language.markup.invalid') });
             return false;
@@ -183,13 +185,7 @@ export class MarkupFeature {
         if (editor.isReadOnly?.() === true || selections.length !== 1) {
             return false;
         }
-        const { start, end } = selections[0]!;
-        return selection || (start.line === end.line && start.character === end.character);
-    }
-
-    private indent(): string {
-        const { tabSize, insertSpaces } = this.language.editor.getIndentation();
-        return insertSpaces ? ' '.repeat(tabSize) : '\t';
+        return selection || isEmptyRange(selections[0]!);
     }
 
     /* The selection without the whitespace around it, or the text of the caret's line; null when that is blank. */
@@ -197,7 +193,7 @@ export class MarkupFeature {
         const { editor } = this.language;
         const selection = editor.getSelection();
         const text = editor.getText();
-        const empty = selection.start.line === selection.end.line && selection.start.character === selection.end.character;
+        const empty = isEmptyRange(selection);
         let from = empty ? editor.offsetAt({ line: selection.start.line, character: 0 }) : editor.offsetAt(selection.start);
         let to = empty ? from + lineTextOf(editor, selection.start.line).length : editor.offsetAt(selection.end);
         while (from < to && /\s/.test(text[from]!)) {
@@ -211,10 +207,7 @@ export class MarkupFeature {
 
     /* The lines of the wrapped text, without the indentation they share, which the expansion gives them again. */
     private wrapLines(range: EditorRange): string[] {
-        const lines = this.language.editor.textInRange(range).split(/\r\n|\r|\n/);
-        const indents = lines.slice(1).flatMap((line) => (line.trim() === '' ? [] : [/^[\t ]*/.exec(line)![0].length]));
-        const shared = indents.length === 0 ? 0 : Math.min(...indents);
-        return lines.map((line, index) => (index === 0 ? line : line.slice(Math.min(shared, /^[\t ]*/.exec(line)![0].length))));
+        return dedentLines(this.language.editor.textInRange(range)).split(/\r\n|\r|\n/);
     }
 
     private insert(range: EditorRange, snippet: string, line: string): boolean {
@@ -228,7 +221,9 @@ export class MarkupFeature {
             return false;
         }
         if (parsed.stops.length > 0) {
-            snippets.begin(range.start, parsed.text, parsed.stops, parsed.fields);
+            // The end of the text is no place of its own, so Tab in the last field still expands an abbreviation typed there.
+            const stops = tabOrder(parsed).filter((stop) => parsed.stops.some((written) => written.index === stop.index));
+            snippets.begin(range.start, parsed.text, stops, parsed.fields);
         } else {
             editor.setCaret(positionInInsertion(range.start, parsed.text, parsed.text.length));
         }

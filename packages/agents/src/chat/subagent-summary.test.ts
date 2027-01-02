@@ -39,6 +39,19 @@ describe('subagent summaries', () => {
         expect(summaries.map((summary) => ChatSubagentSummarySchema.parse(summary))).toEqual(summaries);
     });
 
+    test('say how to stop one the CLI named, as long as it runs', () => {
+        const native = { agentId: 'a-one', threadId: 'thread' };
+        const summaries = subagentSummaries([subagent('a', { native }), subagent('b', { native, status: 'done' })]);
+
+        expect(summaries.map((summary) => summary.native)).toEqual([{ agentId: 'a-one' }, undefined]);
+    });
+
+    test('tell one that was stopped from one that failed', () => {
+        const summaries = subagentSummaries([subagent('a', { status: 'failed', stopped: true }), subagent('b', { status: 'failed' })]);
+
+        expect(summaries.map((summary) => summary.stopped)).toEqual([true, undefined]);
+    });
+
     test('stay the same while a subagent moves on', () => {
         expect(subagentSummaries([subagent('a', { lastTool: 'Grep', summary: 'Searching' })])).toEqual(subagentSummaries([subagent('a')]));
     });
@@ -50,5 +63,13 @@ describe('subagent summaries', () => {
         expect(summaries).toHaveLength(CHAT_SUBAGENT_LIMITS.perChat);
         expect(summaries[0]!.id).toBe('1');
         expect(summaries[0]!.title).toHaveLength(CHAT_SUBAGENT_LIMITS.title);
+    });
+
+    test('keep an old one that still runs before newer ones that settled', () => {
+        const settled = Array.from({ length: CHAT_SUBAGENT_LIMITS.perChat }, (_, i) => subagent(`${i}`, { status: 'done' }));
+        const summaries = subagentSummaries([subagent('old'), ...settled]);
+
+        expect(summaries).toHaveLength(CHAT_SUBAGENT_LIMITS.perChat);
+        expect(summaries.slice(0, 2).map((summary) => summary.id)).toEqual(['old', '1']);
     });
 });

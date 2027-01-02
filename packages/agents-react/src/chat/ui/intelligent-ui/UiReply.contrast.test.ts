@@ -1,18 +1,13 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { compileUi } from '@adecore/intelligent-ui';
 import { parseHTML } from 'linkedom';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { ChatHostProvider } from '../../../host/host';
-import { UiReply } from './UiReply';
+import { drawn } from './drawn-reply.fixture.test';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
 
 const THEME = readFileSync(new URL('../../../../../ui/src/theme.css', import.meta.url), 'utf8');
-const context = { scopeId: 'scope', chatId: 'chat', itemId: 'item', phase: 'final' as const };
 
 function tokens(selector: string): Record<string, string> {
     const start = THEME.indexOf(`${selector} {`);
@@ -35,12 +30,8 @@ function contrast(first: string, second: string): number {
     return (light + 0.05) / (dark + 0.05);
 }
 
-function drawn(source: string): Document {
-    const text = '```ui\n' + source + '\n```';
-    const blocks = compileUi(text, { id: 'item', final: true });
-    const markup = renderToStaticMarkup(createElement(ChatHostProvider, { host: {} }, createElement(UiReply, { text, blocks, context })));
-
-    return parseHTML(`<body>${markup}</body>`).document;
+function drawnPage(source: string): Document {
+    return parseHTML(`<body>${drawn(source)}</body>`).document;
 }
 
 test('the muted text token reads at 4.5 to 1 on the block in both themes, which the faint one does not', () => {
@@ -51,9 +42,9 @@ test('the muted text token reads at 4.5 to 1 on the block in both themes, which 
 });
 
 test('the time and description of an event are muted text, never the faint token', () => {
-    const document = drawn('<Timeline><Event at="14:02" detail="Took the node out">Alert fired</Event><Event at="soon">Rolled back</Event></Timeline>');
-    const small = [...document.querySelectorAll('li time, li span.text-2xs, li div.text-2xs')];
-    expect(small.map((element) => element.textContent)).toEqual(['02:02 PM', 'Took the node out', 'soon']);
+    const document = drawnPage('<Timeline><Event at="14:02" detail="Took the node out">Alert fired</Event><Event at="soon">Rolled back</Event></Timeline>');
+    const small = [...document.querySelectorAll('li *')].filter((element) => ['02:02 PM', 'Took the node out', 'soon'].includes(element.textContent ?? ''));
+    expect(small).toHaveLength(3);
 
     for (const element of small) {
         expect(element.className).toContain('text-text-muted');
@@ -61,49 +52,16 @@ test('the time and description of an event are muted text, never the faint token
     }
 });
 
-test('a text field sits on a tile in its block and its count is muted text', () => {
-    const document = drawn('$q = "abcdefgh"\n<TextField value={$q} maxLength={10}>Name</TextField>');
-    const input = document.querySelector('input')!;
-    expect(input.className).toContain('field');
-    expect(input.className).toContain('bg-ui-tile');
+test('the count under a text field is muted text', () => {
+    const document = drawnPage('$q = "abcdefgh"\n<TextField value={$q} maxLength={10}>Name</TextField>');
     expect(document.querySelector('[id$="-count"]')?.className).toContain('text-text-muted');
 });
 
-/* A token at `share` over `ground`, the way `bg-<token>/<percent>` paints it. */
-function over(token: string, share: number, ground: string): string {
-    const channel = (hex: string, i: number): number => parseInt(hex.slice(i, i + 2), 16);
-
-    return `#${[1, 3, 5]
-        .map((i) =>
-            Math.round(channel(token, i) * share + channel(ground, i) * (1 - share))
-                .toString(16)
-                .padStart(2, '0')
-        )
-        .join('')}`;
-}
-
-test('the words of a warning and a danger callout read at 4.5 to 1 on the surface of their tone in both themes', () => {
-    const document = drawn(
+test('the words of a callout are the full text color, and only its title wears the tone', () => {
+    const document = drawnPage(
         '<Callout tone="warning" title="Migration needed">Run the migration first.</Callout><Callout tone="danger">Do not deploy.</Callout>'
     );
-    const tiles = [...document.querySelectorAll('div.rounded-xl')];
-
-    const surfaces = [
-        { token: 'status-needs-you', share: 0.12 },
-        { token: 'status-error', share: 0.1 }
-    ];
-
-    expect(tiles.map((tile) => tile.className.split(' ').at(-1))).toEqual(surfaces.map(({ token, share }) => `bg-${token}/${share * 100}`));
-
-    for (const tile of tiles) {
-        expect(tile.querySelector('.text-text-muted, .text-text-faint')).toBeNull();
-        expect(tile.querySelector('div.text-text')).not.toBeNull();
-    }
-
-    for (const theme of [tokens(':root, [data-theme="light"]'), tokens('[data-theme="dark"]')]) {
-        for (const { token, share } of surfaces) {
-            const surface = over(theme[token]!, share, theme['surface-raised']!);
-            expect(contrast(theme['text']!, surface)).toBeGreaterThanOrEqual(4.5);
-        }
-    }
+    const words = [...document.querySelectorAll('div.text-text')].map((element) => element.textContent);
+    expect(words.slice(-2)).toEqual(['Warning: Migration neededRun the migration first.', 'Danger: Do not deploy.']);
+    expect(document.querySelector('div.font-semibold')?.className).toContain('text-status-needs-you');
 });

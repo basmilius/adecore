@@ -23,15 +23,15 @@ describe('the focus', () => {
 
 describe('a double tap of the modifier', () => {
     const tap = (mounted: ReturnType<typeof mountEditor>, timeStamp: number): void => {
-        mounted.press('Control', { ctrlKey: true, timeStamp } as never);
-        release(mounted.page.window, mounted.input, 'Control', { timeStamp: timeStamp + 40 } as never);
+        mounted.press('Control', { ctrlKey: true, timeStamp });
+        release(mounted.page.window, mounted.input, 'Control', { timeStamp: timeStamp + 40 });
     };
 
     test('held the second time adds a caret below with the arrow', () => {
         const mounted = mountEditor();
         tap(mounted, 0);
-        mounted.press('Control', { ctrlKey: true, timeStamp: 100 } as never);
-        expect(mounted.press('ArrowDown', { ctrlKey: true, timeStamp: 150 } as never)).toBe(true);
+        mounted.press('Control', { ctrlKey: true, timeStamp: 100 });
+        expect(mounted.press('ArrowDown', { ctrlKey: true, timeStamp: 150 })).toBe(true);
         expect(mounted.editor.getSelections()).toHaveLength(2);
     });
 
@@ -39,8 +39,8 @@ describe('a double tap of the modifier', () => {
         const mounted = mountEditor();
         tap(mounted, 0);
         mounted.input.dispatchEvent(new mounted.page.window.Event('blur'));
-        mounted.press('Control', { ctrlKey: true, timeStamp: 100 } as never);
-        mounted.press('ArrowDown', { ctrlKey: true, timeStamp: 150 } as never);
+        mounted.press('Control', { ctrlKey: true, timeStamp: 100 });
+        mounted.press('ArrowDown', { ctrlKey: true, timeStamp: 150 });
         expect(mounted.editor.getSelections()).toHaveLength(1);
     });
 });

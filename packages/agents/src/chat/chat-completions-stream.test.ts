@@ -69,6 +69,27 @@ describe('readChatCompletionsStream', () => {
         expect(usage).toEqual([{ prompt: 5, cached: 0, completion: 0, reasoning: 0 }]);
     });
 
+    test('reads a field written as null like one left out', async () => {
+        const { answer, usage } = await read(
+            streamBody(
+                frame({ choices: null, usage: { prompt_tokens: null, completion_tokens: null } }),
+                frame({ choices: [{ index: null, delta: { content: 'Hi', tool_calls: null } }] }),
+                frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'list_files', arguments: null } }] } }] }),
+                frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: null, function: { name: null, arguments: '{}' } }] } }] }),
+                frame({ choices: [{ delta: { tool_calls: [{ index: 0, function: null }] } }] }),
+                frame({ choices: [{ delta: null, finish_reason: 'tool_calls' }] }),
+                'data: [DONE]\n\n'
+            )
+        );
+
+        expect(usage).toEqual([]);
+        expect(answer).toEqual({
+            role: 'assistant',
+            content: 'Hi',
+            tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'list_files', arguments: '{}' } }]
+        });
+    });
+
     test('puts tool calls together from their pieces, across chunks and CRLF line endings', async () => {
         const first = frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'read_', arguments: '{"path":' } }] } }] });
 

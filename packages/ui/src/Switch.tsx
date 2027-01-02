@@ -11,7 +11,7 @@ export interface SwitchProps {
 
     disabled?: boolean;
     className?: string;
-    ref?: Ref<HTMLButtonElement>;
+    ref?: Ref<HTMLElement>;
 }
 
 /* On or off, as a switch rather than a checkbox: a setting that takes effect the moment it flips. */

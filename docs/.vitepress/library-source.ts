@@ -1,10 +1,6 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { exportTargets } from '../../scripts/packed-artifacts.ts';
+import { escapeRegExp, exportTargets } from '../../scripts/packed-artifacts.ts';
 import { discoverPackages } from '../../scripts/workspaces.ts';
-
-function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 export function librarySourceAliases(): { find: RegExp; replacement: string }[] {
     return (

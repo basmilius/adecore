@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
+import { fieldClass, fieldTextClass } from './field-class.ts';
 import { fieldControlProps, useFieldControl } from './field-context.ts';
 import { Icon } from './Icon.tsx';
 
@@ -20,35 +21,30 @@ export interface InputProps extends Omit<ComponentProps<'input'>, 'size'> {
     variant?: 'field' | 'bare';
 }
 
+export function FieldIcon({ icon, small }: { icon: LucideIcon; small: boolean }) {
+    return (
+        <Icon
+            icon={icon}
+            size={small ? 12 : 14}
+            className={clsx('pointer-events-none absolute top-1/2 -translate-y-1/2 text-text-faint', small ? 'left-2' : 'left-2.5')}
+        />
+    );
+}
+
 export function Input({ size = 'md', mono = false, variant = 'field', icon, end, className, id, ...props }: InputProps) {
     const field = useFieldControl();
     const small = size === 'sm';
-    const bare = variant === 'bare';
     const control = { ...fieldControlProps(field, id), ...props };
 
     if (icon === undefined && end === undefined) {
-        return <input {...control} className={clsx('field', small && 'field-sm', bare && 'field-bare', mono && 'font-mono text-code', className)} />;
+        return <input {...control} className={clsx(fieldClass(small, variant), mono && 'font-mono text-code', className)} />;
     }
 
     // The input fills the whole box and the icon lets clicks through, so a click on the icon still lands in the input.
     return (
-        <span className={clsx('field relative flex p-0', small && 'field-sm', bare && 'field-bare', className)}>
-            {icon !== undefined && (
-                <Icon
-                    icon={icon}
-                    size={small ? 12 : 14}
-                    className={clsx('pointer-events-none absolute top-1/2 -translate-y-1/2 text-text-faint', small ? 'left-2' : 'left-2.5')}
-                />
-            )}
-            <input
-                {...control}
-                className={clsx(
-                    'min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-faint',
-                    icon === undefined ? (small ? 'pl-2' : 'pl-2.5') : small ? 'pl-7' : 'pl-8',
-                    end === undefined ? (small ? 'pr-2' : 'pr-2.5') : 'pr-1',
-                    mono && 'font-mono text-code'
-                )}
-            />
+        <span className={clsx(fieldClass(small, variant), 'relative flex p-0', className)}>
+            {icon !== undefined && <FieldIcon icon={icon} small={small} />}
+            <input {...control} className={fieldTextClass(small, mono, icon !== undefined, end !== undefined)} />
             {end !== undefined && <span className={clsx('flex shrink-0 items-center gap-1', small ? 'pr-0.5' : 'pr-1')}>{end}</span>}
         </span>
     );

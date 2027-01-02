@@ -6,12 +6,12 @@ import type {
     FileFormat,
     DatabaseRequest,
     DatabaseResponse,
+    DatabaseResult,
     RowChange,
     RowKey,
     RowsResult,
     SchemaInfo,
     ServerInfo,
-    StatementResult,
     TableInfo,
     TableStructure,
     Value
@@ -50,6 +50,8 @@ export interface RowsQuery {
 }
 
 export interface ExecuteOptions extends RequestOptions {
+    /* Runs nothing and fails with `no-transaction` unless the session still holds the transaction that was begun in it. */
+    readonly needsTransaction?: boolean;
     readonly schema?: string;
     readonly limit?: number;
     readonly cellLimit?: number;
@@ -63,6 +65,8 @@ export interface ExecuteOptions extends RequestOptions {
  */
 export interface DatabaseSession {
     readonly connection: Connection;
+    /* Whether a transaction is open on the server, as its last answer said. False once the server lost the session, which took the transaction along. */
+    readonly inTransaction: boolean;
     server(options?: RequestOptions): Promise<ServerInfo>;
     schemas(options?: RequestOptions): Promise<readonly SchemaInfo[]>;
     tables(schema: string, options?: RequestOptions): Promise<readonly TableInfo[]>;
@@ -85,10 +89,7 @@ export interface DatabaseSession {
     close(): Promise<void>;
 }
 
-export interface ExecuteResult {
-    readonly results: readonly StatementResult[];
-    readonly inTransaction: boolean;
-}
+export type ExecuteResult = DatabaseResult<'execute'>;
 
 export interface PageQuery {
     readonly schema?: string;
@@ -106,11 +107,7 @@ export interface ExportRequest {
     readonly tableName?: string;
 }
 
-export interface ExportResult {
-    readonly rows: number;
-    readonly bytes: number;
-    readonly elapsedMs: number;
-}
+export type ExportResult = DatabaseResult<'export'>;
 
 export interface ImportRequest {
     readonly path: string;
@@ -119,11 +116,32 @@ export interface ImportRequest {
     readonly columns: readonly (string | null)[];
 }
 
+/* Who changed a database outside the views, as a table names them to the person who has it open. */
+export interface ChangeAuthor {
+    /* Tells two authors with the same name apart, and keeps one author together under a new name. Without it the name decides. */
+    readonly id?: string;
+    readonly name: string;
+
+    /* Shows what they did, such as the conversation it came from; the name is a button then. */
+    open?(): void;
+}
+
 /* What changed in the shape of a database, so a tree or a structure view that shows it loads it again. */
 export interface SchemaChange {
     readonly connectionId: string;
     /* `undefined` when the statement did not say which schema, which reloads every schema of the connection. */
     readonly schema?: string;
+    /* The one table that changed; an open view of another table leaves it alone. */
+    readonly table?: string;
+    readonly by?: ChangeAuthor;
+}
+
+/* Rows that were added, changed or removed outside the views. What is left out is unknown, and every open table it may be about says so. */
+export interface RowsChange {
+    readonly connectionId: string;
+    readonly schema?: string;
+    readonly table?: string;
+    readonly by?: ChangeAuthor;
 }
 
 export interface DatabaseClient {
@@ -142,6 +160,13 @@ export interface DatabaseClient {
     notifySchemaChange(change: SchemaChange): void;
     /* Returns the function that stops listening. */
     onSchemaChange(listener: (change: SchemaChange) => void): () => void;
+    /*
+     * Tells every listener that rows changed. The client never calls it itself: only the app knows what
+     * ran outside the views. An open table offers to load again and keeps what a person has not submitted.
+     */
+    notifyRowsChange(change: RowsChange): void;
+    /* Returns the function that stops listening. */
+    onRowsChange(listener: (change: RowsChange) => void): () => void;
     /*
      * The session of this connection on a channel, the same object on every call. Each channel is its own
      * session on the host, so a transaction on one does not reach the others. A connection whose config

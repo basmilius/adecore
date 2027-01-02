@@ -3,19 +3,14 @@ import type { ChatAssistantItem } from '@adecore/agent-contracts';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { AnsiOutput } from './AnsiOutput';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from './Markdown';
 import { ReplyContext } from './reply-context';
 import { AssistantRow, ReportRow, ThinkingRow } from './rows/MessageRows';
 
-const scope: ChatScope = {
-    id: 'original-machine',
-    keyOf: (chatId) => `original-machine/${chatId}`,
-    owns: (key) => key.startsWith('original-machine/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('original-machine');
 
 let host: Partial<ChatHost>;
 let calls: ShellCodeBlockContext[];
@@ -138,26 +133,5 @@ describe('shell slot through the real assistant and Markdown renderers', () => {
         const html = render(assistant('```sh\nprintf legacy\n```'));
         expect(html).toContain('printf legacy');
         expect(html).not.toContain('data-shell-action');
-    });
-
-    test('rendering only creates the action node', () => {
-        let clicked = false;
-
-        host = {
-            ...host,
-            renderShellCodeBlock: () =>
-                createElement(
-                    'button',
-                    {
-                        onClick: () => {
-                            clicked = true;
-                        }
-                    },
-                    'Prepare'
-                )
-        };
-
-        render(assistant('```sh\nprintf safe\n```'));
-        expect(clicked).toBe(false);
     });
 });

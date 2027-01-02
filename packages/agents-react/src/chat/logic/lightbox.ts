@@ -14,7 +14,7 @@ export interface View {
 
 export const START: View = { scale: 1, x: 0, y: 0 };
 
-export interface Size {
+interface Size {
     readonly width: number;
     readonly height: number;
 }
@@ -30,7 +30,7 @@ export interface Point {
     readonly y: number;
 }
 
-export interface Wheel {
+interface Wheel {
     readonly deltaX: number;
     readonly deltaY: number;
     readonly ctrlKey: boolean;
@@ -61,7 +61,7 @@ export function zoomed(view: View, factor: number, point: Point, bounds: Bounds)
     return clamped({ scale, x: point.x - (point.x - view.x) * ratio, y: point.y - (point.y - view.y) * ratio }, bounds);
 }
 
-export function panned(view: View, deltaX: number, deltaY: number, bounds: Bounds): View {
+function panned(view: View, deltaX: number, deltaY: number, bounds: Bounds): View {
     if (view.scale <= MIN_SCALE) {
         return view;
     }

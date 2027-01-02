@@ -1,10 +1,10 @@
 import { evenPace, type PaceStanding, type UsageLimitsSnapshot, type UsageWindow } from '@adecore/agent-contracts';
 import { Icon, Tooltip } from '@adecore/ui';
-import { formatClock, formatWeekdayClock, isSameDay, formatCountdown, formatPercent } from '@adecore/ui/format';
+import { formatCountdown, formatPercent } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { limitsAccountId } from '../agents/account-limits';
+import { currentWindow, lastKnownWindow, limitsAccountId } from '../agents/account-limits';
 import { accountColor } from '../agents/accounts';
 import { ProviderLogo } from '../agents/ProviderLogo';
 import { useChatHost } from '../host/host';
@@ -14,25 +14,25 @@ import {
     accountNote,
     emptyWindows,
     explain,
+    isLastKnown,
     isSignedOut,
     limitAccountKey,
     noteIsWarning,
     paceText,
+    resetAtLabel,
     showsWindows,
+    TEXT_TONES,
+    usageLevel,
     type LimitAccount,
-    type LimitGroup
+    type LimitGroup,
+    type UsageLevel
 } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
+import { OldAge } from './OldAge';
 import { WindowRings } from './WindowRings';
 
-/* Red where a window is nearly spent, amber where it is worth knowing; room to spare is not news and takes the text color. */
-function toneOf(used: number): string {
-    return used >= 0.9 ? 'bg-status-error' : used >= 0.7 ? 'bg-status-needs-you' : 'bg-text';
-}
-
-function resetAtLabel(resetsAt: number, now: number): string {
-    return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
-}
+// Room to spare is not news, so it takes the text color.
+const FILL_TONES: Record<UsageLevel, string> = { spent: 'bg-status-error', low: 'bg-status-needs-you', ok: 'bg-text' };
 
 function resetInLabel(resetsAt: number, now: number): string | null {
     return resetsAt <= now ? null : formatCountdown(resetsAt - now);
@@ -44,8 +44,18 @@ const PACE_LINES: Record<PaceStanding, string> = {
     even: 'limits.even'
 };
 
-export function WindowBar({ window, now, compact }: { window: UsageWindow; now: number; compact: boolean }) {
+interface WindowBarProps {
+    window: UsageWindow;
+    now: number;
+    compact: boolean;
+
+    /* The window is from before a read that failed, so it keeps the use it was read at past its reset. */
+    lastKnown?: boolean;
+}
+
+export function WindowBar({ window: read, now, compact, lastKnown = false }: WindowBarProps) {
     const { t } = useTranslation('agent-usage');
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
     const percent = Math.round(window.used * 100);
     // The bar fills as the quota is spent, so the mark beside it is how much of the window has run.
     const pace = evenPace(window, now);
@@ -65,7 +75,7 @@ export function WindowBar({ window, now, compact }: { window: UsageWindow; now: 
         >
             <div className={clsx('absolute inset-x-0 rounded-full bg-track', compact ? 'inset-y-1' : 'inset-y-1.5')} />
             <div
-                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', toneOf(window.used))}
+                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', FILL_TONES[usageLevel(window.used)])}
                 style={{ width: `${Math.min(100, percent)}%` }}
             />
             {/* Past the mark is spending faster than the window gives back, short of it slower. */}
@@ -121,7 +131,7 @@ interface LimitsListProps {
     compact?: boolean;
 }
 
-/* Every provider with what its plan has left, shared by the usage page and the sidebar card. */
+/* Every provider with what its plan has left. */
 export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     return (
         <div className={clsx('flex flex-col', compact ? 'gap-4' : 'gap-6')}>
@@ -140,7 +150,7 @@ export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
                         {showsWindows(provider) && (
                             <div className={clsx('flex flex-col', compact ? 'gap-3' : 'gap-4')}>
                                 {provider.windows.map((window) => (
-                                    <WindowBar key={window.id} window={window} now={now} compact={compact} />
+                                    <WindowBar key={window.id} window={window} now={now} compact={compact} lastKnown={isLastKnown(provider)} />
                                 ))}
                             </div>
                         )}
@@ -151,43 +161,103 @@ export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     );
 }
 
-function textToneOf(used: number): string {
-    return used >= 0.9 ? 'text-status-error' : used >= 0.7 ? 'text-status-needs-you' : 'text-text';
+/* A thin bar with the elapsed mark. `cut` is the ground under it, in which the mark is cut out of the fill; past the fill it is drawn on the track. */
+export function WindowTrack({ window, now, cut }: { window: UsageWindow; now: number; cut: string }) {
+    const { t } = useTranslation('agent-usage');
+    const percent = Math.round(window.used * 100);
+    const mark = evenPace(window, now)?.percent ?? null;
+
+    return (
+        <div
+            role="progressbar"
+            aria-label={t('limits.bar', { window: window.label, percent })}
+            aria-valuenow={percent}
+            aria-valuetext={paceText(window, now)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="relative h-1.5 rounded-full bg-track"
+        >
+            <div
+                className={clsx('absolute inset-y-0 left-0 rounded-full', FILL_TONES[usageLevel(window.used)])}
+                style={{ width: `${Math.min(100, percent)}%` }}
+            />
+            {mark !== null && (
+                <span
+                    aria-hidden
+                    className={clsx('absolute -inset-y-0.5 w-px -translate-x-1/2', mark <= percent ? cut : 'bg-text-muted')}
+                    style={{ left: `${mark}%` }}
+                />
+            )}
+        </div>
+    );
+}
+
+/* One window in a card: its name over the bar, and what is used and when it resets at the end of that line. */
+export function WindowMeter({ window: read, now, lastKnown = false }: { window: UsageWindow; now: number; lastKnown?: boolean }) {
+    const { t } = useTranslation('agent-usage');
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
+    const percent = Math.round(window.used * 100);
+    const pace = evenPace(window, now);
+    const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
+
+    return (
+        <Tooltip
+            label={
+                <span className="flex flex-col gap-0.5">
+                    <span>
+                        {t('limits.used', { percent })}
+                        {pace !== null && ` · ${t('limits.windowPassed', { percent: pace.percent })}`}
+                    </span>
+                    {pace !== null && <span className="text-text-muted">{t(PACE_LINES[pace.standing])}</span>}
+                    {window.resetsAt !== null && <span className="text-text-muted">{t('limits.resets', { at: resetAtLabel(window.resetsAt, now) })}</span>}
+                </span>
+            }
+        >
+            <div className="flex cursor-default flex-col gap-1.5 text-xs">
+                <div className="flex items-baseline gap-2">
+                    <span className="min-w-0 truncate">{window.label}</span>
+                    <span className="ml-auto whitespace-nowrap text-text-muted tabular-nums">
+                        <span className={TEXT_TONES[usageLevel(window.used)]}>{formatPercent(percent)}</span>
+                        {resetsIn !== null && ` · ${resetsIn}`}
+                    </span>
+                </div>
+                <WindowTrack window={window} now={now} cut="bg-surface" />
+            </div>
+        </Tooltip>
+    );
 }
 
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
 
-/* One window on one line: the label, a thin bar with the elapsed mark, the percent, the time left. Fixed columns, so the bars of every account line up. */
-function WindowLine({ window, now }: { window: UsageWindow; now: number }) {
+/* One window on one line. The columns are fixed, so the bars of every account line up, unless `className` sets others. */
+export function WindowLine({
+    window: read,
+    now,
+    lastKnown = false,
+    className = WINDOW_LINE
+}: {
+    window: UsageWindow;
+    now: number;
+    lastKnown?: boolean;
+    className?: string;
+}) {
     const { t } = useTranslation('agent-usage');
+    const window = lastKnown ? lastKnownWindow(read, now) : currentWindow(read, now);
     const percent = Math.round(window.used * 100);
-    const mark = evenPace(window, now)?.percent ?? null;
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
 
     return (
-        <div className={WINDOW_LINE}>
+        <div className={className}>
             <span className="truncate text-text-muted">{window.label}</span>
-            <div
-                role="progressbar"
-                aria-label={t('limits.bar', { window: window.label, percent })}
-                aria-valuenow={percent}
-                aria-valuetext={paceText(window, now)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="relative h-1.5 rounded-full bg-track"
-            >
-                <div className={clsx('absolute inset-y-0 left-0 rounded-full', toneOf(window.used))} style={{ width: `${Math.min(100, percent)}%` }} />
-                {mark !== null && (
-                    // Cut out of the fill in the popup's own color, drawn on the track past it.
-                    <span
-                        aria-hidden
-                        className={clsx('absolute -inset-y-0.5 w-px -translate-x-1/2', mark <= percent ? 'bg-surface-raised' : 'bg-text-muted')}
-                        style={{ left: `${mark}%` }}
-                    />
-                )}
-            </div>
-            <span className={clsx('text-right tabular-nums', textToneOf(window.used))}>{formatPercent(percent)}</span>
-            <span className="text-right whitespace-nowrap text-text-faint tabular-nums">{resetsIn ?? '-'}</span>
+            <WindowTrack window={window} now={now} cut="bg-surface-raised" />
+            {/* The bar already says the percent, and a bare countdown does not say what it counts to. */}
+            <span aria-hidden className={clsx('text-right tabular-nums', TEXT_TONES[usageLevel(window.used)])}>
+                {formatPercent(percent)}
+            </span>
+            <span className="relative text-right whitespace-nowrap text-text-faint tabular-nums">
+                <span aria-hidden>{resetsIn ?? '-'}</span>
+                {resetsIn !== null && <span className="sr-only">{t('limits.resetsIn', { time: resetsIn })}</span>}
+            </span>
         </div>
     );
 }
@@ -258,7 +328,15 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                 </span>
                 <span className="min-w-0 truncate font-medium">{account.name}</span>
                 {account.entry?.plan && <span className="shrink-0 text-text-muted capitalize">{account.entry.plan}</span>}
-                {folded && <WindowRings windows={windows} empty={empty.length > 0} className="ml-auto" />}
+                {folded &&
+                    (retained && note !== null ? (
+                        <span className="ml-auto shrink-0 text-xs text-status-needs-you">{t('limits.lastKnown')}</span>
+                    ) : (
+                        <span className="ml-auto flex shrink-0 items-center gap-2">
+                            {account.entry !== null && empty.length === 0 && <OldAge entry={account.entry} now={now} />}
+                            <WindowRings windows={windows.map((window) => currentWindow(window, now))} empty={empty.length > 0} />
+                        </span>
+                    ))}
             </button>
             {!folded && (
                 <div className="flex flex-col gap-0.75 pt-0.5 pr-1.5 pb-2 pl-7">
@@ -266,7 +344,7 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                     {retained && note !== null && <p className="text-xs text-status-needs-you">{note}</p>}
                     {empty.length > 0
                         ? empty.map((window) => <EmptyWindowLine key={window.id} label={window.label} />)
-                        : windows.map((window) => <WindowLine key={window.id} window={window} now={now} />)}
+                        : windows.map((window) => <WindowLine key={window.id} window={window} now={now} lastKnown={isLastKnown(account.entry)} />)}
                 </div>
             )}
         </div>

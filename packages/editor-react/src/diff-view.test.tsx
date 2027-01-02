@@ -2,61 +2,33 @@ import './test-setup.ts';
 import { expect, test } from 'bun:test';
 import { createSmartEditorEngine, type Editor, type EditorEngine, type LineToken } from '@adecore/editor';
 import { FakeEditorEngine } from '@adecore/editor/fake';
-import { clipboard, createPage, press } from '@adecore/editor/testing';
+import { clipboard, press } from '@adecore/editor/testing';
 import { diffDocument, parsePatch, patchOf, type DiffDocument } from '@adecore/merge';
 import { act, Component, createElement, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
 import type { DiffSourceSide, DiffSourceTokens } from './diff-syntax.ts';
 import type { DiffSource } from './diff-view-props.ts';
 import { DiffView } from './DiffView.tsx';
-
-async function pageTest(run: (page: ReturnType<typeof createPage>, root: ReturnType<typeof createRoot>) => Promise<void>): Promise<void> {
-    const page = createPage();
-    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    // The hint of a blocked gap checks its trigger against the page's `Element`.
-    const previousElement = Object.getOwnPropertyDescriptor(globalThis, 'Element');
-    // LinkeDOM writes window frame functions into the process globals.
-    const frameNames = ['requestAnimationFrame', 'cancelAnimationFrame'] as const;
-    const previousFrames = frameNames.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    Object.defineProperty(globalThis, 'Element', { value: page.window.Element, configurable: true });
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(page.host);
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-
-        for (const [index, name] of frameNames.entries()) {
-            const previous = previousFrames[index];
-
-            if (previous === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, previous);
-            }
-        }
-
-        if (previousElement === undefined) {
-            Reflect.deleteProperty(globalThis, 'Element');
-        } else {
-            Object.defineProperty(globalThis, 'Element', previousElement);
-        }
-
-        if (previousWindow === undefined) {
-            Reflect.deleteProperty(globalThis, 'window');
-        } else {
-            Object.defineProperty(globalThis, 'window', previousWindow);
-        }
-    }
-}
+import { inPage } from './test-support.ts';
 
 function snapshots(old: string, fresh: string): DiffDocument {
     return diffDocument(patchOf(old, fresh, 1), { old, new: fresh });
+}
+
+/* The real engine, and the editors it mounted. */
+function capturing(): { engine: EditorEngine; editors: Editor[] } {
+    const core = createSmartEditorEngine({ tokenizer: async () => null });
+    const editors: Editor[] = [];
+
+    const engine: EditorEngine = {
+        mount(host, options) {
+            const editor = core.mount(host, options);
+            editors.push(editor);
+
+            return editor;
+        }
+    };
+
+    return { engine, editors };
 }
 
 function syntax() {
@@ -88,28 +60,18 @@ function syntax() {
 }
 
 test('unified review selects removed text, keeps source colors and does not remount on token, wrap or theme updates', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const document = snapshots('/* old */', 'const fresh = 1;');
         const colors = syntax();
-        const core = createSmartEditorEngine({ tokenizer: async () => null });
-        let mounts = 0;
-        let editor: Editor | undefined;
-
-        const engine: EditorEngine = {
-            mount(host, options) {
-                mounts++;
-                editor = core.mount(host, options);
-
-                return editor;
-            }
-        };
+        const { engine, editors } = capturing();
 
         const render = (wrap = true, theme = 'github-dark') =>
             root.render(createElement(DiffView, { engine, document, tokens: colors.source, wrap, theme, label: 'Review' }));
 
         await act(async () => render());
+        const editor = editors[0]!;
 
-        expect(editor!.getText()).toBe('/* old */\nconst fresh = 1;');
+        expect(editor.getText()).toBe('/* old */\nconst fresh = 1;');
         expect(page.host.querySelector('.adecore-editor-diff-no-newline')).not.toBeNull();
 
         const node = page.host.querySelector('.se-editor');
@@ -129,56 +91,45 @@ test('unified review selects removed text, keeps source colors and does not remo
 
         expect(clipboard(page.window, input, 'copy').text).toBe('/* old */\nconst fresh = 1;');
 
-        const selection = editor!.getSelection();
+        const selection = editor.getSelection();
         await act(async () => render(false, 'github-light'));
 
-        expect(mounts).toBe(1);
+        expect(editors).toHaveLength(1);
         expect(page.host.querySelector('.se-editor')).toBe(node);
-        expect(editor!.getSelection()).toEqual(selection);
+        expect(editor.getSelection()).toEqual(selection);
 
         const outer = page.host.querySelector('.adecore-editor-diff') as HTMLElement;
 
-        expect(parseFloat(outer.style.height)).toBe(editor!.getContentHeight());
+        expect(parseFloat(outer.style.height)).toBe(editor.getContentHeight());
         expect(colors.listeners.size).toBe(1);
     });
 });
 
 test('unfolding inserts real context while retaining the editor and selection on the changed text', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const old = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
         const fresh = old.replace('line 6\n', 'changed\n');
-        let editor: Editor | undefined;
-        let mounts = 0;
-        const core = createSmartEditorEngine({ tokenizer: async () => null });
-
-        const engine: EditorEngine = {
-            mount(host, options) {
-                mounts++;
-                editor = core.mount(host, options);
-
-                return editor;
-            }
-        };
-
+        const { engine, editors } = capturing();
         await act(async () => root.render(createElement(DiffView, { engine, document: snapshots(old, fresh), theme: 'github-dark', label: 'Review' })));
-        const before = editor!.getText();
+        const editor = editors[0]!;
+        const before = editor.getText();
         const line = before.split('\n').indexOf('changed');
-        editor!.setSelection({ start: { line, character: 0 }, end: { line, character: 7 } });
+        editor.setSelection({ start: { line, character: 0 }, end: { line, character: 7 } });
         const button = page.host.querySelector('.adecore-editor-diff-gap button') as HTMLElement;
 
         expect(button).not.toBeNull();
 
         await act(async () => button.click());
 
-        expect(mounts).toBe(1);
-        expect(editor!.getText()).toStartWith('line 1\n');
-        expect(editor!.textInRange(editor!.getSelection())).toBe('changed');
+        expect(editors).toHaveLength(1);
+        expect(editor.getText()).toStartWith('line 1\n');
+        expect(editor.textInRange(editor.getSelection())).toBe('changed');
         expect([...page.host.querySelectorAll('.se-line-number > span:first-child')].map((span) => span.textContent)).toContain('1');
     });
 });
 
 test('onSource reads the line of the new file under the caret of each pane, and stops with the view', async () => {
-    await pageTest(async (_page, root) => {
+    await inPage(async (_page, root) => {
         const document = snapshots('keep\nold\ntail\n', 'keep\nfresh\ntail\n');
         const engine = createSmartEditorEngine({ tokenizer: async () => null });
         const sources: DiffSource[] = [];
@@ -221,17 +172,8 @@ test('onSource reads the line of the new file under the caret of each pane, and 
 });
 
 test('partial patches keep original numbers and deletion-only or empty displays add no selectable metadata', async () => {
-    await pageTest(async (page, root) => {
-        let editor: Editor | undefined;
-        const core = createSmartEditorEngine({ tokenizer: async () => null });
-
-        const engine: EditorEngine = {
-            mount(host, options) {
-                editor = core.mount(host, options);
-
-                return editor;
-            }
-        };
+    await inPage(async (page, root) => {
+        const { engine, editors } = capturing();
 
         const render = (patch: string) =>
             root.render(
@@ -244,19 +186,19 @@ test('partial patches keep original numbers and deletion-only or empty displays 
 
         await act(async () => render('@@ -50 +49,0 @@\n-gone\n'));
 
-        expect(editor!.getText()).toBe('gone');
+        expect(editors.at(-1)!.getText()).toBe('gone');
         expect(page.host.querySelector('.se-line-number > span:first-child')!.textContent).toBe('50');
 
         await act(async () => render(''));
 
-        expect(editor!.getText()).toBe('');
+        expect(editors.at(-1)!.getText()).toBe('');
         expect(page.host.querySelector('.se-line-number > span:first-child')!.textContent).toBe('');
         expect((page.host.querySelector('.adecore-editor-diff') as HTMLElement).style.height).toBe('100%');
     });
 });
 
 test('a capped diff only paints and requests tokens for its own visible rows', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const fresh = Array.from({ length: 2000 }, (_, index) => `added ${index}`).join('\n');
         const document = snapshots('', fresh);
         const core = createSmartEditorEngine({ tokenizer: async () => null });
@@ -293,7 +235,7 @@ test('a capped diff only paints and requests tokens for its own visible rows', a
 });
 
 test('token arrivals coalesce per frame and cancel a scheduled repaint on unmount', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const frames = new Map<number, FrameRequestCallback>();
         let next = 0;
 
@@ -358,7 +300,7 @@ test('token arrivals coalesce per frame and cancel a scheduled repaint on unmoun
 });
 
 test('split preserves side-specific copy and aligns wrapped rows, unmatched blocks and synchronized scroll', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const old = 'start\nshort\nend\n' + Array.from({ length: 100 }, (_, index) => `context ${index}`).join('\n');
 
         const fresh =
@@ -428,20 +370,10 @@ test('split preserves side-specific copy and aligns wrapped rows, unmatched bloc
 });
 
 test('split unfolds both sides without remounting and falls back to unified for a wholly absent side', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const old = Array.from({ length: 16 }, (_, index) => `line ${index}`).join('\n') + '\n';
         const fresh = old.replace('line 8', 'changed');
-        const editors: Editor[] = [];
-        const core = createSmartEditorEngine({ tokenizer: async () => null });
-
-        const engine: EditorEngine = {
-            mount(host, options) {
-                const editor = core.mount(host, options);
-                editors.push(editor);
-
-                return editor;
-            }
-        };
+        const { engine, editors } = capturing();
 
         await act(async () =>
             root.render(createElement(DiffView, { engine, document: snapshots(old, fresh), layout: 'split', theme: 'dark', label: 'Review' }))
@@ -479,7 +411,7 @@ class TestBoundary extends Component<{ children?: ReactNode }, { failed: boolean
 }
 
 test('an asynchronous split alignment failure reaches the local fallback and disposes both editors', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const core = createSmartEditorEngine({ tokenizer: async () => null });
         let disposals = 0;
 
@@ -517,7 +449,7 @@ test('an asynchronous split alignment failure reaches the local fallback and dis
 });
 
 test('split disables wrap above 2000 displayed unified rows while unified keeps it', async () => {
-    await pageTest(async (_page, root) => {
+    await inPage(async (_page, root) => {
         const engine = new FakeEditorEngine();
         const old = Array.from({ length: 2000 }, (_, index) => `line ${index}`).join('\n');
         const document = diffDocument(patchOf(old, old.replace('line 1000\n', 'changed\n'), 2000), { old, new: old.replace('line 1000\n', 'changed\n') });
@@ -536,7 +468,7 @@ test('split disables wrap above 2000 displayed unified rows while unified keeps 
 });
 
 test('unfolding across the split wrap limit updates both existing editors', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const core = createSmartEditorEngine({ tokenizer: async () => null });
         const wraps: boolean[] = [];
         let mounts = 0;
@@ -610,7 +542,7 @@ test('unfolding across the split wrap limit updates both existing editors', asyn
 });
 
 test('a gap blocked by a long hidden line stays disabled when another gap unfolds', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const engine = createSmartEditorEngine({ tokenizer: async () => null });
         const old = ['start', 'x'.repeat(10001), 'context', 'old', 'after', 'end'].join('\n');
         const fresh = old.replace('\nold\n', '\nnew\n');
@@ -631,7 +563,7 @@ test('a gap blocked by a long hidden line stays disabled when another gap unfold
 });
 
 test('unified review says added and removed lines in text with their numbers, not by color alone', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const document = snapshots('keep\nold\ntail', 'keep\nfresh\ntail');
         const engine = createSmartEditorEngine({ tokenizer: async () => null });
         await act(async () => root.render(createElement(DiffView, { engine, document, theme: 'dark', label: 'Review' })));
@@ -662,7 +594,7 @@ test('unified review says added and removed lines in text with their numbers, no
 });
 
 test('split review names its sides Before and After and labels only the changed lines of each', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const document = snapshots('keep\nold\ntail', 'keep\nfresh\ntail');
         const engine = createSmartEditorEngine({ tokenizer: async () => null });
         await act(async () => root.render(createElement(DiffView, { engine, document, layout: 'split', theme: 'dark', label: 'Review' })));
@@ -686,7 +618,7 @@ test('split review names its sides Before and After and labels only the changed 
 });
 
 test('review shows a bidirectional control as a placeholder and keeps the character out of the line text', async () => {
-    await pageTest(async (page, root) => {
+    await inPage(async (page, root) => {
         const document = snapshots('if (admin) {', 'if (admin\u202E) {');
         const engine = createSmartEditorEngine({ tokenizer: async () => null });
         await act(async () => root.render(createElement(DiffView, { engine, document, theme: 'github-dark', label: 'Review' })));

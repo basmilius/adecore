@@ -1,16 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { abortedByEnd, abortedByMachine, scheduledWakeupId, type ChatInfo, type ChatItem } from '@adecore/agent-contracts';
+import { abortedByEnd, abortedByMachine, scheduledWakeupId, type ChatItem } from '@adecore/agent-contracts';
 import type { BackendChange, BackendEvent, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
 import { ClaudeProtocol } from '../backends/claude-protocol.ts';
-import { CodexBackend } from '../backends/codex-backend.ts';
-import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
+import { CODEX_REJECTED_HISTORY } from '../backends/codex-protocol.ts';
 import { createAntigravityProvider } from '../providers/acp-vendors.ts';
-import { playAcpRecording, recordedAnswer, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
+import { isPromptAnswer, isUsage, playAcpRecording, recordedAnswer, timeOf, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { fakeCodexWith, type FakeCodexOptions } from '../testing/fake-codex.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { claudeProvider, codexProvider } from '../testing/providers.ts';
-import { info, flush, rig } from './chat-session.fixture.test.ts';
+import { codexSession, info, flush, rig } from './chat-session.fixture.test.ts';
 import { ChatSession, type ChatSessionOptions } from './chat-session.ts';
 import agyDaemonWake from './fixtures/antigravity-1.5.15-daemon-wake.json';
 import agyMcpTurn from './fixtures/antigravity-1.5.15-mcp-turn.json';
@@ -99,6 +98,19 @@ function replacementRig(
     const agent = () =>
         event({ type: 'task.started', ref: 'agent', taskId: 'native-agent', description: 'Research', subagentType: null, prompt: null, background: true });
 
+    /* The approval a background agent asks for a file it writes, which outlives the turn. */
+    const askPermission = () =>
+        event({
+            type: 'approval.requested',
+            requestId: 'permission',
+            ref: 'write',
+            toolName: 'Write',
+            input: {},
+            description: null,
+            canAllowAlways: false,
+            background: true
+        });
+
     const done = () => event({ type: 'turn.done', state: 'done', costUsd: 0 });
 
     return {
@@ -107,6 +119,7 @@ function replacementRig(
         changes,
         event,
         agent,
+        askPermission,
         done,
         setFolders: (value: readonly string[]) => {
             folders = value;
@@ -128,17 +141,7 @@ describe('backend replacement with live work', () => {
             run.session.send('start research');
             await flush();
             run.agent();
-
-            run.event({
-                type: 'approval.requested',
-                requestId: 'permission',
-                ref: 'write',
-                toolName: 'Write',
-                input: {},
-                description: null,
-                canAllowAlways: false,
-                background: true
-            });
+            run.askPermission();
 
             if (change === 'auth') {
                 run.event({ type: 'turn.done', state: 'error', costUsd: 0, replaceProcess: true });
@@ -561,17 +564,7 @@ describe('backend replacement with live work', () => {
             const { turnId } = run.session.send('start');
             await flush();
             run.agent();
-
-            run.event({
-                type: 'approval.requested',
-                requestId: 'permission',
-                ref: 'write',
-                toolName: 'Write',
-                input: {},
-                description: null,
-                canAllowAlways: false,
-                background: true
-            });
+            run.askPermission();
 
             run.session.configure({ runtimeMode: 'auto' });
             await expect(run.session.resume(turnId, 2, { prompt: 'resume', note: 'Resume', preamble: null })).rejects.toThrow('current work and open requests');
@@ -593,17 +586,7 @@ describe('backend replacement with live work', () => {
                         next: () => {
                             if (revealWork) {
                                 run.agent();
-
-                                run.event({
-                                    type: 'approval.requested',
-                                    requestId: 'permission',
-                                    ref: 'write',
-                                    toolName: 'Write',
-                                    input: {},
-                                    description: null,
-                                    canAllowAlways: false,
-                                    background: true
-                                });
+                                run.askPermission();
                             }
 
                             return { shown: [], heard: ['Important context'] };
@@ -822,18 +805,7 @@ describe('backend replacement with live work', () => {
         run.session.send('start');
         await flush();
         run.agent();
-
-        run.event({
-            type: 'approval.requested',
-            requestId: 'permission',
-            ref: 'write',
-            toolName: 'Write',
-            input: {},
-            description: null,
-            canAllowAlways: false,
-            background: true
-        });
-
+        run.askPermission();
         run.done();
         run.session.configure({ runtimeMode: 'auto' });
         run.session.send('queued');
@@ -896,6 +868,123 @@ describe('backend replacement with live work', () => {
             await run.session.dispose();
         });
     }
+
+    test('a wakeup beside a command leaves the report on that command owed', async () => {
+        const run = replacementRig();
+        run.session.send('loop');
+        await flush();
+        run.event({ type: 'background.started', taskId: wakeup, ref: null, monitor: true, description: 'Scheduled wakeup' });
+        run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'build' });
+        run.done();
+        run.session.configure({ runtimeMode: 'auto' });
+        run.event({ type: 'background.ended', taskId: 'b1' });
+
+        expect(run.session.owesBackgroundReport).toBe(true);
+        expect(run.session.send('next').queued).toBe(true);
+
+        run.event({ type: 'text.done', ref: 'report', text: 'Built', parentRef: null });
+        run.done();
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.sent.map((input) => input.text)).toEqual(['next']);
+        await run.session.dispose();
+    });
+
+    test('work that ends beside no more than a wakeup owes no report', async () => {
+        const run = replacementRig();
+        run.session.send('loop');
+        await flush();
+        run.event({ type: 'background.started', taskId: wakeup, ref: null, monitor: true, description: 'Scheduled wakeup' });
+        run.event({ type: 'tool.started', ref: 'ls', name: 'Bash', input: {}, parentRef: null });
+        run.event({ type: 'tool.done', ref: 'ls', state: 'done', output: '' });
+        run.done();
+
+        expect(run.session.owesBackgroundReport).toBe(false);
+        await run.session.dispose();
+    });
+
+    test('"always" for a request that does not offer it is an answer for this once', async () => {
+        const run = replacementRig();
+        run.session.send('ask');
+        await flush();
+        const request = { type: 'approval.requested', ref: 'ls', toolName: 'Bash', input: {}, description: null } as const;
+        run.event({ ...request, requestId: 'once', canAllowAlways: false });
+        run.event({ ...request, requestId: 'rule', canAllowAlways: true });
+        run.session.approve('once', 'allow-always');
+        run.session.approve('rule', 'allow-always');
+
+        expect(run.session.thread.list().flatMap((item) => (item.kind === 'approval' ? [item.decision] : []))).toEqual(['allow', 'allow-always']);
+        await run.session.dispose();
+    });
+});
+
+describe('a Codex send held behind the background work of a thread the API refuses', () => {
+    const refused = async (open = (run: ReturnType<typeof replacementRig>): unknown => run.session.send('now the parser')) => {
+        const run = replacementRig(codexProvider);
+        run.session.send('fix the lexer');
+        await flush();
+        run.event({ type: 'session', agentSessionId: 'thread-1', model: null });
+        run.event({ type: 'text.done', ref: 'reply', text: 'Fixed in lexer.ts.', parentRef: null });
+        run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'bun dev' });
+        run.done();
+        open(run);
+        await flush();
+        run.event({ type: 'turn.accepted', promptId: run.instances[0]!.sent[1]!.promptId! });
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, code: CODEX_REJECTED_HISTORY, error: 'refused' });
+        expect(run.session.info.activeTurnId).not.toBeNull();
+
+        return run;
+    };
+
+    test.each([
+        ['the process exits', (run: ReturnType<typeof replacementRig>) => run.event({ type: 'exit', exitCode: 1 })],
+        ['the host ends it', (run: ReturnType<typeof replacementRig>) => run.session.end('Stopped')],
+        [
+            'a person stops it and the work ends',
+            (run: ReturnType<typeof replacementRig>) => {
+                run.session.cancel();
+                run.event({ type: 'background.ended', taskId: 'b1' });
+            }
+        ]
+    ])('goes with its turn once %s, and the next message carries the thread to a new session', async (_shape, end) => {
+        const run = await refused();
+        end(run);
+        expect(run.session.info.activeTurnId).toBeNull();
+
+        run.session.send('second');
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.launch.resume).toBeNull();
+        const [second] = run.instances[1]!.sent;
+        expect(second!.text).toBe('second');
+        expect(second!.preamble!.split('Fixed in lexer.ts.')).toHaveLength(2);
+        expect(second!.preamble!.split('now the parser')).toHaveLength(2);
+
+        run.event({ type: 'session', agentSessionId: 'thread-2', model: null });
+        run.done();
+        await flush();
+        run.session.send('third');
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.sent.map((input) => input.text)).toEqual(['second', 'third']);
+        expect(run.instances[1]!.sent[1]!.preamble).toBeNull();
+        expect(run.session.info.agentSessionId).toBe('thread-2');
+        await run.session.dispose();
+    });
+
+    test('of a turn the host opened makes a message of the person wait with it', async () => {
+        const run = await refused((opened) => opened.session.wake({ text: 'A task finished', label: 'Task', taskIds: [] }));
+        expect(run.session.send('second').queued).toBe(true);
+
+        run.event({ type: 'background.ended', taskId: 'b1' });
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.session.info.queue ?? []).toEqual([]);
+        expect(run.instances[0]!.sent.map((input) => input.text)).toEqual(['fix the lexer', 'A task finished']);
+        expect(run.instances[1]!.sent.at(-1)!.text).toBe('second');
+        expect(run.instances[1]!.sent.map((input) => input.preamble).join('\n')).toContain('Fixed in lexer.ts.');
+        await run.session.dispose();
+    });
 });
 
 describe('a settings change a running process takes in place', () => {
@@ -1074,46 +1163,8 @@ describe('a process its host calls outdated', () => {
 });
 
 describe('a message sent while a settings change waits', () => {
-    const replacingRig = (provider: typeof codexProvider) => {
-        let host: BackendHost | null = null;
-        const sent: TurnInput[] = [];
-        let made = 0;
-
-        const session = new ChatSession({
-            info: { ...info(), provider: provider.kind, selection: provider.catalog.normalize(undefined) },
-            provider: {
-                ...provider,
-                createBackend: (_launch, madeHost) => {
-                    made += 1;
-                    host = madeHost;
-
-                    return {
-                        running: true,
-                        pid: null,
-                        start: () => Promise.resolve(),
-                        sendTurn: (input) => {
-                            sent.push(input);
-                        },
-                        compact: () => undefined,
-                        interrupt: () => madeHost.onEvent({ type: 'turn.done', state: 'aborted', costUsd: 0 }),
-                        respondApproval: () => false,
-                        respondQuestion: () => false,
-                        stop: () => undefined,
-                        dispose: () => Promise.resolve()
-                    };
-                }
-            },
-            env: () => ({}),
-            emit: () => undefined,
-            persist: () => undefined,
-            persistSoon: () => undefined
-        });
-
-        return { session, sent, made: () => made, event: (event: BackendEvent) => host!.onEvent(event) };
-    };
-
     test('goes out on a new CLI once the background work ends, after the person stopped the turn', async () => {
-        const run = replacingRig(codexProvider);
+        const run = replacementRig(codexProvider);
         run.session.send('first');
         await flush();
         run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'bun dev' });
@@ -1127,14 +1178,13 @@ describe('a message sent while a settings change waits', () => {
 
         run.event({ type: 'background.ended', taskId: 'b1' });
         await flush();
-        expect(run.made()).toBe(2);
-        expect(run.sent.map((input) => input.text)).toEqual(['first', 'second']);
+        expect(run.instances.map((instance) => instance.sent.map((input) => input.text))).toEqual([['first'], ['second']]);
         expect(run.session.info.queue ?? []).toEqual([]);
         await run.session.dispose();
     });
 
     test('goes out once the turn Claude opens about its background work ends, after the person stopped the turn', async () => {
-        const run = replacingRig(claudeProvider);
+        const run = replacementRig();
         run.session.send('first');
         await flush();
         run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'bun dev' });
@@ -1148,49 +1198,12 @@ describe('a message sent while a settings change waits', () => {
         run.event({ type: 'text.delta', ref: 'report', text: 'The dev server stopped.' });
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
         await flush();
-        expect(run.made()).toBe(2);
-        expect(run.sent.map((input) => input.text)).toEqual(['first', 'second']);
+        expect(run.instances.map((instance) => instance.sent.map((input) => input.text))).toEqual([['first'], ['second']]);
         await run.session.dispose();
     });
 });
 
 describe('ids across a restart of the host', () => {
-    const codexRig = (chatInfo: ChatInfo, items: ChatItem[]) => {
-        let host: BackendHost | null = null;
-        const generations: number[] = [];
-
-        const session = new ChatSession({
-            info: chatInfo,
-            items,
-            provider: {
-                ...codexProvider,
-                createBackend: (launch, madeHost) => {
-                    host = madeHost;
-                    generations.push(launch.generation);
-
-                    return {
-                        running: true,
-                        pid: null,
-                        start: () => Promise.resolve(),
-                        sendTurn: () => undefined,
-                        compact: () => undefined,
-                        interrupt: () => undefined,
-                        respondApproval: () => true,
-                        respondQuestion: () => true,
-                        stop: () => undefined,
-                        dispose: () => Promise.resolve()
-                    };
-                }
-            },
-            env: () => ({}),
-            emit: () => undefined,
-            persist: () => undefined,
-            persistSoon: () => undefined
-        });
-
-        return { session, generations, event: (event: BackendEvent) => host!.onEvent(event) };
-    };
-
     // Codex numbers the requests of every process from 0, and the backend names one after its generation.
     const approval = (generation: number): BackendEvent => ({
         type: 'approval.requested',
@@ -1203,22 +1216,31 @@ describe('ids across a restart of the host', () => {
     });
 
     test('an approval of a CLI started after a restart lands after the old one and leaves its decision alone', async () => {
-        const first = codexRig({ ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined), agentSessionId: 'thread-1' }, []);
+        const first = replacementRig(codexProvider, {
+            info: info({ provider: 'codex', selection: codexProvider.catalog.normalize(undefined), agentSessionId: 'thread-1' })
+        });
+
         first.session.send('one');
         await flush();
-        first.event(approval(first.generations[0]!));
-        const oldId = `${first.generations[0]}-0`;
+        const oldGeneration = first.instances[0]!.launch.generation;
+        const oldId = `${oldGeneration}-0`;
+        first.event(approval(oldGeneration));
         first.session.approve(oldId, 'allow');
-        first.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        first.done();
         await flush();
         await first.session.dispose();
 
-        const second = codexRig(structuredClone(first.session.info), structuredClone(first.session.thread.list()));
+        const second = replacementRig(codexProvider, {
+            info: structuredClone(first.session.info),
+            items: structuredClone(first.session.thread.list())
+        });
+
         second.session.settleStored(second.session.info.selection, { resumeTurnId: null, reason: null });
         second.session.send('two');
         await flush();
-        second.event(approval(second.generations[0]!));
-        const newId = `${second.generations[0]}-0`;
+        const newGeneration = second.instances[0]!.launch.generation;
+        const newId = `${newGeneration}-0`;
+        second.event(approval(newGeneration));
 
         expect(newId).not.toBe(oldId);
         expect(second.session.thread.list().at(-1)).toMatchObject({ kind: 'approval', requestId: newId, decision: 'pending' });
@@ -1370,33 +1392,10 @@ test('a launch the host fails to prepare ends the opened turn with the reason, a
 
 describe('a Codex selection changed in the running app-server', () => {
     const codexRig = (version: string | null, options: FakeCodexOptions = {}) => {
-        const requests: { method?: string; params?: Record<string, unknown> }[] = [];
-        const program = fakeCodexWith(options);
-
-        const fake = inProcess((io) => {
-            const running = program(io);
-
-            return {
-                onLine: (line) => {
-                    requests.push(JSON.parse(line));
-                    running.onLine(line);
-                }
-            };
-        });
-
-        const session = new ChatSession({
-            info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-            provider: {
-                ...codexProvider,
-                createBackend: (launch, host) => new CodexBackend({ ...launch, spawn: fake.spawn }, host, { client: DEFAULT_CODEX_CLIENT, version })
-            },
-            env: () => ({}),
-            emit: () => undefined,
-            persist: () => undefined,
-            persistSoon: () => undefined
-        });
-
-        const sent = (method: string) => requests.filter((frame) => frame.method === method).map((frame) => frame.params ?? {});
+        const requests: NonNullable<FakeCodexOptions['requests']> = [];
+        const fake = inProcess(fakeCodexWith({ ...options, requests }));
+        const session = codexSession(fake.spawn, version);
+        const sent = (method: string) => requests.filter((request) => request.method === method).map((request) => request.params);
 
         // The change comes in while a turn runs, which a person stops before the next message.
         const changeDuringTurn = async (options: Record<string, string | boolean>) => {
@@ -1530,19 +1529,8 @@ test('a turn Codex opens itself toward a goal runs in the chat from its turn/sta
         });
     });
 
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-        provider: {
-            ...codexProvider,
-            createBackend: (launch, host) => new CodexBackend({ ...launch, spawn: fake.spawn }, host, { client: DEFAULT_CODEX_CLIENT, version: '0.166.0' })
-        },
-        env: () => ({}),
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
-
-    const turns = () => session.thread.list().filter((item): item is Extract<ChatItem, { kind: 'turn' }> => item.kind === 'turn');
+    const session = codexSession(fake.spawn, '0.166.0');
+    const turns = () => session.thread.list().filter((item) => item.kind === 'turn');
 
     try {
         session.send('/goal steps:2');
@@ -1583,12 +1571,8 @@ test('a turn Codex opens itself toward a goal runs in the chat from its turn/sta
 test("an Antigravity wake after a daemon command ends three seconds after its usage_update, on the chat's clock", async () => {
     const frames = agyDaemonWake.frames as AcpTimedFrame[];
     const handshakeFrames = agyMcpTurn.frames as AcpTimedFrame[];
-    const answered = frames.find((entry) => entry.dir !== 'in' && (entry.frame.result as { stopReason?: string } | undefined)?.stopReason !== undefined)!.t;
-
-    const wakeUsage = frames.find(
-        (entry) => entry.t > answered && (entry.frame.params as { update?: { sessionUpdate?: string } } | undefined)?.update?.sessionUpdate === 'usage_update'
-    )!.t;
-
+    const answered = timeOf(frames, isPromptAnswer);
+    const wakeUsage = frames.find((entry) => isUsage(entry.frame) && entry.t > answered)!.t;
     const clock = new ManualClock();
 
     const player = playAcpRecording(frames, clock, {
@@ -1609,7 +1593,7 @@ test("an Antigravity wake after a daemon command ends three seconds after its us
         persistSoon: () => undefined
     });
 
-    const turns = () => session.thread.list().filter((item): item is Extract<ChatItem, { kind: 'turn' }> => item.kind === 'turn');
+    const turns = () => session.thread.list().filter((item) => item.kind === 'turn');
 
     try {
         session.send('daemons');

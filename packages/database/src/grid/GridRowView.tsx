@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { memo, type MouseEvent, type PointerEvent } from 'react';
 import { CODE_TEXT } from '../code-text.ts';
 import { type NumberNotation } from '../number-notation.ts';
+import type { Value } from '../protocol/index.ts';
 import { cellIdOf } from './cell-id.ts';
 import { CellEditor, type EditMove } from './CellEditor.tsx';
 import { columnNotation, cellView, type CellView } from './display.ts';
@@ -35,6 +36,8 @@ export interface CellEdit extends CellPosition {
     draft: string;
     initial: string;
     loading: boolean;
+    /* The whole value of a preview, which the draft started from. */
+    read?: Value;
 
     /* The value goes to the whole selected block, not only to this cell. */
     fill: boolean;
@@ -125,7 +128,7 @@ export const GridRowView = memo(function GridRowView({ row, index, selected, foc
                 style={{ width: widths[position] }}
                 onPointerDown={(event) => actions.pressCell(event, cellPosition, isEditing)}
                 onPointerEnter={() => actions.dragTo(cellPosition)}
-                onDoubleClick={() => actions.beginEdit(cellPosition)}
+                onDoubleClick={() => !isEditing && actions.beginEdit(cellPosition)}
                 onContextMenu={() => actions.openCellMenu(cellPosition)}
             >
                 {pinned && !ranged && <span aria-hidden className={clsx('pointer-events-none absolute inset-0', tint, edited && 'bg-accent/10')} />}
@@ -135,6 +138,7 @@ export const GridRowView = memo(function GridRowView({ row, index, selected, foc
                         autoOpen
                         type={enumType}
                         value={typeof cell === 'string' ? cell : null}
+                        emptyText={view.text}
                         nullable={column.nullable !== false}
                         label={column.name}
                         onDone={actions.finishPick}

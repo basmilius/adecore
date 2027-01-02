@@ -4,8 +4,8 @@ export { KeyedSerializer, Serializer } from './serializer.ts';
 export { SingleFlight } from './single-flight.ts';
 
 /*
- * Resolves after `ms`, or at once when the signal is raised. An abort resolves instead of rejecting:
- * every caller is a loop that checks the signal itself on its next turn.
+ * Resolves after `ms`, or at once when the signal is raised. An abort resolves instead of rejecting,
+ * so a caller that must tell the two apart checks the signal itself.
  */
 export function wait(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
@@ -60,6 +60,26 @@ export function withDeadline<T>(promise: Promise<T>, ms: number, message: string
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
     return withDeadline(promise, ms, message);
+}
+
+/*
+ * `work` over every item with at most `limit` running at once, answered in the order of `items`. The first failure
+ * rejects the whole. Work that runs then is not stopped, and items that wait may still start.
+ */
+export async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let next = 0;
+
+    const worker = async (): Promise<void> => {
+        while (next < items.length) {
+            const index = next++;
+            results[index] = await work(items[index]!);
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+
+    return results;
 }
 
 /* Runs `run` after `ms` and answers how to call it off. */

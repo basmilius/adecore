@@ -2,7 +2,7 @@ import { cameThroughPortal, ContextMenu, copyText, Icon, Menu, PreviewCard } fro
 import { formatMoment } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bookmark, Copy, GitFork, type LucideIcon } from 'lucide-react';
-import { Fragment, memo, useEffect, useMemo, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react';
+import { Fragment, memo, useEffect, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { layoutTicks, messageAt, slotInView, slotOf, tickWidth, TICK_HEIGHT_PX, type ScrubberTick } from '../logic/scrubber';
 import { BookmarkMenuItems } from './TimelineMenu';
@@ -11,11 +11,7 @@ const PREVIEW_CHARS = 280;
 
 const FOUND_WIDTH_PX = 4;
 
-function timeOf(createdAt: number): string {
-    return formatMoment(createdAt);
-}
-
-/* What the card may do to the chat the strip belongs to; absent, the card only offers what needs no chat. */
+/* What the card may do to the chat the strip belongs to. */
 export interface CardChat {
     chatId: string;
     canFork(turnId: string): boolean;
@@ -23,35 +19,33 @@ export interface CardChat {
 }
 
 /* What the card offers for a message. An action a tick cannot take is not drawn at all, not even disabled. */
-type CardActionId = 'copy-message' | 'fork';
-
 interface CardAction {
-    /* The key of its label in the `chat` namespace; the card reads the words where it draws them. */
+    /* The key of its label in the `agent-chat` namespace; the card reads the words where it draws them. */
     label: string;
     icon: LucideIcon;
-    offers(tick: ScrubberTick, chat: CardChat | null): boolean;
-    run(tick: ScrubberTick, chat: CardChat | null): void;
+    offers(tick: ScrubberTick, chat: CardChat): boolean;
+    run(tick: ScrubberTick, chat: CardChat): void;
 }
 
-const CARD_ACTIONS: Record<CardActionId, CardAction> = {
-    'copy-message': {
+const CARD_ACTIONS: readonly CardAction[] = [
+    {
         label: 'timeline.menu.copyMessage',
         icon: Copy,
         // A wake carries the machine's label, not anything a person wrote.
         offers: (tick) => tick.kind === 'person' && tick.text !== '',
         run: (tick) => copyText(tick.text)
     },
-    fork: {
+    {
         label: 'timeline.menu.forkFromHere',
         icon: GitFork,
-        offers: (tick, chat) => chat !== null && tick.turnId !== null && chat.canFork(tick.turnId),
+        offers: (tick, chat) => tick.turnId !== null && chat.canFork(tick.turnId),
         run: (tick, chat) => {
-            if (chat !== null && tick.turnId !== null) {
+            if (tick.turnId !== null) {
                 chat.fork(tick.turnId);
             }
         }
     }
-};
+];
 
 interface ScrubberProps {
     ticks: readonly ScrubberTick[];
@@ -59,29 +53,19 @@ interface ScrubberProps {
     firstInView: number | null;
     lastInView: number | null;
     onPick(index: number): void;
-    chat?: CardChat | null;
+    chat: CardChat;
     /* Per tick, whether a find hit falls in its stretch of the thread; empty while nothing is searched. */
-    found?: readonly boolean[];
+    found: readonly boolean[];
     /* The tick of the hit the find bar is on. */
-    foundCurrent?: number | null;
+    foundCurrent: number | null;
 }
-
-const NOTHING_FOUND: readonly boolean[] = [];
 
 /*
  * The strip at the left edge of a chat view: a tick per message of the person, per wake by tasks and
  * per other bookmarked message, the ones on screen bright. One hover card follows the pointer, so a
  * thousand ticks are a thousand spans and not a thousand popups. An open find marks every tick it hits.
  */
-export const Scrubber = memo(function Scrubber({
-    ticks,
-    firstInView,
-    lastInView,
-    onPick,
-    chat = null,
-    found = NOTHING_FOUND,
-    foundCurrent = null
-}: ScrubberProps) {
+export const Scrubber = memo(function Scrubber({ ticks, firstInView, lastInView, onPick, chat, found, foundCurrent }: ScrubberProps) {
     const { t } = useTranslation('agent-chat');
     // State rather than a ref. The card's anchor is built during render and has to change when the strip does.
     const [strip, setStrip] = useState<HTMLDivElement | null>(null);
@@ -115,22 +99,17 @@ export const Scrubber = memo(function Scrubber({
     const hoveredSlot = hovered === null ? null : slotOf(layout, hovered);
     const anchorY = hoveredSlot === null ? null : layout.slots[hoveredSlot]!.y;
 
-    const anchor = useMemo(() => {
-        const element = strip;
+    const anchor =
+        anchorY === null || strip === null
+            ? undefined
+            : {
+                  contextElement: strip,
+                  getBoundingClientRect: () => {
+                      const rect = strip.getBoundingClientRect();
 
-        if (anchorY === null || element === null) {
-            return undefined;
-        }
-
-        return {
-            contextElement: element,
-            getBoundingClientRect: () => {
-                const rect = element.getBoundingClientRect();
-
-                return DOMRect.fromRect({ x: rect.left, y: rect.top + anchorY + TICK_HEIGHT_PX / 2, width: rect.width, height: 0 });
-            }
-        };
-    }, [anchorY, strip]);
+                      return DOMRect.fromRect({ x: rect.left, y: rect.top + anchorY + TICK_HEIGHT_PX / 2, width: rect.width, height: 0 });
+                  }
+              };
 
     // Only the band the ticks stand in answers the pointer, so the empty height above and below it stays the thread's.
     const bandHeight = layout.slots.length * layout.pitch;
@@ -138,14 +117,13 @@ export const Scrubber = memo(function Scrubber({
     const pointAt = (e: ReactMouseEvent<HTMLDivElement>): number | null =>
         messageAt(layout, e.clientY - e.currentTarget.getBoundingClientRect().top + layout.top);
 
-    const actionsFor = (tick: ScrubberTick | null): CardAction[] =>
-        tick === null ? [] : Object.values(CARD_ACTIONS).filter((action) => action.offers(tick, chat));
+    const actionsFor = (tick: ScrubberTick | null): CardAction[] => (tick === null ? [] : CARD_ACTIONS.filter((action) => action.offers(tick, chat)));
 
     const actions = actionsFor(hoveredTick);
 
     /* The message a bookmark goes on: the one it is on already, or the person's own. A wake is the machine's and holds none. */
     const markableOf = (tick: ScrubberTick | null): string | null =>
-        tick === null || chat === null ? null : (tick.bookmark?.itemId ?? (tick.kind === 'person' ? tick.id : null));
+        tick === null ? null : (tick.bookmark?.itemId ?? (tick.kind === 'person' ? tick.id : null));
 
     const menuTick = menuIndex === null ? null : (ticks[menuIndex] ?? null);
     const menuMarkable = markableOf(menuTick);
@@ -239,7 +217,7 @@ export const Scrubber = memo(function Scrubber({
                                                     <span className="truncate">{hoveredTick.bookmark.name ?? t('bookmarks.unnamed')}</span>
                                                 </span>
                                             )}
-                                            <time className="tabular-nums">{timeOf(hoveredTick.createdAt)}</time>
+                                            <time className="tabular-nums">{formatMoment(hoveredTick.createdAt)}</time>
                                         </div>
                                         <p className="mt-1 line-clamp-4 text-sm break-words whitespace-pre-line text-text">
                                             {hoveredTick.text.slice(0, PREVIEW_CHARS) || t('pickers.stash.noText')}
@@ -273,7 +251,7 @@ export const Scrubber = memo(function Scrubber({
                             </ContextMenu.Item>
                         ))}
                     {menuTick !== null && actionsFor(menuTick).length > 0 && menuMarkable !== null && <ContextMenu.Separator />}
-                    {chat !== null && menuIndex !== null && menuMarkable !== null && (
+                    {menuIndex !== null && menuMarkable !== null && (
                         <BookmarkMenuItems chatId={chat.chatId} itemId={menuMarkable} onName={() => onPick(menuIndex)} />
                     )}
                 </ContextMenu.Popup>

@@ -1,12 +1,5 @@
-import { createContext, useContext, useEffect } from 'react';
-
-/* The line that always shows, the text of a message, or what shows only once a row is opened. */
-export type ChatFindField = 'summary' | 'text' | 'output';
-
-export interface FindReveal {
-    itemId: string;
-    field: ChatFindField;
-}
+import { createContext, useContext, useEffect, useEffectEvent } from 'react';
+import type { ChatFindField, FindReveal } from '../../host/host';
 
 /* The hit the find bar is on, so the row that folds it away can open. */
 export const FindRevealContext = createContext<FindReveal | null>(null);
@@ -16,9 +9,12 @@ export function useOpenForFind(itemId: string, field: ChatFindField, setOpen: (o
     const reveal = useContext(FindRevealContext);
     const wanted = reveal !== null && reveal.itemId === itemId && reveal.field === field;
 
+    const open = useEffectEvent(() => setOpen(true));
+
+    // Only when the bar moves, so a person can close it again while the bar is still on it.
     useEffect(() => {
         if (wanted) {
-            setOpen(true);
+            open();
         }
-    }, [wanted, reveal, setOpen]);
+    }, [wanted, reveal]);
 }

@@ -1,6 +1,6 @@
 import { holdsConversation } from '@adecore/agent-contracts';
 import { Button, ErrorBoundary, Icon, Tooltip, type Shortcut } from '@adecore/ui';
-import { ArrowUp, Play, Square } from 'lucide-react';
+import { Play, Square, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadInfo } from '../../../chat-sink';
@@ -9,7 +9,6 @@ import { useChatScope } from '../../../scope';
 import { useProviders } from '../../../state/providers';
 import { useAccountChoice, useAccountColorId } from '../../account-choice';
 import type { StashedPrompt } from '../../stash';
-import { composerStopLabel } from '../../subagent-list';
 import { RunSettings } from '../RunSettings';
 import { ComposerFooter } from './ComposerBox';
 import { ComposerPlusMenu, type PlusMenuSigils } from './ComposerPlusMenu';
@@ -22,6 +21,8 @@ interface SendProps {
     /* Absent while a turn runs and the box is empty, when the stop button stands alone. */
     visible: boolean;
     disabled: boolean;
+    /* Says with the label what this press does, which Option or Alt can change while it is held. */
+    icon: LucideIcon;
     label: string;
     kbd: Shortcut;
     onSend(alternate: boolean): void;
@@ -37,7 +38,7 @@ function SendButton({ send }: { send: SendProps }) {
                 disabled={send.disabled}
                 onClick={(event) => send.onSend(event.altKey)}
             >
-                <Icon icon={ArrowUp} size={16} />
+                <Icon icon={send.icon} size={16} />
             </button>
         </Tooltip>
     );
@@ -167,7 +168,7 @@ export function ComposerControls({
             <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-surface-hover">
                 <div ref={dictationToolbar} className="flex items-center pl-1 empty:hidden [&_.icon-btn]:rounded-full" />
                 {busy && (
-                    <Tooltip label={composerStopLabel()} name>
+                    <Tooltip label={t('composer.stop')} name>
                         <button
                             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-status-error text-accent-text"
                             onClick={(event) => controls.stop(event.shiftKey)}

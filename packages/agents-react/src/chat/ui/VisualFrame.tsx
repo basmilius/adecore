@@ -104,6 +104,7 @@ function PageFrame({ page, title, maxHeight, fill = false, className, initialHei
     };
 
     const theme = useVisualTheme(boxRef);
+    const themeRef = useRef(theme);
     const widthRef = useRef(width);
     const onHeightRef = useRef(onHeight);
     const [reported, setReported] = useState<number | null>(null);
@@ -120,9 +121,10 @@ function PageFrame({ page, title, maxHeight, fill = false, className, initialHei
     const height = fill || width === 0 ? undefined : (reported ?? initialHeight(width));
 
     useLayoutEffect(() => {
+        themeRef.current = theme;
         widthRef.current = width;
         onHeightRef.current = onHeight;
-    }, [width, onHeight]);
+    }, [theme, width, onHeight]);
 
     useLayoutEffect(() => {
         const frame = frameRef.current;
@@ -142,7 +144,7 @@ function PageFrame({ page, title, maxHeight, fill = false, className, initialHei
                 frame: () => frameRef.current?.contentWindow ?? null,
                 visual: { maxHeight },
                 page: page().then(imageDocumentForDisplay),
-                theme: opening.theme,
+                theme: themeRef.current ?? opening.theme,
                 mayOpenLink: () => frameRef.current !== null && personActsIn(frameRef.current),
                 openLink: (url) => visuals?.openLink(url),
                 onHeight: (next) => {

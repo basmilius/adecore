@@ -62,7 +62,7 @@ export function joinReviewGroup(key: string): { group: ReviewGroup; leave(): voi
             left = true;
             held.holders--;
 
-            if (held.holders === 0 && groups.get(key) === held) {
+            if (held.holders === 0) {
                 groups.delete(key);
             }
         }

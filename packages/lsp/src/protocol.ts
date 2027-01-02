@@ -541,7 +541,7 @@ export interface ConfigurationItem {
 }
 
 export interface ProgressParams {
-    token: string | number;
+    token: ProgressToken;
     value: unknown;
 }
 

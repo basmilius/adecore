@@ -30,6 +30,8 @@ describe('placeAt', () => {
         expect(place('<script lang="tsx">\nconst a = |1;\n</script>', 'vue').language).toBe('typescript');
         expect(place('<style>\na { b|: c }\n</style>', 'vue').language).toBe('css');
         expect(place('<style lang="scss">\na { b|: c }\n</style>', 'vue').language).toBe('scss');
+        expect(place('<script\n    setup\n    generic="T extends A<B>"\n    lang="ts"\n>\nconst a = |1;\n</script>', 'vue').language).toBe('typescript');
+        expect(place('<style\n    lang="scss">\na { b|: c }\n</style>', 'vue').language).toBe('scss');
         expect(place('<script lang="ts">\nconst a = 1;\n</script>\n|', 'vue').language).toBe('html');
         expect(place('<script lang="ts">|\nconst a = 1;\n</script>', 'vue').language).toBe('html');
     });
@@ -50,10 +52,15 @@ describe('placeAt', () => {
         expect(place('<style>\na { b|: c }\n</style>', 'html').language).toBe('css');
         expect(place('<script src="a.js"></script>\n<div>|</div>', 'html').language).toBe('html');
         expect(place('<script>\nlet a;\n</script>\n<p>|</p>', 'html').language).toBe('html');
+        expect(place('<!-- <script> -->\n<p>|</p>', 'html').language).toBe('html');
+        expect(place('<!-- <script> | -->', 'html')).toEqual({ language: 'html', kind: 'comment' });
+        expect(place("<script>\nlet a = '<!--';\n</script>\n<p>|</p>", 'html').language).toBe('html');
     });
 
     it('reads the children of JSX as markup', () => {
         expect(place('const a = <div>|</div>;', 'typescriptreact').language).toBe('html');
+        expect(place('const a = <div>|</div>;', 'javascript').language).toBe('html');
+        expect(place('const a = b < |c;', 'javascript').language).toBe('javascript');
         expect(place('const a = <div>{|b}</div>;', 'typescriptreact').language).toBe('typescriptreact');
         expect(place('const a = |1;', 'typescriptreact').language).toBe('typescriptreact');
     });

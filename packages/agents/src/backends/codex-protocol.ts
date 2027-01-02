@@ -74,10 +74,10 @@ export function unwrapCommand(command: string): string {
         return command;
     }
 
-    const inner = match[1]!;
+    const inner = match[1];
     const quoted = /^(["'])([\s\S]*)\1$/.exec(inner);
 
-    return quoted ? quoted[2]! : inner;
+    return quoted ? quoted[2] : inner;
 }
 
 function textOf(content: unknown): string {
@@ -238,7 +238,8 @@ function parseChanges(value: unknown): ChatFileChange[] {
 function movedDiff(from: string, to: string, diff: string): string {
     const hunks = diff.replace(/\n\nMoved to: [^\n]*$/, '');
 
-    if (/^\+\+\+ /m.test(hunks)) {
+    // Inside a hunk, `+++ ` is an added line that starts with `++ `.
+    if (/^\+\+\+ /m.test(hunks.split(/^@@/m, 1)[0]!)) {
         return hunks;
     }
 
@@ -414,7 +415,9 @@ export class CodexProtocol {
     /* The result of `thread/start` or `thread/resume`. The thread id is what a terminal resumes. */
     threadReady(result: unknown, askedSandbox?: string): BackendEvent[] {
         const thread = isRecord(result) && isRecord(result.thread) ? result.thread : {};
-        this.ownThreadId = str(thread.id) ?? this.ownThreadId;
+        // An empty id names no thread, so a turn or a later resume cannot go by it.
+        const threadId = str(thread.id) || null;
+        this.ownThreadId = threadId ?? this.ownThreadId;
         const approvalPolicy = isRecord(result) ? result.approvalPolicy : null;
         const policy = codexPolicyName(approvalPolicy);
         const sandbox = isRecord(result) && isRecord(result.sandbox) ? str(result.sandbox.type) : null;
@@ -425,7 +428,7 @@ export class CodexProtocol {
         return [
             {
                 type: 'session',
-                agentSessionId: str(thread.id),
+                agentSessionId: threadId,
                 model: (isRecord(result) ? str(result.model) : null) ?? str(thread.model),
                 title: cleanTitle(thread.name),
                 ...(policy && sandbox ? { permissionMode: `${policy} / ${sandbox}` } : {}),
@@ -470,7 +473,7 @@ export class CodexProtocol {
         }
 
         // Codex 0.156.1 streams a spawned agent's turns, items and usage here too, under that agent's thread id.
-        const threadId = frame.method === 'thread/started' ? (isRecord(params.thread) ? str(params.thread.id) : null) : str(params.threadId);
+        const threadId = frame.method === 'thread/started' ? (isRecord(params.thread) ? str(params.thread.id) || null : null) : str(params.threadId);
 
         if (threadId !== null && this.ownThreadId !== null && threadId !== this.ownThreadId) {
             if (frame.method === 'turn/started') {
@@ -941,9 +944,11 @@ export class CodexProtocol {
               )
             : [];
 
-        const amendment = Array.isArray(params.proposedExecpolicyAmendment)
+        const amendmentWords = Array.isArray(params.proposedExecpolicyAmendment)
             ? params.proposedExecpolicyAmendment.filter((word): word is string => typeof word === 'string')
-            : null;
+            : [];
+
+        const amendment = amendmentWords.length > 0 ? amendmentWords : null;
 
         // The person must see what they are approving, so a file change repeats its diffs here.
         const input =
@@ -956,7 +961,7 @@ export class CodexProtocol {
             type: 'approval',
             rpcId,
             kind,
-            amendment: amendment && amendment.length > 0 ? amendment : null,
+            amendment,
             decisions
         });
 
@@ -967,9 +972,9 @@ export class CodexProtocol {
             toolName: kind === 'command' ? 'Bash' : 'ApplyPatch',
             input,
             description: this.requestDescription(params, str(params.reason)),
-            canAllowAlways: (amendment !== null && amendment.length > 0) || decisions.includes('acceptForSession'),
+            canAllowAlways: amendment !== null || decisions.includes('acceptForSession'),
             ...(this.isChildRequest(params) ? { background: true } : {}),
-            ...(amendment && amendment.length > 0
+            ...(amendment !== null
                 ? {
                       allowAlways: {
                           label: 'Allow this command prefix',

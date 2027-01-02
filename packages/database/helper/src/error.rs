@@ -14,6 +14,7 @@ pub enum ErrorCode {
     ReadOnly,
     NoRowKey,
     Conflict,
+    NoTransaction,
     Cancelled,
     Unsupported,
     FileFailed,
@@ -32,6 +33,10 @@ pub struct DatabaseError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<usize>,
 
+    /// Whether a transaction is still open in the session the request ran on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_transaction: Option<bool>,
+
     /// The connection to the server is gone, so its session can answer nothing again.
     #[serde(skip)]
     pub connection_lost: bool,
@@ -46,6 +51,7 @@ impl DatabaseError {
             message: message.into(),
             sql_state: None,
             change: None,
+            in_transaction: None,
             connection_lost: false,
         }
     }
@@ -82,6 +88,10 @@ impl DatabaseError {
         Self::new(ErrorCode::ReadOnly, "The connection is read only.")
     }
 
+    pub fn no_transaction() -> Self {
+        Self::new(ErrorCode::NoTransaction, "No transaction is open in the session, so nothing ran.")
+    }
+
     pub fn cancelled() -> Self {
         Self::new(ErrorCode::Cancelled, "The request was cancelled.")
     }
@@ -98,6 +108,12 @@ impl DatabaseError {
 
     pub fn with_change(mut self, change: usize) -> Self {
         self.change = Some(change);
+
+        self
+    }
+
+    pub fn with_transaction(mut self, open: bool) -> Self {
+        self.in_transaction = Some(open);
 
         self
     }

@@ -13,7 +13,7 @@ export const TaskResultSchema = z.object({
 export type TaskResult = z.infer<typeof TaskResultSchema>;
 
 /*
- * What a chat asked of a node it opened with `--task`, kept by the host under its data folder rather
+ * What a chat asked of a node it opened with a task, kept by the host under its data folder rather
  * than anywhere an agent can write: waking the parent is a promise the host keeps.
  */
 export const TaskSchema = z.object({
@@ -23,7 +23,7 @@ export const TaskSchema = z.object({
     childId: z.string().min(1),
     title: z.string(),
     prompt: z.string(),
-    // The one `team --task` call it came from: the parent is woken about that call once every task of it settled.
+    // The one team call it came from: the parent is woken about that call once every task of it settled.
     batchId: z.string().min(1).optional(),
     requiresTaskTurn: z.boolean().optional(),
     background: z.object({ turnId: z.string(), itemIds: z.array(z.string()), commands: z.array(z.string()) }).optional(),

@@ -4,6 +4,7 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import { isNotFound } from '@adecore/utils/errors';
 import { removeFile, writeAtomic } from '@adecore/utils/fs';
 import type { z } from 'zod';
+import { errorText } from './error-text.ts';
 
 // The id is a node id or a chat id a client chose, so it is encoded before it becomes a file name.
 export function recordFileName(id: string): string {
@@ -71,9 +72,16 @@ export class RecordDirectory<T> {
                 continue;
             }
 
-            const raw = await readFile(join(this.dir, name), 'utf8').catch(() => null);
+            const path = join(this.dir, name);
+            let raw: string;
 
-            if (raw === null) {
+            try {
+                raw = await readFile(path, 'utf8');
+            } catch (e) {
+                if (!isNotFound(e)) {
+                    console.error(`Reading the record ${path} failed:`, errorText(e));
+                }
+
                 continue;
             }
 
@@ -92,7 +100,7 @@ export class RecordDirectory<T> {
             const record = this.keep === null ? parsed.data : this.keep(parsed.data);
 
             if (record === null) {
-                await this.removeFile(join(this.dir, name));
+                await this.removeFile(path);
 
                 continue;
             }

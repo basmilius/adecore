@@ -1,13 +1,14 @@
 import type { Stats } from 'node:fs';
 import { copyFile, mkdir, rmdir, stat, symlink, unlink, utimes } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { isNotFound } from '@adecore/utils/errors';
 import { existing } from './shadow-home.ts';
 
 /*
  * Links the person's own setup from the CLI's folder `from` into an account's folder `into`, for a CLI whose accounts
  * run apart from its own folder (`ProviderApart.links`). A link to an entry `from` no longer has is removed, since the
- * CLI makes the entry itself and fails on a dangling link. Answers the entries left alone because content is in the way.
+ * CLI makes the entry itself and fails on a dangling link. Answers the entries left alone because content, or a link a
+ * person made to somewhere else, is in the way.
  */
 export async function linkApartEntries(from: string, into: string, names: readonly string[], platform: NodeJS.Platform = process.platform): Promise<string[]> {
     const shared = resolve(from);
@@ -23,16 +24,24 @@ export async function linkApartEntries(from: string, into: string, names: readon
         const link = join(own, name);
         const found = await existing(link);
         const source = await statOrNull(target);
+        const leadsTo = found.kind === 'link' ? resolve(dirname(link), found.target) : null;
+        const foreign = leadsTo !== null && !leadsTo.startsWith(shared + sep) && (await statOrNull(link)) !== null;
 
         if (source === null) {
-            if (found.kind === 'link') {
+            if (found.kind === 'link' && !foreign) {
                 await unlink(link);
             }
 
             continue;
         }
 
-        if (found.kind === 'link' && resolve(dirname(link), found.target) === target) {
+        if (leadsTo === target) {
+            continue;
+        }
+
+        if (foreign) {
+            unshared.push(name);
+
             continue;
         }
 

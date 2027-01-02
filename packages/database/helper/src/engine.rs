@@ -62,6 +62,13 @@ impl Canceller {
 }
 
 impl Engine {
+    pub async fn in_transaction(&mut self) -> bool {
+        match self {
+            Engine::Sqlite(engine) => engine.in_transaction(),
+            Engine::Mysql(engine) => engine.in_transaction().await,
+        }
+    }
+
     pub async fn schemas(&mut self) -> Result<SchemasResult> {
         match self {
             Engine::Sqlite(engine) => engine.schemas().await,
@@ -80,6 +87,13 @@ impl Engine {
         match self {
             Engine::Sqlite(engine) => engine.structure(params.schema, params.table).await,
             Engine::Mysql(engine) => engine.structure(params.schema, params.table).await,
+        }
+    }
+
+    pub async fn structures(&mut self, params: TablesParams, cancelled: Arc<AtomicBool>) -> Result<StructuresResult> {
+        match self {
+            Engine::Sqlite(engine) => engine.structures(params.schema, cancelled).await,
+            Engine::Mysql(engine) => engine.structures(params.schema, &cancelled).await,
         }
     }
 
@@ -104,10 +118,10 @@ impl Engine {
         }
     }
 
-    pub async fn apply(&mut self, params: ApplyParams) -> Result<ApplyResult> {
+    pub async fn apply(&mut self, params: ApplyParams, cancelled: Arc<AtomicBool>) -> Result<ApplyResult> {
         match self {
-            Engine::Sqlite(engine) => engine.apply(params).await,
-            Engine::Mysql(engine) => engine.apply(params).await,
+            Engine::Sqlite(engine) => engine.apply(params, cancelled).await,
+            Engine::Mysql(engine) => engine.apply(params, cancelled).await,
         }
     }
 

@@ -1,4 +1,5 @@
-import type { ChatSkill } from '@adecore/agent-contracts';
+import type { ChatQuote, ChatSkill } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import { useEffect, useId, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -11,8 +12,9 @@ import { useReportedModelsByProvider } from '../../../state/chats';
 import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
 import { referenceSuggestions, referenceTokens } from '../../chat-references';
-import type { ChatDraft } from '../../drafts';
+import { namesInPlace, type ChatDraft } from '../../drafts';
 import { usableSlashCommands } from '../../guards';
+import { rewritten } from '../../image-refs';
 import {
     chipRanges,
     findMentionQuery,
@@ -28,6 +30,7 @@ import {
     presentReferences,
     queryOutsideChips,
     withNamedChips,
+    withoutRanges,
     type MentionQuery,
     type MentionSearch,
     type NamedPick,
@@ -38,13 +41,14 @@ import type { ComposerInputHandle } from '../ComposerInput';
 import { useNamedChipLookup, type NamedChipHome } from '../named-chip-look';
 import { inCode } from './keys';
 import { clampMenuIndex, composerMenuAria } from './menu-aria';
+import { pointAt } from './quote-field';
 
 const SEARCH_DEBOUNCE_MS = 80;
 // What fits above the box without turning the picker into a file tree.
 const MENTION_RESULTS = 8;
 const REFERENCE_RESULTS = 20;
 
-export type PromptDraft = Pick<ChatDraft, 'text' | 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>;
+export type PromptDraft = Pick<ChatDraft, 'text' | 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'> & { quotes?: readonly ChatQuote[] };
 
 interface PromptDraftBox<D extends PromptDraft> {
     draft: D;
@@ -62,7 +66,7 @@ export interface ComposerCommand {
 }
 
 /* A row of the `$` menu; `host` is set for a skill of the host's own, which shows its title under its mark. */
-export interface SkillMatch {
+interface SkillMatch {
     name: string;
     description: string;
     host: HostSkill | null;
@@ -74,6 +78,8 @@ interface PromptMenusInput<D extends PromptDraft> {
     /* Where `@` searches for files; null offers none. */
     cwd: string | null;
     skills: readonly ChatSkill[];
+    /* False where only the host's own skills run, so a skill picked for another CLI is text. */
+    runsSkills?: boolean;
     /* The host's own skills, offered above the CLI's. */
     hostSkills?: readonly HostSkill[];
     slashCommands: readonly string[];
@@ -94,6 +100,7 @@ interface PromptMenusInput<D extends PromptDraft> {
 }
 
 const NO_COMMANDS: readonly string[] = [];
+const NO_QUOTES: readonly ChatQuote[] = [];
 const NO_HOST_SKILLS: readonly HostSkill[] = [];
 const SKILL_RESULTS = 8;
 
@@ -127,6 +134,7 @@ export function usePromptMenus<D extends PromptDraft>({
     inputRef,
     cwd,
     skills,
+    runsSkills = true,
     hostSkills = NO_HOST_SKILLS,
     slashCommands,
     localCommands = NO_COMMANDS,
@@ -140,12 +148,15 @@ export function usePromptMenus<D extends PromptDraft>({
 }: PromptMenusInput<D>) {
     const { t } = useTranslation('agent-chat');
     const scope = useChatScope();
-    const { searchFiles } = useChatHost();
+    const { notify, searchFiles } = useChatHost();
     const [menuIndex, setMenuIndex] = useState(0);
     const [mention, setMention] = useState<MentionQuery | null>(null);
     const [referenceQuery, setReferenceQuery] = useState<MentionQuery | null>(null);
     const [skillQuery, setSkillQuery] = useState<MentionQuery | null>(null);
+    // Where the answer starts that the caret is in, which is all a command in it is read from.
+    const [answerAt, setAnswerAt] = useState<number | null>(null);
     const [searched, setSearched] = useState<MentionSearch>(NO_MENTION_SEARCH);
+    const [searchFailed, setSearchFailed] = useState(false);
     // The commands follow from the text alone, so closing them has to be remembered until the text or the caret moves.
     const [commandsDismissed, setCommandsDismissed] = useState(false);
     const providers = useProviders((row) => row.providers);
@@ -167,14 +178,18 @@ export function usePromptMenus<D extends PromptDraft>({
                 return;
             }
 
-            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS)
-                .then((files) => {
-                    if (!stale) {
-                        setSearched({ query: mention.query, files });
-                        setMenuIndex(0);
-                    }
-                })
-                .catch(() => undefined);
+            const settle = (files: string[], failed: boolean): void => {
+                if (!stale) {
+                    setSearched({ query: mention.query, files });
+                    setSearchFailed(failed);
+                    setMenuIndex(0);
+                }
+            };
+
+            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS).then(
+                (files) => settle(files, false),
+                () => settle([], true)
+            );
         };
 
         // A bare `@` is not a keystroke in a query. It opens the list of what is there, at once.
@@ -194,14 +209,53 @@ export function usePromptMenus<D extends PromptDraft>({
         };
     }, [scope, cwd, mention, searchFiles]);
 
-    const commandQuery = text.startsWith('/') && !text.includes('\n') ? text.slice(1).trim().toLowerCase() : null;
+    const { quotes = NO_QUOTES } = draft;
+    const answer = quotes.find((quote) => quote.answer?.from === answerAt)?.answer;
+    const start = answer?.from ?? 0;
+    // A command stands alone: it is the whole message, or in a message with quotes the whole answer the caret is in.
+    const typed = quotes.length === 0 ? text : text.slice(start, answer?.to ?? 0);
+    const commandQuery = typed.startsWith('/') && !typed.includes('\n') ? typed.slice(1).trim().toLowerCase() : null;
 
-    const expanding = useHostExpandingCommands();
-    const expandInto = (command: ComposerCommand): void => {
-        const args = text.replace(/^\/\S*\s*/, '');
+    const hosted: ComposerCommand[] = useHostExpandingCommands().map((command) => ({
+        name: command.name,
+        hint: command.hint,
+        local: false,
+        skill: false,
+        expand: command.expand
+    }));
 
-        void command.expand?.(args).then((expanded) => setText(expanded));
+    // The menu closes at the first argument, so a command of the host with arguments is found by its first word.
+    const typedName = /^\/(\S+)/.exec(typed)?.[1]?.toLowerCase();
+    const typedExpanding = hosted.find((command) => command.name.toLowerCase() === typedName);
+
+    // The text a picked command leaves is a change from outside, which resets neither the index nor the list by itself.
+    const closeCommands = (): void => {
+        setMenuIndex(0);
+        setCommandsDismissed(true);
     };
+
+    const expandInto = (command: ComposerCommand): void => {
+        const args = typed.replace(/^\/\S*\s*/, '');
+        closeCommands();
+
+        // Only the command makes way: what was typed after it since stays, and a box that no longer holds it is left alone.
+        void command
+            .expand?.(args)
+            .then((expanded) => {
+                setDraft((current) =>
+                    current.text.startsWith(typed, start)
+                        ? { ...current, text: current.text.slice(0, start) + expanded + current.text.slice(start + typed.length) }
+                        : current
+                );
+
+                // The caret goes to the end of a text set from outside, which is past the answer this one is in.
+                if (answer !== undefined) {
+                    moveCaret(start + expanded.length);
+                }
+            })
+            .catch((e: unknown) => notify({ kind: 'error', title: t('composer.notice.expandFailed', { name: command.name }), description: messageOf(e) }));
+    };
+
     const commandsOf = (query: string): ComposerCommand[] => {
         const known = new Set(skills.map((skill) => skill.name));
         const own = localCommands.map((name) => ({ name, hint: t(`composer.commands.${name}`), local: true, skill: false }));
@@ -217,9 +271,12 @@ export function usePromptMenus<D extends PromptDraft>({
                 skill: known.has(name)
             }));
 
-        const hosted = expanding.map((command) => ({ name: command.name, hint: command.hint, local: false, skill: false, expand: command.expand }));
+        // Under a quote only what becomes text can stand; any other command has to be the whole message.
+        const all: ComposerCommand[] = [...hosted, ...own, ...goal, ...cli];
 
-        return [...hosted, ...own, ...goal, ...cli].filter((command) => command.name.startsWith(query)).slice(0, 8);
+        return all
+            .filter((command) => command.name.toLowerCase().startsWith(query) && (quotes.length === 0 || command.expand !== undefined || command.skill))
+            .slice(0, 8);
     };
 
     const commands = commandQuery === null ? [] : commandsOf(commandQuery);
@@ -247,9 +304,12 @@ export function usePromptMenus<D extends PromptDraft>({
     });
 
     // Only what is still in the text: a pick a person deleted stays in the draft, and would stay out of the menu for good.
-    const picked = presentReferences(text, [...draft.chats, ...draft.references], referenceChips);
+    const picked = presentReferences(withoutRanges(text, quotes), [...draft.chats, ...draft.references], referenceChips);
     const excluded = ownId === undefined ? picked : [ownId, ...picked];
     const referenceMatches = referenceMenuOpen ? referenceSuggestions(referables, referenceQuery.query, excluded, REFERENCE_RESULTS) : [];
+
+    // The draft keeps every pick, so a skill is one again once the chat goes back to a CLI that runs it.
+    const pickedSkills = runsSkills ? draft.skills : draft.skills.filter((name) => hostSkills.some((skill) => skill.name === name));
 
     // One menu is open at a time, so they share an id.
     const listId = useId();
@@ -262,10 +322,11 @@ export function usePromptMenus<D extends PromptDraft>({
     /* Which picker the caret opens: `@` for a file, `$` for a skill, `#` for a reference, or none. In code a sigil is just text. */
     const trackTriggers = (value: string, selection: TextRange, state: EditorState): void => {
         setCommandsDismissed(false);
+        setAnswerAt(pointAt(state, selection.from)?.answer.from ?? null);
         const empty = selection.from === selection.to;
         const tree = empty ? (ensureSyntaxTree(state, selection.from, 50) ?? syntaxTree(state)) : null;
         const caret = tree !== null && !inCode(tree, value, selection.from) ? selection.from : null;
-        const chips = caret === null ? [] : withNamedChips(value, chipRanges(value, draft.mentions, draft.skills, [], referenceChips));
+        const chips = caret === null ? [] : withNamedChips(value, chipRanges(value, draft.mentions, pickedSkills, [], referenceChips));
         const skill = caret === null ? null : queryOutsideChips(findSkillQuery(value, caret), chips);
         setSkillQuery((current) => (sameQuery(current, skill) ? current : skill));
         const next = caret === null ? null : queryOutsideChips(findMentionQuery(value, caret), chips);
@@ -340,26 +401,61 @@ export function usePromptMenus<D extends PromptDraft>({
         const result = insertReference(text, referenceQuery, item.name);
 
         if (item.read !== undefined) {
+            const { start } = referenceQuery;
+            const token = `#${item.name}`;
+            let reading = true;
+            setText(result.text);
             setReferenceQuery(null);
-            void item.read().then((content) => setText(result.text.replace(`#${item.name}`, content)));
+            requestAnimationFrame(() => reading && inputRef.current?.setCaret(result.caret));
+
+            // The name holds the place of the content, so what is typed meanwhile stays and a box that was sent takes nothing.
+            void item
+                .read()
+                .then((content) => {
+                    reading = false;
+
+                    setDraft((current) => {
+                        const at = current.text.startsWith(token, start) ? start : current.text.indexOf(token);
+
+                        return at === -1 ? current : { ...current, text: current.text.slice(0, at) + content + current.text.slice(at + token.length) };
+                    });
+                })
+                .catch((e: unknown) => notify({ kind: 'error', title: t('attachments.unreadable', { name: item.name }), description: messageOf(e) }));
 
             return;
         }
 
+        const { start } = referenceQuery;
+        const { at } = rewritten(text, [{ from: start, to: start + 1 + referenceQuery.query.length }], () => `#${item.name} `);
+
+        const { tokens } = namesInPlace(
+            {
+                text: result.text,
+                mentions: draft.mentions,
+                skills: pickedSkills,
+                quotes: quotes.map(({ from, to }) => ({ from: at(from), to: at(to) }))
+            },
+            { from: start, to: start + 1 + item.name.length },
+            [{ id: item.id, name: item.name }],
+            referenceChips
+        );
+
+        const name = tokens[0]?.name ?? item.name;
+        const named = insertReference(text, referenceQuery, name);
         const chat = item.kind === 'chat';
 
         const add = (ids: string[]): string[] => (ids.includes(item.id) ? ids : [...ids, item.id]);
 
         setDraft((current) => ({
             ...current,
-            text: result.text,
+            text: named.text,
             chats: chat ? add(current.chats) : current.chats,
             references: chat ? current.references : add(current.references),
-            referenceNames: { ...current.referenceNames, [item.id]: item.name }
+            referenceNames: { ...current.referenceNames, [item.id]: name }
         }));
 
         setReferenceQuery(null);
-        moveCaret(result.caret);
+        moveCaret(named.caret);
     };
 
     const chooseReferenceAt = (index: number): void => {
@@ -375,16 +471,16 @@ export function usePromptMenus<D extends PromptDraft>({
      * dispatches it. The `/` menu lands here too, so both spellings end up on the same path.
      */
     const chooseSkill = (name: string): void => {
-        const result = skillQuery ? insertSkill(text, skillQuery, name) : { text: `$${name} `, caret: name.length + 2 };
+        const result = skillQuery
+            ? insertSkill(text, skillQuery, name)
+            : { text: `${text.slice(0, start)}$${name} ${text.slice(start + typed.length)}`, caret: start + name.length + 2 };
         setText(result.text, draft.mentions, draft.skills.includes(name) ? draft.skills : [...draft.skills, name]);
         setSkillQuery(null);
         moveCaret(result.caret);
     };
 
     /* A clicked command; Tab completes one with a space after it instead. */
-    const pickCommand = (command: ComposerCommand, index: number): void => {
-        setMenuIndex(index);
-
+    const pickCommand = (command: ComposerCommand): void => {
         if (command.expand !== undefined) {
             expandInto(command);
 
@@ -397,6 +493,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name}`);
         inputRef.current?.focus();
     };
@@ -415,6 +512,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name} `);
     };
 
@@ -445,8 +543,11 @@ export function usePromptMenus<D extends PromptDraft>({
         offersViews: offersReferences && !referables.chatsOnly,
         skillNames: [...hostSkills.map((skill) => skill.name), ...skills.map((skill) => skill.name)],
         hostSkills,
+        /* The skills of the draft that run in this chat. */
+        pickedSkills,
         commandQuery,
         commands,
+        typedExpanding,
         commandMenuOpen,
         skillMatches,
         skillMenuOpen,
@@ -454,6 +555,7 @@ export function usePromptMenus<D extends PromptDraft>({
         mentionMenuOpen,
         mentionCount,
         files,
+        searchFailed: cwd !== null && searchFailed,
         modelMatches,
         accountMatches,
         namedLook,
@@ -471,6 +573,7 @@ export function usePromptMenus<D extends PromptDraft>({
         chooseReference,
         chooseReferenceAt,
         chooseSkill,
+        expandInto,
         pickCommand,
         completeCommand,
         moveInMenu

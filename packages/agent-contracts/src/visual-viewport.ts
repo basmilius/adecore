@@ -40,19 +40,17 @@ window.addEventListener('message', function (event) {
 window.addEventListener('resize', function () {
     if (viewport) { apply(viewport.top); }
 });
-function nestedScroll(path, delta, axis) {
+function nestedScroll(path, delta) {
     for (var i = 0; i < path.length; i++) {
         var node = path[i];
         if (node === document.body || node === document.documentElement) { break; }
         if (!node || node.nodeType !== 1) { continue; }
         var css = getComputedStyle(node);
-        var horizontal = axis === 'x';
-        var overflow = horizontal ? css.overflowX : css.overflowY;
-        if (!/^(auto|scroll|overlay)$/.test(overflow)) { continue; }
-        var end = horizontal ? node.scrollWidth - node.clientWidth : node.scrollHeight - node.clientHeight;
+        if (!/^(auto|scroll|overlay)$/.test(css.overflowY)) { continue; }
+        var end = node.scrollHeight - node.clientHeight;
         if (end <= 1) { continue; }
-        var position = horizontal ? node.scrollLeft : node.scrollTop;
-        var overscroll = horizontal ? css.overscrollBehaviorX : css.overscrollBehaviorY;
+        var position = node.scrollTop;
+        var overscroll = css.overscrollBehaviorY;
         if (overscroll === 'contain' || overscroll === 'none' || (delta < 0 ? position > 0 : position < end - 1)) { return true; }
     }
     return false;
@@ -60,7 +58,7 @@ function nestedScroll(path, delta, axis) {
 window.addEventListener('wheel', function (event) {
     if (!viewport || !event.isTrusted || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
     if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) { return; }
-    if (nestedScroll(event.composedPath(), event.deltaY, 'y') || !event.cancelable) { return; }
+    if (nestedScroll(event.composedPath(), event.deltaY) || !event.cancelable) { return; }
     event.preventDefault();
     stopMomentum();
     var unit = event.deltaMode === 2 ? viewport.height : event.deltaMode === 1 ? 16 : 1;
@@ -74,7 +72,7 @@ window.addEventListener('keydown', function (event) {
     var page = Math.max(40, viewport.height * 0.9);
     var delta = event.key === 'ArrowDown' ? 40 : event.key === 'ArrowUp' ? -40 : event.key === 'PageDown' ? page : event.key === 'PageUp' ? -page : event.key === ' ' ? (event.shiftKey ? -page : page) : 0;
     var edge = event.key === 'Home' ? 'start' : event.key === 'End' ? 'end' : null;
-    if ((!delta && !edge) || nestedScroll(event.composedPath(), delta || (edge === 'start' ? -1 : 1), 'y')) { return; }
+    if ((!delta && !edge) || nestedScroll(event.composedPath(), delta || (edge === 'start' ? -1 : 1))) { return; }
     event.preventDefault();
     stopMomentum();
     request(edge ? { edge: edge } : { by: delta });
@@ -93,13 +91,12 @@ window.addEventListener('touchmove', function (event) {
     var horizontal = touch.x - point.clientX;
     if (touch.own === null) {
         if (Math.max(Math.abs(delta), Math.abs(horizontal)) < 4) { return; }
-        touch.own = Math.abs(delta) >= Math.abs(horizontal) && !nestedScroll(touch.path, delta, 'y');
+        touch.own = Math.abs(delta) >= Math.abs(horizontal) && !nestedScroll(touch.path, delta);
     }
     if (!touch.own || !event.cancelable) { return; }
     event.preventDefault();
     var now = performance.now();
     touch.velocity = Math.max(-4, Math.min(4, delta / Math.max(1, now - touch.time)));
-    touch.x = point.clientX;
     touch.y = point.clientY;
     touch.time = now;
     request({ by: delta });

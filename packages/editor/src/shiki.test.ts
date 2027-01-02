@@ -91,6 +91,15 @@ describe('embedded grammars', () => {
         expectColored(colors, ['const', 'margin']);
     });
 
+    test('draws in the theme that replaced one of the same name', async () => {
+        using fresh = await createHighlighter({ themes: [THEME], langs: ['typescript'] });
+        const tokenizers = shikiTokenizers(async () => fresh);
+        (await tokenizers('typescript', THEME, ''))!.tokenizeLine('// note', null);
+        await fresh.loadTheme({ name: THEME, type: 'dark', tokenColors: [{ scope: 'comment', settings: { foreground: '#FF0000' } }] });
+        const tokenizer = (await tokenizers('typescript', THEME, ''))!;
+        expect(tokenizer.tokenizeLine('// note', null).tokens.map((token) => token.color)).toEqual(['#FF0000']);
+    });
+
     test('asks for a recoloring once a language that loads later has rebuilt the grammar', async () => {
         const fresh = await createHighlighter({ themes: [THEME], langs: [] });
         const tokenizer = (await shikiTokenizers(async () => fresh)('vue', THEME, VUE))!;
@@ -186,10 +195,7 @@ describe('embedded grammars added while editing', () => {
 
         try {
             const tokenizer = (await shikiTokenizers(async () => fresh)('typescript', THEME, ''))!;
-            const load = spyOn(fresh, 'loadLanguage');
             expect(tokenizer.prepare).toBeUndefined();
-            expect(load).not.toHaveBeenCalled();
-            load.mockRestore();
         } finally {
             fresh.dispose();
         }

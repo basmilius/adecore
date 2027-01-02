@@ -24,6 +24,7 @@ exports[`the public API . exports these names 1`] = `
 exports[`the public API ./chat exports these names 1`] = `
 [
   "AgentTimeoutError",
+  "ApiLimitError",
   "AttachmentStore",
   "BookmarkStore",
   "COMPACT_ABOVE_BYTES",
@@ -49,6 +50,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "listCodexSessions",
   "nodeSessionFs",
   "parseTitle",
+  "readPartialJsonStrings",
   "readableAssistantText",
   "runningInBackground",
   "searchThreadItems",
@@ -87,12 +89,15 @@ exports[`the public API ./chat exports these names 1`] = `
   "type ForkKept",
   "type InterruptedRun",
   "type LostWork",
+  "type PartialJsonString",
   "type PromptNotes",
   "type ResumeWords",
   "type SessionFs",
   "type SpawnChatProcess",
+  "type StreamedToolInput",
   "type ToolFileEdit",
   "type ToolFileEditPiece",
+  "type ToolInputListener",
   "type TurnInput",
   "type WakeChat",
   "visualFileName",
@@ -213,6 +218,20 @@ exports[`the public API ./host exports these names 1`] = `
 ]
 `;
 
+exports[`the public API ./mcp exports these names 1`] = `
+[
+  "listenForTools",
+  "refusalResult",
+  "servedTool",
+  "toolHandler",
+  "type ServedTool",
+  "type ToolContent",
+  "type ToolHandler",
+  "type ToolListener",
+  "type ToolServerOptions",
+]
+`;
+
 exports[`the public API ./providers exports these names 1`] = `
 [
   "AccountError",
@@ -306,8 +325,11 @@ exports[`the public API ./usage exports these names 1`] = `
   "type LimitsUpdate",
   "type ProbeEnv",
   "type ProbeResult",
+  "type SessionModelUsage",
+  "type SessionUsage",
   "type UsageMonitorOptions",
   "type UsageRootPath",
+  "type UsageSession",
   "usageAccountsOf",
   "usageRoots",
   "usageRootsOf",

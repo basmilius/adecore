@@ -17,7 +17,10 @@ import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageCo
 export type UsageCurrency = 'USD' | 'EUR';
 
 export type UsagePeriod = 'today' | '7d' | '30d' | '90d';
-export type UsageMetric = 'cost' | 'tokens';
+export type UsageMetric = 'cost' | 'tokens' | 'sessions' | 'output' | 'savings';
+
+/* In the order the page lists them. */
+export const USAGE_METRICS: readonly UsageMetric[] = ['cost', 'tokens', 'sessions', 'output', 'savings'];
 
 /* Only the id and the length. A store has no words, so the page names a period in its own language. */
 export const USAGE_PERIODS: readonly { id: UsagePeriod; days: number }[] = [
@@ -55,7 +58,7 @@ function parsePreferences(raw: string | null): Preferences {
 
         return {
             period: USAGE_PERIODS.some((period) => period.id === stored.period) ? stored.period! : DEFAULTS.period,
-            metric: stored.metric === 'tokens' || stored.metric === 'cost' ? stored.metric : DEFAULTS.metric,
+            metric: USAGE_METRICS.find((metric) => metric === stored.metric) ?? DEFAULTS.metric,
             currency: stored.currency === 'EUR' ? 'EUR' : DEFAULTS.currency,
             rate: UsageRateSchema.safeParse(stored.rate).data ?? DEFAULTS.rate
         };
@@ -98,6 +101,24 @@ export function summaryPayload(period: UsagePeriod, account: string | null, now 
     return account === null ? windowFor(period, now) : { ...windowFor(period, now), accounts: [account] };
 }
 
+/*
+ * The same question about the days right before, for a page to compare with. Null for today, where it
+ * would hold a day that is still going against a whole one.
+ */
+export function previousPayload(payload: UsageSummaryPayload): UsageSummaryPayload | null {
+    if (payload.resolution === 'hour') {
+        return null;
+    }
+
+    const from = new Date(`${payload.from}T00:00:00`);
+    const to = new Date(`${payload.to}T00:00:00`);
+    // Rounded, since a period with a change of the clock is an hour longer or shorter.
+    const days = Math.round((to.getTime() - from.getTime()) / 86_400_000) + 1;
+    const dayBefore = (date: Date, count: number): string => dayOf(new Date(date.getFullYear(), date.getMonth(), date.getDate() - count));
+
+    return { ...payload, from: dayBefore(from, days), to: dayBefore(from, 1) };
+}
+
 /* What was asked, so an answer to the question before this one is never drawn over a newer one. */
 export function askedKey(payload: UsageSummaryPayload): string {
     return `${payload.from}\0${payload.to}\0${payload.resolution}\0${payload.timeZone}\0${payload.accounts?.join(',') ?? ''}`;
@@ -112,6 +133,10 @@ interface UsageRow {
     /* The last request failed; the summary before it stays on screen under a red line. */
     failed: boolean;
     limits: UsageLimitsSnapshot | null;
+    /* The host did not answer the last read of its limits. */
+    limitsFailed: boolean;
+    /* The `limitsTurn` of the last read of the limits that settled, failed or not. */
+    limitsTurn: number;
 }
 
 /* A row of a provider a newer host reads is left off: this version has no name, color or price basis for it. */
@@ -127,14 +152,16 @@ function knownKind<Row extends { kind: string }>(row: Row): row is Row & { kind:
     return isUsageProvider(row.kind);
 }
 
-function knownSummary(summary: Tolerant<UsageSummaryResult>): UsageSummaryResult {
-    const { accounts, ...rest } = summary;
+export function knownSummary(summary: Tolerant<UsageSummaryResult>): UsageSummaryResult {
+    const { accounts, providers, ...rest } = summary;
 
     return {
         ...rest,
         buckets: summary.buckets.filter(knownProvider),
         models: summary.models.filter(knownProvider),
+        projects: summary.projects.map(({ models, ...project }) => ({ ...project, ...(models === undefined ? {} : { models: models.filter(knownProvider) }) })),
         roots: summary.roots.filter(knownProvider),
+        ...(providers === undefined ? {} : { providers: providers.filter(knownProvider) }),
         ...(accounts === undefined ? {} : { accounts: accounts.filter(knownKind) })
     };
 }
@@ -143,8 +170,15 @@ function knownLimits(limits: Tolerant<UsageLimitsSnapshot>): UsageLimitsSnapshot
     return { providers: limits.providers.filter(knownKind) };
 }
 
+let turns = 0;
+
+/* The place of a request for limits among everything that brings them, taken as it is sent. */
+export function limitsTurn(): number {
+    return ++turns;
+}
+
 /* One object for a host nothing was read from yet, so a selector gets a stable snapshot. */
-const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null };
+const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null, limitsFailed: false, limitsTurn: 0 };
 
 interface UsageStore extends Preferences {
     byScope: Record<string, UsageRow>;
@@ -160,9 +194,32 @@ interface UsageStore extends Preferences {
     setLoading(scopeId: string, loading: boolean): void;
     receive(scopeId: string, asked: string, summary: Tolerant<UsageSummaryResult>): void;
     fail(scopeId: string): void;
-    setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>): void;
+    /*
+     * `turn` is that of the request this settles; without one it is what the host says now. Only the order of
+     * asking counts, so the outcome of a request from before the last settled one is dropped.
+     */
+    setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>, turn?: number): void;
+    /* The same for a request that failed. With `marked` off the limits still read as current. */
+    failLimits(scopeId: string, turn?: number, marked?: boolean): void;
     /* A host that is forgotten takes its numbers with it; the three preferences are the viewer's and stay. */
     forget(scopeId: string): void;
+}
+
+const lifetimes = new Map<string, AbortController>();
+
+/*
+ * Runs from the first ask until the host is forgotten, which aborts it. A host that comes back under the same id has a new
+ * one, so whoever asked a host something takes this along and drops an answer that comes in after it aborted.
+ */
+export function usageLifetime(scopeId: string): AbortSignal {
+    let lifetime = lifetimes.get(scopeId);
+
+    if (lifetime === undefined) {
+        lifetime = new AbortController();
+        lifetimes.set(scopeId, lifetime);
+    }
+
+    return lifetime.signal;
 }
 
 /* Reads the period, metric and currency again, once another window of the same origin wrote them. */
@@ -179,6 +236,12 @@ export const useUsageStore = createChatStore<UsageStore>(
 
         const patchRow = (scopeId: string, change: Partial<UsageRow>): void => {
             set({ byScope: { ...get().byScope, [scopeId]: { ...(get().byScope[scopeId] ?? EMPTY), ...change } } });
+        };
+
+        const settleLimits = (scopeId: string, turn: number, change: Partial<UsageRow>): void => {
+            if (turn >= (get().byScope[scopeId] ?? EMPTY).limitsTurn) {
+                patchRow(scopeId, { ...change, limitsTurn: turn });
+            }
         };
 
         return {
@@ -212,10 +275,15 @@ export const useUsageStore = createChatStore<UsageStore>(
             fail(scopeId) {
                 patchRow(scopeId, { loading: false, failed: true });
             },
-            setLimits(scopeId, limits) {
-                patchRow(scopeId, { limits: knownLimits(limits) });
+            setLimits(scopeId, read, turn = limitsTurn()) {
+                settleLimits(scopeId, turn, { limits: knownLimits(read), limitsFailed: false });
+            },
+            failLimits(scopeId, turn = limitsTurn(), marked = true) {
+                settleLimits(scopeId, turn, marked ? { limitsFailed: true } : {});
             },
             forget(scopeId) {
+                lifetimes.get(scopeId)?.abort();
+                lifetimes.delete(scopeId);
                 const { [scopeId]: _gone, ...rest } = get().byScope;
                 set({ byScope: rest });
             }

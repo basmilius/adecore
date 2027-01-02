@@ -46,7 +46,7 @@
             <tr>
                 <th>Token</th>
                 <th>Value</th>
-                <th v-if="group !== 'spacing'">Sample</th>
+                <th v-if="sampled">Sample</th>
             </tr>
         </thead>
         <tbody>
@@ -60,7 +60,7 @@
                         <code>{{ token.lineHeight }}</code>
                     </div>
                 </td>
-                <td v-if="group !== 'spacing'">
+                <td v-if="sampled">
                     <span
                         v-if="group === 'radius'"
                         class="token-radius"
@@ -91,6 +91,7 @@
 
     const tokens = computed(() => data.tokens.filter(token => token.group === group));
     const scale = computed(() => data.scale.filter(token => token.group === group));
+    const sampled = computed(() => group !== 'spacing' && group !== 'other');
 
     function valueIn(token: ThemeToken, theme: Theme): string {
         return theme === 'dark' && token.dark !== null ? token.dark : token.light;

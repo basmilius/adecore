@@ -18,7 +18,13 @@ describe('the tool catalog', () => {
         expect(i18next.exists('agent-chat:group.tools.NotebookRead', { count: 2 })).toBe(false);
     });
 
-    test('reads a line out of the calls that used to fall back to the first string of their input', () => {
+    test('has the word every row opens with', () => {
+        for (const { word } of Object.values(TOOL_CATALOG)) {
+            expect(i18next.exists(`agent-chat:work.tools.${word}`), word).toBe(true);
+        }
+    });
+
+    test('reads the line of a call out of the keys its entry names', () => {
         expect(toolSummary('ApplyPatch', { summary: 'a.ts, b.ts', changes: [] })).toBe('a.ts, b.ts');
         expect(toolSummary('TodoWrite', { todos: [{ content: 'write the thing' }] })).toBe('');
         expect(toolSummary('Bash', { description: 'run the tests', command: 'bun test' })).toBe('run the tests');

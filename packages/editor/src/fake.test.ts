@@ -4,48 +4,45 @@ import { FakeEditorEngine } from './fake.ts';
 const element = {} as HTMLElement;
 
 describe('FakeEditorEngine', () => {
-    test('mounts an editor with the options it was given', () => {
-        const engine = new FakeEditorEngine();
+    test('draws nothing of the structure of a fragment until a setter turns it on', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', partial: true });
+        expect([editor.guides, editor.stickyScroll, editor.foldOutline, editor.blocks]).toEqual([false, false, 'off', []]);
+        editor.setGuides(true);
+        expect(editor.guides).toBe(true);
+    });
 
-        const editor = engine.mount(element, {
-            text: 'a\nb',
-            language: 'typescript',
-            path: '/repo/src/a.tsx',
-            theme: 'dark',
-            line: 2,
-            column: 3,
-            scrollTop: 40
+    test('keeps the smart keys a later call leaves out', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', smartKeys: { autoPairQuotes: false } });
+        editor.setSmartKeys({ camelHumps: true });
+        expect(editor.smartKeys).toEqual({ autoPairQuotes: false, camelHumps: true });
+    });
+
+    test('reaches no listener once disposed', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: 'a', theme: 'light' });
+        const heard: string[] = [];
+        const position = { line: 0, character: 0 };
+
+        editor.onClick(() => {
+            heard.push('click');
+
+            return true;
         });
 
-        expect(engine.last).toBe(editor);
-        expect(editor.getText()).toBe('a\nb');
-        expect(editor.language).toBe('typescript');
-        expect(editor.path).toBe('/repo/src/a.tsx');
-        expect(editor.theme).toBe('dark');
-        expect(editor.revealedLine).toBe(2);
-        expect(editor.column).toBe(3);
-        expect(editor.scrollTop).toBe(40);
-        expect(editor.readOnly).toBe(false);
-        expect(editor.wrap).toBe(false);
-    });
+        editor.onContextMenu(() => heard.push('menu'));
+        editor.onChangeMarkHover(() => heard.push('change'));
+        editor.onGutterAction(() => heard.push('action'));
+        editor.onGutterMarker(() => heard.push('marker'));
+        editor.onFontSizeChange(() => heard.push('size'));
+        editor.setGutterAction({ line: 0, label: 'Show' });
+        editor.dispose();
 
-    test('returns the content height supplied by a test', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light' });
-        editor.contentHeight = 280;
-        expect(editor.getContentHeight()).toBe(280);
-    });
-
-    test('follows the sticky scroll it is set to', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', stickyScroll: false });
-        expect(editor.stickyScroll).toBe(true);
-        editor.setStickyScroll(false);
-        expect(editor.stickyScroll).toBe(false);
-    });
-
-    test('follows the wrap it is set to', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', wrap: true });
-        editor.setWrap(false);
-        expect(editor.wrap).toBe(false);
+        expect(editor.click({ position, mod: false, alt: false, shift: false })).toBe(false);
+        editor.openContextMenu({ position, x: 0, y: 0, inSelection: false });
+        editor.hoverChangeMark(null);
+        editor.pressGutterAction();
+        editor.pressGutterMarker('a');
+        editor.zoomTo(14);
+        expect(heard).toEqual([]);
     });
 
     test('reports a typed change and never one set from outside', () => {
@@ -158,20 +155,5 @@ describe('FakeEditor.setGhostText', () => {
         editor.dispose();
 
         expect(events).toEqual(['mount one', 'dispose one', 'mount two', 'dispose two', 'mount three', 'dispose three']);
-    });
-});
-
-describe('FakeEditor.setWordSources', () => {
-    test('holds the source until it is taken away', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: 'a', theme: 'light' });
-        const source = () => ['abc'];
-
-        editor.setWordSources(source);
-
-        expect(editor.wordSources).toBe(source);
-
-        editor.setWordSources(null);
-
-        expect(editor.wordSources).toBeNull();
     });
 });

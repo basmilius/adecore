@@ -162,6 +162,15 @@ describe('liveWorkflowPhase', () => {
 });
 
 describe('workflowDescription', () => {
+    test('decodes the escapes of the literal and reads past its comments', () => {
+        const described = (literal: string) => workflowDescription({ script: `export const meta = { ${literal} }` });
+
+        expect(described(String.raw`description: 'Don\u2019t stop\nnow \x41\u{1F680}'`)).toBe('Don\u2019t stop\nnow A\u{1F680}');
+        expect(described(String.raw`description: 'past \u{110000}'`)).toBe('past u{110000}');
+        expect(described("// the reader's pass }\n description: 'Read'")).toBe('Read');
+        expect(described("/* it's */ url: 'https://example.com', description: 'Read // all'")).toBe('Read // all');
+    });
+
     test('reads the description out of the meta literal, quotes and escapes included', () => {
         const script =
             "export const meta = {\n    name: 'build',\n    description: 'Build the \\'home\\' layer',\n    phases: [{ title: 'Map' }]\n}\nconst description = 'not this'";

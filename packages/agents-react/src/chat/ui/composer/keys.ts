@@ -12,7 +12,7 @@ interface EnterKeys {
     alt?: boolean;
 }
 
-export interface ListItem {
+interface ListItem {
     /* The indentation, the marker and the space after it, a task's box included. */
     prefix: string;
     /* The prefix the next item starts with: the next number, and an unchecked box for a task. */
@@ -172,6 +172,8 @@ interface RecallContext {
     text: string;
     from: number;
     to: number;
+    /* Where the caret first can stand; past 0 when the text opens with a quote. */
+    start?: number;
     /* A prompt taken back from the thread sits in the box and nobody has edited it. */
     recalled: boolean;
 }
@@ -181,8 +183,8 @@ interface RecallContext {
  * Only an empty box or an unedited recall walks, so an arrow in a prompt being written never
  * throws it away.
  */
-export function recallDirection({ key, text, from, to, recalled }: RecallContext): -1 | 1 | null {
-    if (key === 'ArrowUp' && (text === '' || (recalled && from === 0))) {
+export function recallDirection({ key, text, from, to, start = 0, recalled }: RecallContext): -1 | 1 | null {
+    if (key === 'ArrowUp' && (text === '' || (recalled && from <= start))) {
         return -1;
     }
 

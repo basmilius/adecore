@@ -1,9 +1,10 @@
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { WindowControlsOffsetContext } from '../window-controls.ts';
 import { RAIL_WIDTH, RailPlacementContext, TopRowSlotContext, WorkspaceContext, type WorkspaceLayout, type WorkspaceRailPlacement } from './context.ts';
 import type { SplitCorners, SplitEdges } from './geometry.ts';
+import { hasNode } from './has-node.ts';
 
 /** What stands along each edge of a `Workspace`. A rail left out is not there. */
 export interface WorkspaceRails {
@@ -35,6 +36,21 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
     /** With `rails`, the sidebar can stand outside the sheet, between the left rail and the sheet. */
     sidebarPlacement?: 'inside' | 'outside';
 
+    /**
+     * With `rails`, a soft light in this CSS color in the well, behind the start of the title bar. Another color fades
+     * in; `null` fades the light out, which leaving the prop out does not.
+     */
+    glow?: string | null;
+
+    /** How strong the glow is, from 0 to 1. Half by default; another strength fades in. */
+    glowStrength?: number;
+
+    /**
+     * How far the grain of the glow reaches: only the light, the default, or the whole well, in the glow's color near
+     * the light and neutral past it. Over the whole well the side panel lets it through as well.
+     */
+    glowGrain?: 'glow' | 'workspace';
+
     /** Auto-sized regions keep their own width, separators and opening animation. */
     sidebarWidth?: number | 'auto';
 
@@ -45,8 +61,55 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
 
 const SHEET_RADIUS = 12;
 
-function isPresent(node: ReactNode): boolean {
-    return node !== undefined && node !== null && node !== false;
+type Corner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
+
+interface WorkspaceGlowProps {
+    color: string | null;
+    strength: number;
+    grain: 'glow' | 'workspace';
+}
+
+interface WorkspaceLight {
+    id: number;
+    color: string;
+}
+
+/* The light that is there and the ones still fading out. A light whose fade never ran leaves no event, so the count is capped. */
+const MAX_LIGHTS = 3;
+
+function WorkspaceGlow({ color, strength, grain }: WorkspaceGlowProps) {
+    const [lights, setLights] = useState<readonly WorkspaceLight[]>(() => (color === null ? [] : [{ id: 0, color }]));
+    const current = lights.at(-1);
+
+    // Without a color the last light stays, since the whole glow fades out around it.
+    if (color !== null && color !== current?.color) {
+        setLights([...lights, { id: (current?.id ?? 0) + 1, color }].slice(-MAX_LIGHTS));
+    }
+
+    return (
+        <span
+            aria-hidden
+            className="ade-workspace-glow"
+            data-off={color === null || undefined}
+            data-grain={grain}
+            style={{ '--workspace-glow': color ?? undefined, '--workspace-glow-strength': strength } as CSSProperties}
+        >
+            {lights.map((light) => (
+                <span
+                    key={light.id}
+                    className="ade-workspace-light"
+                    data-later={light.id > 0 || undefined}
+                    data-leaving={light !== current || undefined}
+                    style={{ '--workspace-glow': light.color } as CSSProperties}
+                    onTransitionEnd={(event) => {
+                        if (light !== current && event.propertyName === 'opacity') {
+                            setLights((held) => held.filter((other) => other.id !== light.id));
+                        }
+                    }}
+                />
+            ))}
+        </span>
+    );
 }
 
 function ignore() {
@@ -62,6 +125,9 @@ export function Workspace({
     rails,
     rail,
     sidebarPlacement = 'inside',
+    glow,
+    glowStrength = 0.5,
+    glowGrain = 'glow',
     sidebarWidth = 248,
     sidePanelWidth = 320,
     sidebarOpen,
@@ -74,17 +140,19 @@ export function Workspace({
     ...props
 }: WorkspaceProps) {
     const framed = rails !== undefined;
-    const hasTop = framed && isPresent(rails.top);
-    const hasLeft = framed && isPresent(rails.left);
-    const hasRight = framed && isPresent(rails.right);
-    const hasBottom = framed && isPresent(rails.bottom);
-    const hasSidebar = isPresent(sidebar);
-    const hasPanel = isPresent(sidePanel);
-    const hasRail = !framed && isPresent(rail);
+    const hasTop = framed && hasNode(rails.top);
+    const hasLeft = framed && hasNode(rails.left);
+    const hasRight = framed && hasNode(rails.right);
+    const hasBottom = framed && hasNode(rails.bottom);
+    const hasSidebar = hasNode(sidebar);
+    const hasPanel = hasNode(sidePanel);
+    const hasRail = !framed && hasNode(rail);
+    const glowing = framed && glow !== undefined;
+    const grained = glowing && glowGrain === 'workspace';
     const outside = framed && sidebarPlacement === 'outside';
     const leftOpen = hasSidebar && (sidebarOpen ?? true);
     const rightOpen = hasPanel && (sidePanelOpen ?? true);
-    const hasToolbar = isPresent(toolbar);
+    const hasToolbar = hasNode(toolbar);
     const [topRowSlot, setTopRowSlot] = useState<HTMLElement | null>(null);
 
     const sidebarElement = hasSidebar && (
@@ -152,8 +220,16 @@ export function Workspace({
             bottomLeft: rounded.bottomLeft && left
         };
 
+        const roundCorners: Corner[] = [
+            ...(rounded.topLeft ? (['top-left'] as const) : []),
+            ...(rounded.topRight ? (['top-right'] as const) : []),
+            ...(rounded.bottomRight ? (['bottom-right'] as const) : []),
+            ...(rounded.bottomLeft ? (['bottom-left'] as const) : [])
+        ];
+
         body = (
             <>
+                {glowing && <WorkspaceGlow color={glow} strength={glowStrength} grain={glowGrain} />}
                 {hasTop && <TopRowSlotContext value={{ slot: topRowSlot, register: setTopRowSlot }}>{edge('top', rails.top)}</TopRowSlotContext>}
                 {hasLeft && edge('left', rails.left)}
                 <WindowControlsOffsetContext value={controlsOffset}>
@@ -163,6 +239,12 @@ export function Workspace({
                 {panelElement}
                 {hasRight && edge('right', rails.right)}
                 {hasBottom && edge('bottom', rails.bottom)}
+                {glowing &&
+                    roundCorners.map((corner) => (
+                        <span key={corner} aria-hidden className="ade-workspace-corner" data-corner={corner}>
+                            <WorkspaceGlow color={glow} strength={glowStrength} grain={glowGrain} />
+                        </span>
+                    ))}
             </>
         );
     } else {
@@ -182,9 +264,11 @@ export function Workspace({
         props: {
             ...props,
             className: clsx('ade-workspace', className),
-            style,
+            style: grained ? ({ '--workspace-glow-strength': glow === null ? 0 : glowStrength, ...style } as CSSProperties) : style,
             'data-layout': layout,
             'data-rails': framed || undefined,
+            'data-glow': glowing || undefined,
+            'data-glow-grain': glowing ? glowGrain : undefined,
             'data-toolbar': hasToolbar || undefined,
             'data-sidebar': leftOpen || undefined,
             'data-sidebar-placement': framed ? sidebarPlacement : undefined,

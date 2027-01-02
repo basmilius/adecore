@@ -21,6 +21,10 @@ function transportActions(transport: ChatTransport): ChatActions {
             }
         },
         editQueued: async (chatId, messageId, edit) => (await transport.request('chat.editQueued', { chatId, messageId, ...edit })).message,
+        moveQueued: async (chatId, messageId, after) => (await transport.request('chat.moveQueued', { chatId, messageId, after })).moved,
+        stopQueue: async (chatId, stops) => {
+            await transport.request('chat.stopQueue', { chatId, stops });
+        },
         sendNow: async (chatId, messageId) => {
             await transport.request('chat.sendNow', { chatId, messageId });
         },

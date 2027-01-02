@@ -1,5 +1,5 @@
 import type { ChatBookmark } from '@adecore/agent-contracts';
-import { ContextMenu, EmptyState, ErrorBoundary, Icon, ScrollArea, SectionLabel } from '@adecore/ui';
+import { ContextMenu, EmptyState, ErrorBoundary, Icon, messageOf, ScrollArea, SectionLabel } from '@adecore/ui';
 import { useFormatLocale } from '@adecore/ui/format';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
@@ -27,12 +27,15 @@ import { useChatRow, useChats } from '../../state/chats';
 import { providersOf } from '../../state/providers';
 import { useForkedTurns } from '../forks';
 import { bookmarkRows } from '../logic/bookmarks';
+import { rowBetween } from '../logic/card-rows';
 import { forkRefusal } from '../logic/fork';
+import { limitRowsOf } from '../logic/limit-run';
 import {
     SCRUBBER_MIN_TICKS,
     STRIP_INSET_PX,
     STRIP_WIDTH_PX,
     messagesInView,
+    rowOfTick,
     stepMessage,
     threadPaddingLeft,
     STRIP_CLEARANCE_PX,
@@ -41,11 +44,13 @@ import {
     ticksWithHits,
     EARLIER_ROW
 } from '../logic/scrubber';
+import { steeredRows } from '../logic/steered-messages';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, createTimelineDeriver, findSubagentBranch } from '../logic/timeline';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself, taskCallsOf } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
+    revealRow,
     revealUiReplyBlock,
     uiReplyJump,
     withCurrentText,
@@ -61,9 +66,12 @@ import {
     registerMessageStepper,
     registerTimeline,
     registerTurnJumper,
+    noteReadBack,
+    scrollGeometryOf,
     setTimelineAtEnd,
     wantsEarlier,
     type ItemJumpOptions,
+    type ScrollGeometry,
     type ReadingAnchor,
     type TurnTarget
 } from '../timeline-scroll';
@@ -78,14 +86,15 @@ import { QuoteButton } from './QuoteButton';
 import { ReferenceLookupContext } from './reference-lookup';
 import { UiReplyNavigationContext } from './reply-context';
 import { ReplyHeader } from './rows/MessageRows';
-import { FOLLOW_THRESHOLD_PX, replyHeader } from './rows/row-rhythm';
+import { FOLLOW_THRESHOLD_PX, replyGoesOn, replyHeader } from './rows/row-rhythm';
 import { RowContainer } from './rows/RowContainer';
 import { Row, type RowProps } from './rows/Rows';
+import { SteeredMessageState } from './rows/SteeredMessageState';
 import { Scrubber, type CardChat } from './Scrubber';
 import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
-import { useTimelineVirtualizer } from './timeline-virtualizer';
+import { standAtEnd, useTimelineVirtualizer } from './timeline-virtualizer';
 import { TimelineMenuPopup } from './TimelineMenu';
-import { useToggleSet } from './useToggleSet';
+import { useOpenCalls, useToggleSet } from './useToggleSet';
 import { VisualDialogs } from './VisualDialogs';
 import { WelcomeGreeting } from './Welcome';
 
@@ -106,6 +115,11 @@ function scrollByWheel(scroller: HTMLElement, deltaMode: number, deltaX: number,
 function showRowAtTop(virtualizer: Virtualizer<HTMLDivElement, Element>, followRef: RefObject<boolean>, index: number): void {
     followRef.current = false;
     virtualizer.scrollToIndex(index, { align: 'start' });
+}
+
+/* How tall the composer's text grows before it scrolls: 40% of the thread, for every message, but never too small to write in nor most of a tall one. */
+function composerMaxHeight(frameHeight: number): number {
+    return Math.round(Math.min(320, Math.max(200, frameHeight * 0.4)));
 }
 
 /* What of the composer's height covers the thread: all of it while it fits, none in a welcome or once it fills the frame. */
@@ -170,7 +184,19 @@ function EmptyThread({ chatId }: { chatId: string }) {
  * A row of the thread behind the chapter line of its bookmark. A message, the only row that takes a
  * bookmark, gets its actions under it; every other row carries a bookmark only for a reply it folds.
  */
-function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; chatId: string; bookmark: ChatBookmark | null; children: ReactNode }) {
+function MarkableRow({
+    row,
+    chatId,
+    bookmark,
+    goesOn,
+    children
+}: {
+    row: TimelineRow;
+    chatId: string;
+    bookmark: ChatBookmark | null;
+    goesOn: boolean;
+    children: ReactNode;
+}) {
     if (row.kind !== 'user' && row.kind !== 'assistant') {
         return (
             <>
@@ -183,9 +209,13 @@ function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; ch
     return (
         <>
             <BookmarkMarker chatId={chatId} itemId={row.id} bookmark={bookmark} />
-            <div className="group/message">
+            <div className="group/message relative">
                 {children}
-                <MessageActions chatId={chatId} row={row} />
+                {row.kind === 'user' && row.delivery !== undefined ? (
+                    <SteeredMessageState chatId={chatId} delivery={row.delivery} />
+                ) : (
+                    <MessageActions chatId={chatId} row={row} floating={goesOn} />
+                )}
             </div>
         </>
     );
@@ -193,6 +223,7 @@ function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; ch
 
 interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
     previous: TimelineRow | null;
+    next: TimelineRow | null;
     index: number;
     top: number;
     measure: (element: HTMLDivElement | null) => void;
@@ -202,8 +233,9 @@ interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
 }
 
 /* Memoized with stable props, so a streamed word or a scroll draws only the rows it changed. */
-const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
-    const header = replyHeader(row, previous);
+const ThreadRow = memo(function ThreadRow({ row, previous, next, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
+    const hostSpeaks = useChatHost().saidBy !== undefined;
+    const header = replyHeader(row, previous, hostSpeaks);
 
     return (
         <RowContainer row={row} previous={previous} index={index} top={top} ref={measure}>
@@ -213,7 +245,7 @@ const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, 
                     <ReplyHeader chatId={chatId} at={header.at} />
                 </div>
             )}
-            <MarkableRow row={row} chatId={chatId} bookmark={bookmark}>
+            <MarkableRow row={row} chatId={chatId} bookmark={bookmark} goesOn={replyGoesOn(row, next, hostSpeaks)}>
                 <Row row={row} chatId={chatId} {...actions} />
             </MarkableRow>
         </RowContainer>
@@ -300,9 +332,11 @@ export function Timeline({
     }, []);
 
     const groups = useToggleSet(stopFollowing);
+    const { add: addGroup, remove: removeGroup } = groups;
+    const calls = useOpenCalls(addGroup);
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
-    const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });
+    const scrollGeometry = useRef<ScrollGeometry>({ top: 0, height: 0, viewport: 0, width: 0 });
     const [target, setTarget] = useState<TimelineTarget>(EMPTY_TARGET);
     const { trail, show } = useSubagentTrail(chatId);
     const frameRef = useRef<HTMLDivElement>(null);
@@ -313,27 +347,45 @@ export function Timeline({
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const loadingEarlierRef = useRef(false);
     const askedCursorRef = useRef<string | null>(null);
+    const turnedAwayRef = useRef(false);
+    const pageFailedRef = useRef<(failedChat: string, error: unknown) => void>(() => undefined);
     const anchorRef = useRef<ReadingAnchor | null>(null);
     const headRef = useRef<string | undefined>(undefined);
 
     const loadEarlier = useCallback(() => {
-        if (cursor === null || loadingEarlierRef.current) {
+        if (cursor === null) {
+            return;
+        }
+
+        if (loadingEarlierRef.current) {
+            turnedAwayRef.current = cursor !== askedCursorRef.current;
+
             return;
         }
 
         askedCursorRef.current = cursor;
+        turnedAwayRef.current = false;
         loadingEarlierRef.current = true;
         setLoadingEarlier(true);
 
         // A page that failed is asked for again on the next scroll; the thread keeps what it has.
         void scope.chats
             .loadEarlier(chatId, cursor)
-            .catch(() => undefined)
+            .catch((error: unknown) => pageFailedRef.current(chatId, error))
             .finally(() => {
                 loadingEarlierRef.current = false;
                 setLoadingEarlier(false);
             });
     }, [scope, chatId, cursor]);
+
+    // A page's rows can commit while its request still counts as running, and whoever wants the page before it, a find or
+    // a jump, is turned away then. Only a cursor that was not asked for yet counts, so a page that failed never loops.
+    useEffect(() => {
+        if (!loadingEarlier && turnedAwayRef.current) {
+            turnedAwayRef.current = false;
+            loadEarlier();
+        }
+    }, [loadingEarlier, loadEarlier]);
 
     const hideTools = useHostHidesToolCalls(scopeId, chatId);
     const [deriveRows] = useState(createTimelineDeriver);
@@ -349,6 +401,7 @@ export function Timeline({
             order.map((id) => items[id]!),
             {
                 expandedGroups: groups.ids,
+                openCalls: calls.ids,
                 expandedTurns: turns.ids,
                 expandedSubagents: subagents.ids,
                 activeTurnId,
@@ -365,6 +418,7 @@ export function Timeline({
         order,
         items,
         groups.ids,
+        calls.ids,
         turns.ids,
         subagents.ids,
         activeTurnId,
@@ -384,7 +438,11 @@ export function Timeline({
         () => keepTimedRows(timedRowsOf(cards, drawsVisuals ? (visuals ?? []) : null, heldFrom)),
         [keepTimedRows, cards, drawsVisuals, visuals, heldFrom]
     );
-    const rows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
+    const heldRows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
+    const queue = useChatRow(chatId, (row) => row?.info.queue);
+    const steered = useMemo(() => steeredRows(queue, items), [queue, items]);
+    const rows = useMemo(() => (steered.length === 0 ? heldRows : [...heldRows, ...steered]), [heldRows, steered]);
+    const latestCard = useMemo(() => latestCardOf(rows), [rows]);
 
     const welcomes = useHostWelcome(chatId);
 
@@ -392,37 +450,32 @@ export function Timeline({
     const empty = rows.length === 0;
     // A chat that took a turn before is one whose thread has not come in yet, not one to greet.
     const welcome = !loadingHistory && welcomes && empty && !hasTurns && activeTurnId === null;
-    const marks = useMemo(() => bookmarkRows(rows, bookmarks ?? [], items ?? {}), [rows, bookmarks, items]);
-    const ticks = useMemo(() => ticksOf(rows, marks, outlineBefore, bookmarks), [rows, marks, outlineBefore, bookmarks]);
+    const marks = useMemo(() => bookmarkRows(heldRows, bookmarks ?? [], items ?? {}), [heldRows, bookmarks, items]);
+    // Without the messages at the end the agent does not have yet, which no bookmark or jump can name.
+    const ticks = useMemo(() => ticksOf(heldRows, marks, outlineBefore, bookmarks), [heldRows, marks, outlineBefore, bookmarks]);
     // A message a jump is on its way to; it may first have to open the turn its reply folded into.
     const [seeking, setSeeking] = useState<{ itemId: string; block?: UiReplyTarget; key: string; options?: ItemJumpOptions } | null>(null);
-    const [landing, setLanding] = useState<{ target: UiReplyTarget; key: string } | null>(null);
+    const [landing, setLanding] = useState<{ target: UiReplyTarget | { rowId: string }; key: string } | null>(null);
     // A turn a jump is on its way to, which waits for the page its messages are on to come in.
     const [revealing, setRevealing] = useState<{ turnId: string; target: TurnTarget } | null>(null);
     const flash = useTimelineFlash((s) => s.target);
 
-    const revealBlock = useCallback(
-        (block: UiReplyTarget) => {
-            setLanding(null);
-            setSeeking({ itemId: block.itemId, block, key: keyOf(chatId) });
-        },
-        [keyOf, chatId]
-    );
+    const revealBlock = (block: UiReplyTarget): void => {
+        setLanding(null);
+        setSeeking({ itemId: block.itemId, block, key: keyOf(chatId) });
+    };
 
-    const uiNavigation = useMemo(
-        () => ({
-            chatId,
-            reveal: revealBlock,
-            flash: flash?.key === keyOf(chatId) && flash.block ? { itemId: flash.rowId, ...flash.block, nonce: flash.nonce } : null
-        }),
-        [revealBlock, flash, keyOf, chatId]
-    );
+    const uiNavigation = {
+        chatId,
+        reveal: revealBlock,
+        flash: flash?.key === keyOf(chatId) && flash.block ? { itemId: flash.rowId, ...flash.block, nonce: flash.nonce } : null
+    };
 
     // Whether the thread's text clears the strip depends on the width of the view, which only the thread's own frame tells.
     useLayoutEffect(() => {
         const element = frameRef.current;
 
-        if (element === null || typeof ResizeObserver === 'undefined') {
+        if (element === null) {
             return;
         }
 
@@ -440,6 +493,17 @@ export function Timeline({
         measure();
 
         return () => observer.disconnect();
+    }, []);
+
+    const pinToEnd = useCallback((): void => {
+        const element = scrollRef.current;
+
+        if (!followRef.current || element === null) {
+            return;
+        }
+
+        element.scrollTop = element.scrollHeight;
+        scrollGeometry.current = scrollGeometryOf(element);
     }, []);
 
     const coverRef = useRef({ frameHeight: frame.height, welcome });
@@ -460,15 +524,10 @@ export function Timeline({
         const measure = () => {
             const height = element.offsetHeight;
             const spacer = spacerRef.current;
-            const scroller = scrollRef.current;
 
-            if (spacer !== null && scroller !== null) {
+            if (spacer !== null) {
                 spacer.style.height = `${coveredBy(height, coverRef.current.frameHeight, coverRef.current.welcome)}px`;
-
-                if (followRef.current) {
-                    scroller.scrollTop = scroller.scrollHeight;
-                    scrollGeometry.current = { top: scroller.scrollTop, height: scroller.scrollHeight, viewport: scroller.clientHeight };
-                }
+                pinToEnd();
             }
 
             setComposerHeight(height);
@@ -479,7 +538,7 @@ export function Timeline({
         measure();
 
         return () => observer.disconnect();
-    }, []);
+    }, [pinToEnd]);
 
     // A composer that would leave too little of the thread covers the frame and scrolls by itself.
     const coveredHeight = coveredBy(composerHeight, frame.height, welcome);
@@ -516,13 +575,15 @@ export function Timeline({
      * A word that does not add a line moves nothing, so the thread does not listen to the words.
      */
     const { virtualizer, totalSize, virtualRows, measurements, scrollTop, viewport, measureElement } = useTimelineVirtualizer({
+        threadKey: keyOf(chatId),
         rows,
         count: loadingHistory ? 0 : rows.length,
         scrollRef,
         initialLayout,
+        followRef,
+        frameWidth: frame.width,
         frameHeight: frame.height,
-        coveredHeight,
-        estimatedRowPx: ESTIMATED_ROW_PX
+        coveredHeight
     });
 
     useLayoutEffect(() => {
@@ -530,13 +591,15 @@ export function Timeline({
             return;
         }
 
+        if (followRef.current) {
+            standAtEnd(virtualizer, totalSize);
+        }
+
         // Ref measurements can change offsets after render. Commit those offsets before the first paint.
         const measured = virtualizer.getVirtualItems();
+        const drawn = new Map(virtualRows.map((row) => [row.key, row]));
 
-        if (
-            virtualRows.length !== measured.length ||
-            virtualRows.some((row, index) => row.key !== measured[index]?.key || row.start !== measured[index]?.start || row.size !== measured[index]?.size)
-        ) {
+        if (measured.some((row) => drawn.get(row.key)?.start !== row.start || drawn.get(row.key)?.size !== row.size)) {
             settleLayout();
 
             return;
@@ -547,7 +610,7 @@ export function Timeline({
             // oxlint-disable-next-line react/set-state-in-effect
             setMeasuredThread(keyOf(chatId));
         }
-    }, [initialLayout, empty, loadingHistory, frame.height, virtualRows, virtualizer, rows.length, keyOf, chatId]);
+    }, [initialLayout, empty, loadingHistory, frame.height, virtualRows, totalSize, virtualizer, rows.length, keyOf, chatId]);
 
     useLayoutEffect(() => {
         const thread = threadRef.current;
@@ -561,16 +624,9 @@ export function Timeline({
     }, [onContentHeight, initialLayout, empty, loadingHistory, totalSize]);
 
     useLayoutEffect(() => {
-        const element = scrollRef.current;
-
-        if (!followRef.current || element === null) {
-            return;
-        }
-
         // The space under the thread is the composer's height, so that height is part of this end position.
-        element.scrollTop = element.scrollHeight;
-        scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
-    }, [rows.length, totalSize, composerHeight, frame.height]);
+        pinToEnd();
+    }, [pinToEnd, rows.length, totalSize, composerHeight, frame.height]);
 
     /*
      * A row measured again after the first paint is seen by an observer before the page paints, but the
@@ -580,25 +636,15 @@ export function Timeline({
     useLayoutEffect(() => {
         const content = contentRef.current;
 
-        if (content === null || typeof ResizeObserver === 'undefined') {
+        if (content === null) {
             return;
         }
 
-        const observer = new ResizeObserver(() => {
-            const element = scrollRef.current;
-
-            if (!followRef.current || element === null) {
-                return;
-            }
-
-            element.scrollTop = element.scrollHeight;
-            scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
-        });
-
+        const observer = new ResizeObserver(pinToEnd);
         observer.observe(content);
 
         return () => observer.disconnect();
-    }, []);
+    }, [pinToEnd]);
 
     const head = order?.[0];
 
@@ -709,7 +755,8 @@ export function Timeline({
                 return virtualizer.getVirtualItems().find((virtualRow) => virtualRow.end > top)?.index ?? 0;
             },
             openTurn: turns.add,
-            openGroup: groups.add,
+            // In the set of one that opens by itself, an id means a person closed it.
+            openGroup: (id) => (opensByItself(id) ? removeGroup(id) : addGroup(id)),
             openSubagent: subagents.add,
             // A row already on screen stays put; the find scrolls to the match itself once it is drawn.
             scrollToRow: (index) => {
@@ -723,20 +770,24 @@ export function Timeline({
             coveredHeight: () => coveredHeightRef.current,
             stopFollowing
         }),
-        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, groups.add, subagents.add, stopFollowing]
+        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, addGroup, removeGroup, subagents.add, stopFollowing]
     );
 
     const chatFind = useHostTimelineFind(findOptions);
     const searching = chatFind.open;
 
+    const findWaitsRef = useRef(false);
+
     // A find covers the whole thread, so every page before this one comes in while it is open.
     useEffect(() => {
+        findWaitsRef.current = searching;
+
         if (searching) {
             loadEarlier();
         }
     }, [searching, loadEarlier]);
 
-    const found = useMemo(() => (searching ? ticksWithHits(ticks, chatFind.hitRows) : []), [searching, ticks, chatFind.hitRows]);
+    const found = searching ? ticksWithHits(ticks, chatFind.hitRows) : [];
     const foundCurrent = chatFind.currentRow === null ? null : tickOfRow(ticks, chatFind.currentRow);
 
     const jumpTo = (index: number): void => {
@@ -793,14 +844,32 @@ export function Timeline({
             return;
         }
 
-        const index = rows.findIndex((row) => row.id === seeking.itemId);
+        const taskRow =
+            items && order
+                ? taskCallsOf(
+                      order.map((id) => items[id]!),
+                      host.toolLooks
+                  ).get(seeking.itemId)
+                : undefined;
+        const index = rowOfTick(rows, taskRow ?? seeking.itemId, items, order);
 
         if (index !== -1) {
+            const row = rows[index]!;
+            const inside = rowBetween(row, seeking.itemId);
+
+            // A closed card does not show what it went on over; its rows come in again once it is open.
+            if (inside !== null && row.kind === 'work-card' && !row.expanded) {
+                (opensByItself(row.toggleId) ? removeGroup : addGroup)(row.toggleId);
+
+                return;
+            }
+
             setSeeking(null);
             showRowAtTop(virtualizer, followRef, index);
+            setLanding(inside === null ? null : { target: { rowId: inside.id }, key: seeking.key });
 
             if (seeking.options?.flash) {
-                useTimelineFlash.getState().flash(seeking.key, seeking.itemId, false);
+                useTimelineFlash.getState().flash(seeking.key, inside?.id ?? row.id, false);
             }
 
             return;
@@ -829,7 +898,28 @@ export function Timeline({
 
         setSeeking(null);
         seeking.options?.onMissing?.();
-    }, [seeking, rows, items, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory, host.toolLooks, addGroup, removeGroup]);
+
+    /*
+     * A jump ends with the page it waited for, or the next change of the thread would run it long after
+     * the person went on. `onMissing` stays out of it, since the message may well be on that page.
+     */
+    useLayoutEffect(() => {
+        pageFailedRef.current = (failedChat, error) => {
+            if (failedChat !== chatId || (seeking === null && revealing === null && !findWaitsRef.current)) {
+                return;
+            }
+
+            findWaitsRef.current = false;
+            setSeeking(null);
+            setRevealing(null);
+            host.notify({ kind: 'error', title: t('timeline.earlierFailed'), description: messageOf(error) });
+        };
+
+        return () => {
+            pageFailedRef.current = () => undefined;
+        };
+    }, [chatId, seeking, revealing, host, t]);
 
     const waitingForThread = seeking !== null && (items === undefined || loadingHistory);
 
@@ -865,9 +955,14 @@ export function Timeline({
 
         const reveal = () => {
             const scroller = scrollRef.current;
+            const { target } = landing;
+            const revealed = scroller !== null && ('rowId' in target ? revealRow(scroller, target.rowId) : revealUiReplyBlock(scroller, target));
 
-            if (scroller && revealUiReplyBlock(scroller, landing.target)) {
-                useTimelineFlash.getState().flash(keyOf(chatId), landing.target.itemId, false, landing.target);
+            if (revealed) {
+                if (!('rowId' in target)) {
+                    useTimelineFlash.getState().flash(keyOf(chatId), target.itemId, false, target);
+                }
+
                 setLanding(null);
             } else if (attempts + 1 < 30) {
                 attempts += 1;
@@ -891,7 +986,10 @@ export function Timeline({
         const { turnId, target } = revealing;
         const changes = target === 'changes' ? rows.findIndex((row) => row.kind === 'changed-files' && row.turnId === turnId) : -1;
         const opening = order?.map((id) => items?.[id]).find((item) => item?.kind === 'user' && item.turnId === turnId);
-        const found = changes !== -1 ? changes : rows.findIndex((row) => row.id === opening?.id || row.id === `start-${turnId}` || row.id === `fold-${turnId}`);
+        const openers = [opening?.id, `start-${turnId}`, `fold-${turnId}`, `working-${turnId}`];
+        const opener = rows.findIndex((row) => openers.includes(row.id));
+        const limitRow = limitRowsOf(rows).get(turnId);
+        const found = changes !== -1 ? changes : opener !== -1 || limitRow === undefined ? opener : rows.findIndex((row) => row.id === limitRow);
 
         if (found !== -1) {
             // Clears the pending turn jump once the target row is mounted and scrolled into view.
@@ -921,25 +1019,22 @@ export function Timeline({
         jumpRef.current = jumpTo;
     });
 
-    const pick = useCallback((index: number) => jumpRef.current(index), []);
+    const pick = (index: number): void => jumpRef.current(index);
 
     // Read when the card asks rather than on every render, so the strip's memo holds while the thread streams.
-    const cardChat = useMemo<CardChat>(
-        () => ({
-            chatId,
-            canFork: (turnId) => {
-                if (fork === null) {
-                    return false;
-                }
+    const cardChat: CardChat = {
+        chatId,
+        canFork: (turnId) => {
+            if (fork === null) {
+                return false;
+            }
 
-                const row = useChats.getState().byKey[keyOf(chatId)];
+            const row = useChats.getState().byKey[keyOf(chatId)];
 
-                return forkRefusal(row?.info ?? null, row?.structure[turnId], providersOf(scopeId)) === null;
-            },
-            fork: (turnId) => fork?.(chatId, turnId)
-        }),
-        [keyOf, scopeId, chatId, fork]
-    );
+            return forkRefusal(row?.info ?? null, row?.structure[turnId], providersOf(scopeId)) === null;
+        },
+        fork: (turnId) => fork?.(chatId, turnId)
+    };
 
     const stepRef = useRef<(direction: -1 | 1) => boolean>(() => false);
 
@@ -971,26 +1066,24 @@ export function Timeline({
     }, [rows, show]);
 
     /* The whole of what a sub-agent did, in the thread's place. Its row only keeps the beginning. */
-    const openConversation = useCallback((step: SubagentStep): void => {
+    const openConversation = (step: SubagentStep): void => {
         opensRef.current.show(openFromMain(step));
-    }, []);
+    };
 
+    // Taken out of the hook's object, which is new on every fold, so `openSubagent` and the memo of the rows hold.
     const addSubagent = subagents.add;
 
     /* The header of a turn a sub-agent woke. It points at the row that agent worked in, or the one it hangs under. */
-    const openSubagent = useCallback(
-        (toolUseId: string): void => {
-            const found = findSubagentBranch(opensRef.current.rows, toolUseId);
+    const openSubagent = (toolUseId: string): void => {
+        const found = findSubagentBranch(opensRef.current.rows, toolUseId);
 
-            if (!found) {
-                return;
-            }
+        if (!found) {
+            return;
+        }
 
-            addSubagent(found.branch.id);
-            showRowAtTop(virtualizer, followRef, found.index);
-        },
-        [addSubagent, virtualizer]
-    );
+        addSubagent(found.branch.id);
+        showRowAtTop(virtualizer, followRef, found.index);
+    };
 
     const flashedRow = flash !== null && flash.key === keyOf(chatId) && !flash.block ? flash.rowId : null;
 
@@ -1033,8 +1126,9 @@ export function Timeline({
                                         followRef.current = true;
                                     }
 
-                                    scrollGeometry.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+                                    scrollGeometry.current = scrollGeometryOf(el);
                                     setTimelineAtEnd(chatId, followRef.current);
+                                    noteReadBack(chatId, previous, scrollGeometry.current);
 
                                     if (followRef.current) {
                                         anchorRef.current = null;
@@ -1089,13 +1183,16 @@ export function Timeline({
                                                                     key={row.id}
                                                                     row={row}
                                                                     previous={virtualRow.index > 0 ? rows[virtualRow.index - 1]! : null}
+                                                                    next={rows[virtualRow.index + 1] ?? null}
                                                                     index={virtualRow.index}
                                                                     top={virtualRow.start}
                                                                     measure={measureElement}
                                                                     chatId={chatId}
+                                                                    latestCard={latestCard}
                                                                     flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
                                                                     bookmark={marks.get(row.id) ?? null}
                                                                     toggleGroup={groups.toggle}
+                                                                    toggleCall={calls.toggle}
                                                                     toggleTurn={turns.toggle}
                                                                     toggleSubagent={subagents.toggle}
                                                                     openSubagent={openSubagent}
@@ -1149,6 +1246,7 @@ export function Timeline({
                     >
                         <div
                             ref={composerRef}
+                            style={{ '--composer-max-height': `${composerMaxHeight(frame.height)}px` } as CSSProperties}
                             // The card is translucent so the thread shows through it, but the pb-3 strip under it must stay opaque.
                             className={clsx(
                                 composer && 'px-3 pb-3 pt-3 bg-[linear-gradient(to_bottom,transparent_calc(100%-12px),var(--surface)_calc(100%-12px))]'

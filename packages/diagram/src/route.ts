@@ -1,4 +1,4 @@
-import type { Rect } from '@adecore/utils/geometry';
+import { intersects, type Rect } from '@adecore/utils/geometry';
 
 const TRACK_GAP = 12;
 /* Space between the lane of labels and the first track. */
@@ -45,15 +45,6 @@ interface ChannelResult {
     width: number;
     trackX: Map<number, number>;
     labels: Map<number, Rect>;
-}
-
-function intersectsInflated(first: Rect, second: Rect, margin: number): boolean {
-    return (
-        first.x - margin < second.x + second.w &&
-        first.x + first.w + margin > second.x &&
-        first.y - margin < second.y + second.h &&
-        first.y + first.h + margin > second.y
-    );
 }
 
 /*
@@ -188,8 +179,9 @@ export function routeChannel(input: ChannelInput): ChannelResult {
         x1 >= rect.x - 3 && x0 <= rect.x + rect.w + 3 && y1 >= rect.y - 3 && y0 <= rect.y + rect.h + 3;
 
     const blocked = (zone: Zone, rect: Rect): boolean =>
-        placed.some((other) => other.zone === zone && intersectsInflated(other.rect, rect, 4)) ||
-        input.obstacles.some((obstacle) => obstacle.y < rect.y + rect.h && rect.y < obstacle.y + obstacle.h);
+        placed.some(
+            (other) => other.zone === zone && intersects({ x: other.rect.x - 4, y: other.rect.y - 4, w: other.rect.w + 8, h: other.rect.h + 8 }, rect)
+        ) || input.obstacles.some((obstacle) => obstacle.y < rect.y + rect.h && rect.y < obstacle.y + obstacle.h);
 
     const onLine = (zone: Zone, rect: Rect, label: ChannelLabel): boolean =>
         input.hops.some((hop) => {
@@ -218,13 +210,7 @@ export function routeChannel(input: ChannelInput): ChannelResult {
         h: label.across
     });
 
-    const hopById = new Map<number, ChannelHop>();
-
-    for (const hop of input.hops) {
-        if (!hopById.has(hop.hop)) {
-            hopById.set(hop.hop, hop);
-        }
-    }
+    const hopById = new Map(input.hops.map((hop) => [hop.hop, hop]));
 
     for (const label of input.labels) {
         const hop = hopById.get(label.hop);

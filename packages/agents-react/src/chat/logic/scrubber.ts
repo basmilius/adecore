@@ -2,7 +2,11 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
-import { agentTurnLabel } from './timeline';
+import { rowBetween } from './card-rows';
+import { limitRowsOf } from './limit-run';
+import { parentOf } from './parent-call';
+import { agentTurnLabel, chunksByTurn, startOf } from './timeline';
+import { todosOf } from './todos';
 
 // The strip of ticks at the left edge of a chat view, as numbers; the component only draws what comes out of here.
 
@@ -46,19 +50,31 @@ const WIDTH_WAKE_PX = 5;
 /* Below every row, so a tick before the rows this client holds sorts first and its stretch reaches the first row of the thread. */
 export const EARLIER_ROW = -1;
 
-/* A message before the rows this client holds, as the outline (`outlineItems`) has it; its row id is the one the thread will draw it with. */
-function earlierTick(item: ChatThreadItem, bookmarks: ReadonlyMap<string, ChatBookmark>): ScrubberTick | null {
-    const bookmark = bookmarks.get(item.id) ?? null;
-    const rowIndex = EARLIER_ROW;
+const TURN_START = 'start-';
 
+/*
+ * The tick of an item of the thread, the same before and after its page loads, or null for one without; its id is
+ * the one of the row the thread draws, except for a turn that opened under its message or on the header of its work (`rowOfTick`).
+ */
+function tickOfItem(item: ChatThreadItem, rowIndex: number, bookmark: ChatBookmark | null): ScrubberTick | null {
     if (item.kind === 'user') {
+        // A message of only attachments still has a place in the thread; its names stand in for the text.
         const text = item.text !== '' ? item.text : (item.attachments ?? []).map((attachment) => attachment.name).join(', ');
 
         return { id: item.id, rowIndex, kind: 'person', text, createdAt: item.createdAt, turnId: item.turnId, bookmark };
     }
 
+    // The other turns nobody asked for (a sub-agent that finished, the CLI going on) are no place to return to.
     if (item.kind === 'turn' && ((item.taskIds?.length ?? 0) > 0 || (item.messageFrom?.length ?? 0) > 0)) {
-        return { id: `start-${item.id}`, rowIndex, kind: 'wake', text: agentTurnLabel(item), createdAt: item.createdAt, turnId: item.id, bookmark: null };
+        return {
+            id: `${TURN_START}${item.id}`,
+            rowIndex,
+            kind: 'wake',
+            text: agentTurnLabel(item),
+            createdAt: item.createdAt,
+            turnId: item.id,
+            bookmark: null
+        };
     }
 
     if (item.kind === 'assistant' && bookmark !== null) {
@@ -79,16 +95,16 @@ export function ticksOf(
     bookmarks: readonly ChatBookmark[] = []
 ): ScrubberTick[] {
     const byItem = new Map(bookmarks.map((bookmark) => [bookmark.itemId, bookmark]));
-    const before = earlier.flatMap((item) => earlierTick(item, byItem) ?? []);
+    const before = earlier.flatMap((item) => tickOfItem(item, EARLIER_ROW, byItem.get(item.id) ?? null) ?? []);
 
     const held = rows.flatMap((row, rowIndex): ScrubberTick[] => {
         const bookmark = marks.get(row.id) ?? null;
+        const item = row.kind === 'user' || row.kind === 'assistant' ? row.item : row.kind === 'turn-start' ? row.turn : startOf(row)?.turn;
+        const tick = item === undefined ? null : tickOfItem(item, rowIndex, bookmark);
 
-        if (row.kind === 'user') {
-            // A message of only attachments still has a place in the thread; its names stand in for the text.
-            const text = row.item.text !== '' ? row.item.text : (row.item.attachments ?? []).map((attachment) => attachment.name).join(', ');
-
-            return [{ id: row.id, rowIndex, kind: 'person', text, createdAt: row.item.createdAt, turnId: row.item.turnId, bookmark }];
+        // A header that took in the line of its start also holds the replies its fold hides, so it keeps their mark.
+        if (tick !== null) {
+            return [{ ...tick, bookmark: tick.bookmark ?? bookmark }];
         }
 
         // A message another node sent stands in for the turn it opened, whose own line it hides.
@@ -96,17 +112,8 @@ export function ticksOf(
             return [{ id: row.id, rowIndex, kind: 'wake', text: row.message.text, createdAt: row.createdAt, turnId: null, bookmark }];
         }
 
-        // The other turns nobody asked for (a sub-agent that finished, the CLI going on) are no place to return to.
-        if (row.kind === 'turn-start' && ((row.turn.taskIds?.length ?? 0) > 0 || (row.turn.messageFrom?.length ?? 0) > 0)) {
-            return [{ id: row.id, rowIndex, kind: 'wake', text: row.label, createdAt: row.turn.createdAt, turnId: row.turn.id, bookmark: null }];
-        }
-
         if (bookmark === null) {
             return [];
-        }
-
-        if (row.kind === 'assistant') {
-            return [{ id: row.id, rowIndex, kind: 'bookmark', text: row.item.text, createdAt: row.item.createdAt, turnId: row.item.turnId, bookmark }];
         }
 
         // The fold of a turn a marked reply is hidden in; the card reads the start the bookmark kept.
@@ -116,6 +123,90 @@ export function ticksOf(
     });
 
     return before.length === 0 ? held : [...before, ...held];
+}
+
+/* Whether `row` draws the item `id` among others: a call in a card, or a call or a thought in a folded group. */
+function drawsWithin(row: TimelineRow, id: string): boolean {
+    switch (row.kind) {
+        case 'work-card':
+            return row.items.some((item) => item.id === id) || rowBetween(row, id) !== null;
+        case 'work-group':
+            return row.thought?.id === id || row.tools.some((tool) => tool.id === id);
+        case 'work-live':
+            return row.thought?.id === id;
+        default:
+            return false;
+    }
+}
+
+/* The row of the to-do list that `item` updated, or -1. The timeline draws one list per chunk of the thread. */
+function rowOfTodos(rows: readonly TimelineRow[], item: ChatThreadItem, items: Readonly<Record<string, ChatThreadItem>>, order: readonly string[]): number {
+    if (item.kind !== 'tool' || parentOf(item) !== null || todosOf(item) === null) {
+        return -1;
+    }
+
+    const thread = order.flatMap((id) => items[id] ?? []);
+    const chunk = chunksByTurn(thread).find((candidate) => candidate.items.includes(item));
+
+    return rows.findIndex((row) => row.kind === 'todos' && chunk?.items.some(({ id }) => id === row.id) === true);
+}
+
+/*
+ * The row a jump to the item or tick `id` lands on, or -1 while the thread holds none. An item another row
+ * draws lands on that row. A turn that opened under the messages that woke it has no line of its own, so its tick
+ * lands on the first of those messages.
+ */
+export function rowOfTick(
+    rows: readonly TimelineRow[],
+    id: string,
+    items: Readonly<Record<string, ChatThreadItem>> = {},
+    order: readonly string[] = []
+): number {
+    const own = rows.findIndex((row) => row.id === id);
+
+    if (own !== -1) {
+        return own;
+    }
+
+    const limitRow = limitRowsOf(rows).get(id.startsWith(TURN_START) ? id.slice(TURN_START.length) : id);
+
+    if (limitRow !== undefined) {
+        return rows.findIndex((row) => row.id === limitRow);
+    }
+
+    if (!id.startsWith(TURN_START)) {
+        const item = items[id];
+        const within = rows.findIndex((row) => drawsWithin(row, id));
+
+        if (within !== -1 || item === undefined) {
+            return within;
+        }
+
+        return rowOfTodos(rows, item, items, order);
+    }
+
+    const turnId = id.slice(TURN_START.length);
+    const header = rows.findIndex((row) => startOf(row)?.turn.id === turnId);
+
+    if (header !== -1) {
+        return header;
+    }
+
+    const opened = order.indexOf(turnId);
+
+    const message = order.slice(0, Math.max(0, opened)).findLast((itemId) => {
+        const item = items[itemId];
+
+        return item?.kind === 'note' && item.message !== undefined;
+    });
+
+    let index = rows.findIndex((row) => row.id === message);
+
+    while (rows[index - 1]?.kind === 'message') {
+        index--;
+    }
+
+    return index;
 }
 
 /* One drawn tick: a message, or a run of messages merged once the height has fewer pixels than they need. */
@@ -133,7 +224,6 @@ interface TickSlot {
 interface ScrubberLayout {
     top: number;
     pitch: number;
-    count: number;
     slots: TickSlot[];
 }
 
@@ -144,7 +234,7 @@ export function layoutTicks(kinds: readonly TickKind[], height: number, marked: 
     const slotCount = Math.min(count, Math.floor(room / MIN_PITCH_PX));
 
     if (slotCount === 0) {
-        return { top: 0, pitch: MIN_PITCH_PX, count, slots: [] };
+        return { top: 0, pitch: MIN_PITCH_PX, slots: [] };
     }
 
     const pitch = Math.min(PITCH_PX, Math.floor(room / slotCount));
@@ -169,7 +259,7 @@ export function layoutTicks(kinds: readonly TickKind[], height: number, marked: 
         });
     }
 
-    return { top, pitch, count, slots };
+    return { top, pitch, slots };
 }
 
 /*

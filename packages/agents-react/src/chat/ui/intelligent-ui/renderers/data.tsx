@@ -1,10 +1,12 @@
 import type { UiProps, UiTone } from '@adecore/intelligent-ui';
-import { Button, Icon, KeyValueList, Pill, ScrollArea, Tooltip } from '@adecore/ui';
+import { Button, Icon, Pill, ScrollArea } from '@adecore/ui';
 import { formatBytes, formatDuration, formatMoment, formatNumber, formatPercent, formatRounded } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, CircleDashed, Table2, X, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { threadMenuActions } from '../../../logic/thread-menu-actions';
+import { copyTable } from '../../../table-copy';
 import { useBlockLocal } from '../block-local';
 import { uiChildrenOf, uiNodeLabel, uiWithUnit } from '../node-text';
 import type { UiLiveValue, UiRendererProps } from '../render-context';
@@ -17,16 +19,15 @@ import {
     uiTableSort,
     type UiTableCell,
     type UiTableColumn,
+    type UiTableMark,
     type UiTableSort
 } from '../table-data';
 import { UI_TONE_PILL, UI_TONE_TEXT } from '../tones';
 import { UiFallbackPart } from '../UiFallbackPart';
+import { UI_ROW, UI_ROWS } from './rows';
 
-/* EntityList draws a hairline between its rows from this many on. */
-const DIVIDED_FROM = 7;
-
-/* Up to this many entries an EntityList is a row of tiles; a longer one is a list in one tile. */
-const TILED_UP_TO = 4;
+/* A value longer than this has no room in one of two columns. */
+const TILE_CHARACTERS = 24;
 
 const EntityTiles = createContext(false);
 
@@ -58,16 +59,54 @@ function LiveFigure({
     );
 }
 
-export function StatsRenderer({ children }: UiRendererProps<UiProps<'Stats'>>) {
-    return <div className="chat-ui-nodes grid grid-cols-[repeat(auto-fit,minmax(128px,1fr))] gap-2">{children}</div>;
+/* More numbers than this, or one with a trend, take a row each. */
+const LEAD_UP_TO = 4;
+
+interface StatsPlaces {
+    /* The number the others stand beside, or null where each has a row. */
+    lead: string | null;
+    /* Whether any row has a trend or a change, which gives every one of them the column for it. */
+    trends: boolean;
+    changes: boolean;
+}
+
+const StatsContext = createContext<StatsPlaces>({ lead: null, trends: false, changes: false });
+
+/* The first number leads and the rest stands small beside it, or a row for each. */
+export function StatsRenderer({ node, children }: UiRendererProps<UiProps<'Stats'>>) {
+    const stats = uiChildrenOf(node, 'Stat');
+    const trends = stats.some((stat) => stat.props.trend !== undefined);
+    const changes = stats.some((stat) => stat.props.previous !== undefined && typeof stat.props.value === 'number');
+    const rows = (node.props.layout ?? (trends || stats.length > LEAD_UP_TO ? 'rows' : 'lead')) === 'rows';
+
+    if (rows) {
+        return (
+            <StatsContext value={{ lead: null, trends, changes }}>
+                <div
+                    className={clsx(UI_ROWS, 'grid')}
+                    style={{
+                        gridTemplateColumns: ['minmax(0,1fr)', trends ? '4rem' : '', 'minmax(3rem,auto)', changes ? 'auto' : ''].filter(Boolean).join(' ')
+                    }}
+                >
+                    {children}
+                </div>
+            </StatsContext>
+        );
+    }
+
+    return (
+        <StatsContext value={{ lead: stats[0]?.id ?? null, trends, changes }}>
+            <div className="chat-ui-nodes chat-ui-bleed flex flex-wrap items-end gap-x-5 gap-y-3 px-4 py-3">{children}</div>
+        </StatsContext>
+    );
 }
 
 const TREND_WIDTH = 100;
-const TREND_HEIGHT = 24;
+const TREND_HEIGHT = 20;
 /* Room above and below the line, so its round ends are not cut at the highest and the lowest point. */
 const TREND_PAD = 2;
 
-/* The course of a value as one line over the width of its tile, on a scale of its own; a course that never moves is a level line. */
+/* The course of a value as one line under it, on a scale of its own; a course that never moves is a level line. */
 function TrendLine({ points, label, className }: { points: readonly number[]; label: string; className: string }) {
     const low = Math.min(...points);
     const span = Math.max(...points) - low;
@@ -82,19 +121,25 @@ function TrendLine({ points, label, className }: { points: readonly number[]; la
         .join(' ');
 
     return (
-        <svg role="img" aria-label={label} viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`} preserveAspectRatio="none" className={clsx('h-6 w-full', className)}>
-            <path d={path} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <svg
+            role="img"
+            aria-label={label}
+            viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
+            preserveAspectRatio="none"
+            className={clsx('h-4.5 w-full', className)}
+        >
+            <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         </svg>
     );
 }
 
 /*
- * The arrow and the sign say which way a value went; only a tone says whether that is good. The change
- * stands at the end of the value's line, with what it changed from in its tooltip. A value in words
- * stands as written and compares with nothing.
+ * The sign says which way a value went; only a tone says whether that is good. A value in words stands as written
+ * and compares with nothing.
  */
 export function StatRenderer({ node, context }: UiRendererProps<UiProps<'Stat'>>) {
     const { t } = useTranslation('agent-chat');
+    const { lead, trends, changes } = useContext(StatsContext);
     const { label, value, previous, unit, tone, trend } = node.props;
     const live = context.liveValue?.(node.id, 'value');
     // A percent sign hugs its number; any other unit stands apart from it, smaller.
@@ -102,68 +147,76 @@ export function StatRenderer({ node, context }: UiRendererProps<UiProps<'Stat'>>
     const withUnit = (number: number): string => uiWithUnit(formatRounded(number, 2), unit);
     const figureOf = (number: number): string => (apart ? formatRounded(number, 2) : withUnit(number));
     const change = previous === undefined || typeof value !== 'number' ? null : value - previous;
-    const arrow = change === null || change === 0 ? ArrowRight : change > 0 ? ArrowUp : ArrowDown;
-    const from = previous === undefined ? '' : withUnit(previous);
-    // A change from zero has no percentage.
-    const percent = change === null || previous === undefined || previous === 0 ? null : formatPercent(Math.abs((change / previous) * 100));
-    const said = percent === null ? t('blocks.stat.from', { previous: from }) : t('blocks.stat.change', { change: percent, previous: from });
-    const sign = change === null || change === 0 ? '' : change > 0 ? '+' : '-';
+    const from = previous === undefined ? '' : formatRounded(previous, 2);
+    const color = tone === undefined || tone === 'neutral' ? 'text-text' : UI_TONE_TEXT[tone];
 
-    return (
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-xl bg-ui-tile p-3">
-            <span className="max-w-full truncate text-2xs text-text-muted">{label}</span>
-            <div className="flex min-w-0 items-baseline gap-1.5">
-                <LiveFigure
-                    text={typeof value === 'number' ? figureOf(value) : value}
-                    previous={typeof live?.previous === 'number' ? figureOf(live.previous) : undefined}
-                    live={live}
-                    className="min-w-0 truncate text-lg font-semibold text-text tabular-nums"
-                />
-                {apart && <span className="max-w-1/2 shrink-0 truncate text-xs text-text-muted">{unit}</span>}
-                {change !== null && (
-                    <Tooltip label={said}>
-                        <span
-                            tabIndex={0}
-                            className={clsx(
-                                'ml-auto flex shrink-0 items-center gap-0.5 rounded-sm text-2xs font-semibold tabular-nums',
-                                UI_TONE_TEXT[tone ?? 'neutral']
-                            )}
-                        >
-                            <Icon icon={arrow} size={12} className="shrink-0" />
-                            <span aria-hidden>{percent === null ? from : `${sign}${percent}`}</span>
-                            <span className="sr-only">{said}</span>
-                        </span>
-                    </Tooltip>
+    const figure = (className: string) => (
+        <LiveFigure
+            text={typeof value === 'number' ? figureOf(value) : value}
+            previous={typeof live?.previous === 'number' ? figureOf(live.previous) : undefined}
+            live={live}
+            className={clsx('min-w-0 font-semibold tabular-nums', className, color)}
+        />
+    );
+
+    if (lead === null) {
+        const by = change === null ? '' : `${change > 0 ? '+' : change < 0 ? '-' : ''}${formatRounded(Math.abs(change), 2)}`;
+
+        return (
+            <div className={clsx(UI_ROW, 'col-span-full grid grid-cols-subgrid items-center gap-x-3')}>
+                <span className="min-w-0 wrap-break-word text-text">{label}</span>
+                {trends && (
+                    <span className="flex">
+                        {trend !== undefined && (
+                            <TrendLine
+                                points={trend}
+                                label={t('blocks.stat.trend', { first: withUnit(trend[0]!), last: withUnit(trend.at(-1)!) })}
+                                className={tone === undefined ? 'text-text-muted' : UI_TONE_TEXT[tone]}
+                            />
+                        )}
+                    </span>
+                )}
+                <span className="flex min-w-0 items-baseline justify-end gap-1 text-right">
+                    {figure('wrap-anywhere')}
+                    {apart && <span className="text-text-muted">{unit}</span>}
+                </span>
+                {changes && (
+                    <span className="flex justify-end">
+                        {change !== null && (
+                            <Pill shape="tag" size="sm" tone={UI_TONE_PILL[tone ?? 'neutral']}>
+                                <span aria-hidden>{by}</span>
+                                <span className="sr-only">{t('blocks.stat.change', { change: by, previous: from })}</span>
+                            </Pill>
+                        )}
+                    </span>
                 )}
             </div>
-            {trend !== undefined && (
-                <TrendLine
-                    points={trend}
-                    label={t('blocks.stat.trend', { first: withUnit(trend[0]!), last: withUnit(trend.at(-1)!) })}
-                    className={UI_TONE_TEXT[tone ?? 'neutral']}
-                />
-            )}
+        );
+    }
+
+    const leads = lead === node.id;
+
+    return (
+        <div className={clsx('flex min-w-0 flex-col', leads ? 'max-w-full' : 'grow basis-16')}>
+            <span className="max-w-full wrap-break-word text-text-muted">{label}</span>
+            <span className="flex min-w-0 items-baseline gap-1">
+                {figure(leads ? 'text-4xl leading-none tracking-tight wrap-anywhere' : 'text-base wrap-anywhere')}
+                {apart && <span className="max-w-1/2 shrink-0 truncate text-sm text-text-muted">{unit}</span>}
+            </span>
+            {change !== null && <span className={clsx('text-text-muted tabular-nums', leads && 'mt-1.5')}>{t('blocks.stat.was', { previous: from })}</span>}
         </div>
     );
 }
 
-/* Tiles up to four entries and a list from five, unless `layout` says which. */
+/* Two columns of facts, or a row for each once a value is too long for a column, unless `layout` says which. */
 export function EntityListRenderer({ node, children }: UiRendererProps<UiProps<'EntityList'>>) {
-    const count = uiChildrenOf(node, 'Entry').length;
-    const { layout } = node.props;
-
-    if (layout === undefined ? count <= TILED_UP_TO : layout === 'tiles') {
-        return (
-            <EntityTiles value>
-                <div className="chat-ui-nodes grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2">{children}</div>
-            </EntityTiles>
-        );
-    }
+    const long = uiChildrenOf(node, 'Entry').some((entry) => uiNodeLabel(entry).length > TILE_CHARACTERS);
+    const tiled = (node.props.layout ?? (long ? 'list' : 'tiles')) === 'tiles';
 
     return (
-        <KeyValueList.Root divided={count >= DIVIDED_FROM} className="chat-ui-nodes chat-ui-flat rounded-xl bg-ui-tile px-3 py-2">
-            {children}
-        </KeyValueList.Root>
+        <EntityTiles value={tiled}>
+            <dl className={tiled ? 'chat-ui-nodes chat-ui-bleed grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3' : UI_ROWS}>{children}</dl>
+        </EntityTiles>
     );
 }
 
@@ -171,20 +224,11 @@ export function EntryRenderer({ node, children }: UiRendererProps<UiProps<'Entry
     const tiled = useContext(EntityTiles);
     const value = entryValue(node.props, uiNodeLabel(node)) ?? children;
 
-    if (tiled) {
-        return (
-            <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-ui-tile px-3 py-2">
-                <span className="truncate text-2xs text-text-muted">{node.props.label}</span>
-                <span className="text-2xs font-semibold wrap-break-word text-text">{value}</span>
-            </div>
-        );
-    }
-
     return (
-        <KeyValueList.Item>
-            <KeyValueList.Name>{node.props.label}</KeyValueList.Name>
-            <KeyValueList.Value>{value}</KeyValueList.Value>
-        </KeyValueList.Item>
+        <div className={tiled ? 'min-w-0' : clsx(UI_ROW, 'flex items-baseline justify-between gap-4')}>
+            <dt className={clsx('wrap-break-word text-text-muted', !tiled && 'max-w-2/5 shrink-0')}>{node.props.label}</dt>
+            <dd className={clsx('min-w-0 wrap-anywhere text-text tabular-nums', tiled ? 'text-base font-semibold' : 'text-right')}>{value}</dd>
+        </div>
     );
 }
 
@@ -215,7 +259,29 @@ function cellText(cell: UiTableCell, column: UiTableColumn): string {
             return formatMoment(cell.at);
         case 'file':
             return cell.path;
+        case 'check':
+            return `${cell.mark} ${cell.text}`;
     }
+}
+
+const MARK_ICONS: Readonly<Record<UiTableMark, { icon: LucideIcon; tone: string }>> = {
+    yes: { icon: Check, tone: 'text-positive' },
+    partly: { icon: CircleDashed, tone: 'text-status-needs-you' },
+    no: { icon: X, tone: 'text-text-muted' }
+};
+
+/* A mark with whatever the agent wrote behind it; the mark itself is a word for a screen reader. */
+function MarkCell({ cell }: { cell: Extract<UiTableCell, { kind: 'check' }> }) {
+    const { t } = useTranslation('agent-chat');
+    const { icon, tone } = MARK_ICONS[cell.mark];
+
+    return (
+        <span className="inline-flex items-start gap-1.5">
+            <Icon icon={icon} size={14} className={clsx('mt-0.75 shrink-0', tone)} />
+            <span className="sr-only">{t(`blocks.table.${cell.mark}`)}</span>
+            {cell.text !== '' && <span className="min-w-0 text-text-muted">{cell.text}</span>}
+        </span>
+    );
 }
 
 /* The tone a column gives a tag by its text; a text the column does not name stays quiet. */
@@ -226,7 +292,10 @@ function tagTone(text: string, column: UiTableColumn): UiTone | undefined {
 function cellContent(cell: Exclude<UiTableCell, { kind: 'empty' }>, column: UiTableColumn): ReactNode {
     switch (cell.kind) {
         case 'text':
-            return cell.text;
+            // Beside marks, words that are none of the three say that nobody knows.
+            return column.check === true ? <span className="text-text-muted">{cell.text}</span> : cell.text;
+        case 'check':
+            return <MarkCell cell={cell} />;
         case 'number':
             return numberText(cell, column.unit);
         case 'date':
@@ -249,6 +318,11 @@ function cellContent(cell: Exclude<UiTableCell, { kind: 'empty' }>, column: UiTa
 /* The value of an Entry drawn as a table cell of its kind, or null where it stands as written: without a kind, and for text the kind cannot read. */
 function entryValue({ label, as }: UiProps<'Entry'>, written: string): ReactNode {
     if (as === undefined || as === 'text') {
+        return null;
+    }
+
+    // Four digits are a year, which a moment would draw without the year itself.
+    if (as === 'date' && /^\d{4}$/.test(written)) {
         return null;
     }
 
@@ -276,10 +350,17 @@ function Cell({ value, column, live }: { value: unknown; column: UiTableColumn; 
     );
 }
 
+/* The first and the last column stand in line with what is above and under the table. */
+const CELL_PADDING = 'px-2 py-1.5 first:pl-0 last:pr-0';
+
+function cellLook(column: UiTableColumn): string {
+    return clsx(CELL_PADDING, 'border-t border-border-soft text-text', isNumericColumn(column) ? 'text-right whitespace-nowrap' : 'text-left');
+}
+
 /*
- * Rows under a sticky head, scrolling inside 320px and sideways when wider than the column. Rows
- * arrive one by one while the block streams, without animation; past fifty a person asks for the rest.
- * A head sorts by its column, from the order `sort` asked for until a person picks one.
+ * Rows under a sticky head. They arrive one by one while the block streams, without animation; past fifty a
+ * person asks for the rest. `sort` gives the order until a person picks a column, and the total stays the last
+ * row whatever the order.
  */
 export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'>>) {
     const { t } = useTranslation('agent-chat');
@@ -291,31 +372,50 @@ export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'
         return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
     }
 
-    const { rows } = node.props;
+    const { rows, note, total } = node.props;
+
+    const noteOf = (row: (typeof rows)[number]): string => {
+        const value = note === undefined ? undefined : row[note];
+
+        return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+    };
+
     const sort = picked !== null && columns.some((column) => column.key === picked.key) ? picked : uiTableSort(node.props.sort, columns);
     const sorted = columns.find((column) => column.key === sort?.key);
     // A row keeps its place in `rows` whatever the order: live readings address it by that.
     const order = sorted === undefined || sort === null ? rows.map((_, index) => index) : uiTableOrder(rows, sorted, sort.descending);
     const shown = all ? order : order.slice(0, UI_TABLE_ROWS);
 
+    const copiedCell = (value: unknown, column: UiTableColumn): string => {
+        const cell = uiTableCell(value, column);
+
+        return cell.kind === 'check' ? `${t(`blocks.table.${cell.mark}`)} ${cell.text}` : cellText(cell, column);
+    };
+
+    // Every row in the order on screen, also those past the fifty a person has not asked for yet.
+    const copy = (): void => {
+        const noted = note !== undefined && rows.some((row) => noteOf(row) !== '');
+        const lines = order.map((index) => [
+            ...columns.map((column) => copiedCell(rows[index]![column.key], column)),
+            ...(noted ? [noteOf(rows[index]!)] : [])
+        ]);
+        const last = total === undefined ? [] : [[...columns.map((column) => copiedCell(total[column.key], column)), ...(noted ? [''] : [])]];
+
+        void copyTable({ head: [...columns.map((column) => column.title), ...(noted ? [note] : [])], rows: [...lines, ...last] });
+    };
+
     return (
-        <div className="flex flex-col items-start gap-1.5">
-            {/* Flat on both parts: a section drops the frame's ground and the viewport's padding.
-                A wheel at the table's end goes on to the thread, which a bounce in the table would swallow. */}
-            <ScrollArea
-                axis="both"
-                className="chat-ui-flat max-h-80 w-full rounded-xl bg-ui-tile"
-                viewportClassName="chat-ui-flat overscroll-y-auto px-1.5 pb-1.5"
-            >
+        <div
+            ref={threadMenuActions([{ id: 'table.copy', group: 'copy', label: t('timeline.menu.copyTable'), icon: Table2, run: copy }])}
+            className="flex flex-col items-start gap-1.5"
+        >
+            {/* A wheel at the table's end goes on to the thread, which a bounce in the table would swallow. */}
+            <ScrollArea axis="both" className="-my-1.5 max-h-80 w-full" viewportClassName="overscroll-y-auto">
                 <table
                     aria-label={t('blocks.table.label', { columns: columns.map((column) => column.title).join(', ') })}
-                    className={clsx(
-                        'w-full border-separate border-spacing-0 text-xs tabular-nums',
-                        '[&_tbody_tr:first-child_td:first-child]:rounded-tl-lg [&_tbody_tr:first-child_td:last-child]:rounded-tr-lg',
-                        '[&_tbody_tr:last-child_td:first-child]:rounded-bl-lg [&_tbody_tr:last-child_td:last-child]:rounded-br-lg'
-                    )}
+                    className="w-full border-separate border-spacing-0 tabular-nums"
                 >
-                    <thead className="sticky top-0 z-1 bg-ui-tile">
+                    <thead className="sticky top-0 z-1 bg-ui-inset">
                         <tr>
                             {columns.map((column) => {
                                 const descending = sort?.key === column.key ? sort.descending : null;
@@ -325,10 +425,7 @@ export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'
                                         key={column.key}
                                         scope="col"
                                         aria-sort={descending === null ? undefined : descending ? 'descending' : 'ascending'}
-                                        className={clsx(
-                                            'h-8 px-2 text-2xs font-medium whitespace-nowrap',
-                                            isNumericColumn(column) ? 'text-right' : 'text-left'
-                                        )}
+                                        className={clsx(CELL_PADDING, 'font-normal whitespace-nowrap', isNumericColumn(column) ? 'text-right' : 'text-left')}
                                     >
                                         <button
                                             type="button"
@@ -349,29 +446,37 @@ export function TableRenderer({ node, context }: UiRendererProps<UiProps<'Table'
                         </tr>
                     </thead>
                     <tbody>
-                        {shown.map((index, place) => (
-                            // Rows only ever grow at the end while a block streams, so the place of a row in `rows` is a stable key.
-                            <tr key={index}>
-                                {columns.map((column, at) => (
-                                    <td
-                                        key={column.key}
-                                        className={clsx(
-                                            'h-9 bg-ui-inset px-2 text-text',
-                                            place > 0 && 'border-t border-border-soft',
-                                            at === 0 && 'font-medium',
-                                            isNumericColumn(column) ? 'text-right whitespace-nowrap' : 'text-left'
-                                        )}
-                                    >
-                                        <Cell
-                                            value={rows[index]![column.key]}
-                                            column={column}
-                                            live={context.liveValue?.(node.id, 'rows', [index, column.key])}
-                                        />
+                        {shown.map((index) => {
+                            const said = noteOf(rows[index]!);
+
+                            return (
+                                // Rows only ever grow at the end while a block streams, so the place of a row in `rows` is a stable key.
+                                <tr key={index}>
+                                    {columns.map((column, at) => (
+                                        <td key={column.key} className={cellLook(column)}>
+                                            <Cell
+                                                value={rows[index]![column.key]}
+                                                column={column}
+                                                live={context.liveValue?.(node.id, 'rows', [index, column.key])}
+                                            />
+                                            {at === 0 && said !== '' && <div className="text-2xs wrap-break-word text-text-muted">{said}</div>}
+                                        </td>
+                                    ))}
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                    {total !== undefined && (
+                        <tfoot>
+                            <tr>
+                                {columns.map((column) => (
+                                    <td key={column.key} className={clsx(cellLook(column), 'font-medium')}>
+                                        <Cell value={total[column.key]} column={column} />
                                     </td>
                                 ))}
                             </tr>
-                        ))}
-                    </tbody>
+                        </tfoot>
+                    )}
                 </table>
             </ScrollArea>
             {!all && rows.length > UI_TABLE_ROWS && (

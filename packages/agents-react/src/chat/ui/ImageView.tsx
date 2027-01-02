@@ -1,19 +1,40 @@
-import { ButtonGroup, CloseButton, Dialog, Icon, IconButton, Tooltip } from '@adecore/ui';
+import {
+    ButtonGroup,
+    cameThroughPortal,
+    CloseButton,
+    ContextMenu,
+    Dialog,
+    EDIT_SHORTCUTS,
+    Icon,
+    IconButton,
+    Kbd,
+    matchesShortcut,
+    selectionWithin,
+    Tooltip
+} from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, ImageOff, Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, ImageOff, Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ResourceUrl } from '../../host/host';
+import { useChatHost, type ResourceUrl } from '../../host/host';
 import { BUTTON_STEP, clamped, MAX_SCALE, MIN_SCALE, START, stepped, wheeled, zoomed, type Bounds, type Point, type View } from '../logic/lightbox';
-import { threadMenuActions, type ThreadMenuOffer } from '../logic/thread-menu-actions';
+import { threadMenuActions, type ThreadMenuAction, type ThreadMenuOffer } from '../logic/thread-menu-actions';
 import { DisplayImage } from './DisplayImage';
+import { useCopyImage } from './use-copy-image';
+import { useFlash } from './use-flash';
+
+const COPIED_FLASH_MS = 2000;
+
+const NO_MENU: ThreadMenuOffer = [];
 
 interface LightboxImage {
     readonly key: string;
     readonly src: string;
     readonly alt: string;
     readonly element: HTMLElement | null;
+    /* What the thumbnail offers beside opening large, which the lightbox offers as well. */
+    readonly menu: ThreadMenuOffer;
 }
 
 interface ImageGroupStore {
@@ -47,7 +68,7 @@ function createImageGroupStore(): ImageGroupStore {
         set(image) {
             const current = images.get(image.key);
 
-            if (current?.src === image.src && current.alt === image.alt && current.element === image.element) {
+            if (current?.src === image.src && current.alt === image.alt && current.element === image.element && current.menu === image.menu) {
                 return;
             }
 
@@ -125,7 +146,7 @@ function boundsOf(stage: HTMLElement): Bounds {
     };
 }
 
-/* Pictures large and on their own: a pinch zooms, two fingers pan, the arrow keys walk the group, Escape closes. */
+/* Pictures large and on their own: a pinch zooms, two fingers pan, the arrow keys walk the group, the copy shortcut copies, Escape closes. */
 function Lightbox({
     images,
     index,
@@ -146,7 +167,11 @@ function Lightbox({
     const [viewed, setViewed] = useState(index);
     const stageElementRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
-    const movedRef = useRef(false);
+    const pressedStageRef = useRef(false);
+    const copyImage = useCopyImage();
+    const { isApplePlatform } = useChatHost();
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [copiedFlash, flashCopied] = useFlash(COPIED_FLASH_MS);
     const image = images[index];
     const previous = stepped(index, images.length, -1);
     const next = stepped(index, images.length, 1);
@@ -166,6 +191,17 @@ function Lightbox({
 
     // The alt of an image an agent read is its path; the caption shows the file and keeps the path on a tooltip.
     const name = image.alt.slice(image.alt.lastIndexOf('/') + 1);
+    const offered = image.menu.filter((action) => Boolean(action)) as ThreadMenuAction[];
+    const opening = offered.filter((action) => action.group === 'open');
+    const copied = copiedFlash && copiedKey === image.key;
+
+    const copy = async (): Promise<void> => {
+        if (await copyImage(image.src)) {
+            setCopiedKey(image.key);
+            flashCopied();
+        }
+    };
+
     const title = <span className="min-w-0 truncate text-xs text-text">{name}</span>;
 
     // React listens to the wheel passively, and only an active listener keeps a pinch from zooming the whole page.
@@ -203,7 +239,19 @@ function Lightbox({
         }
     };
 
-    const onKeyDown = (event: KeyboardEvent): void => {
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+        // A key pressed in the picture's own menu comes up here as well.
+        if (cameThroughPortal(event)) {
+            return;
+        }
+
+        if (matchesShortcut(EDIT_SHORTCUTS.copy, event, isApplePlatform()) && selectionWithin(event.currentTarget) === '') {
+            event.preventDefault();
+            void copy();
+
+            return;
+        }
+
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
             return;
         }
@@ -220,114 +268,163 @@ function Lightbox({
         <Dialog.Root open={open} onOpenChange={onOpenChange}>
             <Dialog.Popup backdropClassName="lightbox-backdrop" className="lightbox" onKeyDown={onKeyDown}>
                 <Dialog.Title className="sr-only">{image.alt}</Dialog.Title>
-                <div className="lightbox-bar flex h-12 shrink-0 items-center justify-end gap-2 pl-3">
-                    <span className="tabular-nums text-xs text-text-faint">{formatNumber(view.scale * 100)}%</span>
-                    <ButtonGroup render={<span />}>
-                        <IconButton
-                            icon={Minus}
-                            size="sm"
-                            label={t('image.zoomOut')}
-                            disabled={view.scale <= MIN_SCALE}
-                            onClick={() => zoomButton(1 / BUTTON_STEP)}
-                        />
-                        <IconButton
-                            icon={Plus}
-                            size="sm"
-                            label={t('image.zoomIn')}
-                            disabled={view.scale >= MAX_SCALE}
-                            onClick={() => zoomButton(BUTTON_STEP)}
-                        />
-                        <IconButton icon={RotateCcw} size="sm" label={t('image.reset')} disabled={view.scale === MIN_SCALE} onClick={() => setView(START)} />
-                    </ButtonGroup>
-                    {actions}
-                    <CloseButton label={t('common.action.close')} kbd="esc" className="ml-1" dialog />
-                </div>
-                <div
-                    ref={stageRef}
-                    className={clsx('lightbox-stage relative grid min-h-0 grow place-items-center overflow-hidden', view.scale > MIN_SCALE && 'cursor-grab')}
-                    onDoubleClick={(e) => {
-                        if (onControl(e.target)) {
-                            return;
-                        }
+                <ContextMenu.Root>
+                    <ContextMenu.Trigger className="contents">
+                        <div className="lightbox-bar flex h-12 shrink-0 items-center justify-end gap-2 pl-3">
+                            <span className="tabular-nums text-xs text-text-faint">{formatNumber(view.scale * 100)}%</span>
+                            <ButtonGroup render={<span />}>
+                                <IconButton
+                                    icon={Minus}
+                                    size="sm"
+                                    label={t('image.zoomOut')}
+                                    disabled={view.scale <= MIN_SCALE}
+                                    onClick={() => zoomButton(1 / BUTTON_STEP)}
+                                />
+                                <IconButton
+                                    icon={Plus}
+                                    size="sm"
+                                    label={t('image.zoomIn')}
+                                    disabled={view.scale >= MAX_SCALE}
+                                    onClick={() => zoomButton(BUTTON_STEP)}
+                                />
+                                <IconButton
+                                    icon={RotateCcw}
+                                    size="sm"
+                                    label={t('image.reset')}
+                                    disabled={view.scale === MIN_SCALE}
+                                    onClick={() => setView(START)}
+                                />
+                            </ButtonGroup>
+                            <ButtonGroup render={<span />}>
+                                <IconButton
+                                    icon={copied ? Check : Copy}
+                                    size="sm"
+                                    label={copied ? t('image.copied') : t('image.copy')}
+                                    onClick={() => void copy()}
+                                />
+                                {opening.map((action) => (
+                                    <IconButton
+                                        key={action.id}
+                                        icon={action.icon}
+                                        size="sm"
+                                        label={action.label}
+                                        disabled={action.disabled}
+                                        onClick={() => action.run()}
+                                    />
+                                ))}
+                            </ButtonGroup>
+                            {actions}
+                            <CloseButton label={t('common.action.close')} kbd="esc" className="ml-1" dialog />
+                        </div>
+                        <div
+                            ref={stageRef}
+                            className={clsx(
+                                'lightbox-stage relative grid min-h-0 grow place-items-center overflow-hidden',
+                                view.scale > MIN_SCALE && 'cursor-grab'
+                            )}
+                            onDoubleClick={(e) => {
+                                if (onControl(e.target)) {
+                                    return;
+                                }
 
-                        const point = pointIn(e.currentTarget, e);
-                        const bounds = boundsOf(e.currentTarget);
-                        setView((current) => (current.scale > MIN_SCALE ? START : zoomed(current, 2, point, bounds)));
-                    }}
-                    onPointerDown={(e) => {
-                        movedRef.current = false;
+                                const point = pointIn(e.currentTarget, e);
+                                const bounds = boundsOf(e.currentTarget);
+                                setView((current) => (current.scale > MIN_SCALE ? START : zoomed(current, 2, point, bounds)));
+                            }}
+                            onPointerDown={(e) => {
+                                // A captured pointer sends the click to the stage whatever was pressed, so only the press tells the picture from the room around it.
+                                pressedStageRef.current = e.target === e.currentTarget;
 
-                        if (view.scale <= MIN_SCALE || onControl(e.target)) {
-                            return;
-                        }
+                                // Another button opens the menu, which a pan under it would fight.
+                                if (e.button !== 0 || view.scale <= MIN_SCALE || onControl(e.target)) {
+                                    return;
+                                }
 
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        dragRef.current = { pointerId: e.pointerId, x: e.clientX - view.x, y: e.clientY - view.y };
-                    }}
-                    onPointerMove={(e) => {
-                        const drag = dragRef.current;
+                                e.currentTarget.setPointerCapture(e.pointerId);
+                                dragRef.current = { pointerId: e.pointerId, x: e.clientX - view.x, y: e.clientY - view.y };
+                            }}
+                            onPointerMove={(e) => {
+                                const drag = dragRef.current;
 
-                        if (drag?.pointerId !== e.pointerId) {
-                            return;
-                        }
+                                if (drag?.pointerId !== e.pointerId) {
+                                    return;
+                                }
 
-                        movedRef.current = true;
-                        const bounds = boundsOf(e.currentTarget);
-                        setView((current) => clamped({ ...current, x: e.clientX - drag.x, y: e.clientY - drag.y }, bounds));
-                    }}
-                    onPointerUp={() => {
-                        dragRef.current = null;
-                    }}
-                    onPointerCancel={() => {
-                        dragRef.current = null;
-                    }}
-                    onClick={(e) => {
-                        // The room around the picture is the backdrop a dialog would have, unless the press panned.
-                        if (e.target === e.currentTarget && !movedRef.current) {
-                            onOpenChange(false);
-                        }
-                    }}
-                >
-                    <DisplayImage
-                        key={image.key}
-                        src={image.src}
-                        alt={image.alt}
-                        draggable={false}
-                        className="select-none"
-                        style={{ transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.scale})` }}
-                    />
-                    {images.length > 1 && (
-                        <>
-                            <IconButton
-                                icon={ChevronLeft}
-                                label={t('image.previous')}
-                                kbd="←"
-                                disabled={previous === null}
-                                className="absolute top-1/2 left-4 -translate-y-1/2"
-                                onClick={() => step(previous)}
+                                pressedStageRef.current = false;
+                                const bounds = boundsOf(e.currentTarget);
+                                setView((current) => clamped({ ...current, x: e.clientX - drag.x, y: e.clientY - drag.y }, bounds));
+                            }}
+                            onPointerUp={() => {
+                                dragRef.current = null;
+                            }}
+                            onPointerCancel={() => {
+                                dragRef.current = null;
+                            }}
+                            onClick={(e) => {
+                                // The room around the picture is the backdrop a dialog would have, unless the press panned.
+                                if (e.target === e.currentTarget && pressedStageRef.current) {
+                                    onOpenChange(false);
+                                }
+                            }}
+                        >
+                            <DisplayImage
+                                key={image.key}
+                                src={image.src}
+                                alt={image.alt}
+                                draggable={false}
+                                className="select-none"
+                                style={{ transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.scale})` }}
                             />
-                            <IconButton
-                                icon={ChevronRight}
-                                label={t('image.next')}
-                                kbd="→"
-                                disabled={next === null}
-                                className="absolute top-1/2 right-4 -translate-y-1/2"
-                                onClick={() => step(next)}
-                            />
-                        </>
-                    )}
-                </div>
-                <div className="flex h-12 shrink-0 items-center justify-center gap-3 px-3">
-                    {name === image.alt ? title : <Tooltip label={image.alt}>{title}</Tooltip>}
-                    {images.length > 1 && (
-                        <span className="shrink-0 tabular-nums text-xs text-text-faint">
-                            {t('image.position', { index: formatNumber(index + 1), count: formatNumber(images.length) })}
-                        </span>
-                    )}
-                </div>
+                            {images.length > 1 && (
+                                <>
+                                    <IconButton
+                                        icon={ChevronLeft}
+                                        label={t('image.previous')}
+                                        kbd="←"
+                                        disabled={previous === null}
+                                        className="absolute top-1/2 left-4 -translate-y-1/2"
+                                        onClick={() => step(previous)}
+                                    />
+                                    <IconButton
+                                        icon={ChevronRight}
+                                        label={t('image.next')}
+                                        kbd="→"
+                                        disabled={next === null}
+                                        className="absolute top-1/2 right-4 -translate-y-1/2"
+                                        onClick={() => step(next)}
+                                    />
+                                </>
+                            )}
+                        </div>
+                        <div className="flex h-12 shrink-0 items-center justify-center gap-3 px-3">
+                            {name === image.alt ? title : <Tooltip label={image.alt}>{title}</Tooltip>}
+                            {images.length > 1 && (
+                                <span className="shrink-0 tabular-nums text-xs text-text-faint">
+                                    {t('image.position', { index: formatNumber(index + 1), count: formatNumber(images.length) })}
+                                </span>
+                            )}
+                        </div>
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Popup>
+                        <LightboxItems actions={opening} />
+                        {opening.length > 0 && <ContextMenu.Separator />}
+                        <ContextMenu.Item onClick={() => void copy()}>
+                            <Icon icon={Copy} size={14} /> {t('image.copy')} <Kbd shortcut={EDIT_SHORTCUTS.copy} />
+                        </ContextMenu.Item>
+                        <LightboxItems actions={offered.filter((action) => action.group === 'copy')} />
+                    </ContextMenu.Popup>
+                </ContextMenu.Root>
             </Dialog.Popup>
         </Dialog.Root>
     );
+}
+
+function LightboxItems({ actions }: { actions: readonly ThreadMenuAction[] }) {
+    return actions.map((action) => (
+        <ContextMenu.Item key={action.id} disabled={action.disabled} onClick={() => action.run()}>
+            <Icon icon={action.icon} size={14} /> {action.label}
+        </ContextMenu.Item>
+    ));
 }
 
 interface BoxSize {
@@ -355,12 +452,12 @@ interface ImageThumbProps {
     className?: string;
     /* Width over height, known before the bytes: the thumbnail then fills its container's width at that ratio and holds its place while they load. */
     aspect?: number;
-    /* Drawn in the lightbox's header before Close, such as icon buttons that act on the image. */
+    /* Drawn in the lightbox's header before Close, for a control `menu` cannot say. */
     actions?: ReactNode;
     /* Whether the lightbox is open, for a caller that opens it from a control of its own; left out, the thumbnail keeps it. */
     open?: boolean;
     onOpenChange?(open: boolean): void;
-    /* What a right-click on the picture offers in the thread's menu, beside opening it large. */
+    /* What the picture offers beside opening it large and copying it: in the thread's menu, in the lightbox's own, and those that open as buttons in its header. */
     menu?: ThreadMenuOffer;
 }
 
@@ -368,11 +465,12 @@ interface ImageThumbProps {
  * A thumbnail that opens the same image large. The button is the picture, so there is nothing to aim at.
  * The image is bytes where the host keeps them; until they are here a quiet square stands in for it.
  */
-export function ImageThumb({ source, alt, className, aspect, actions, open: openProp, onOpenChange, menu = [] }: ImageThumbProps) {
+export function ImageThumb({ source, alt, className, aspect, actions, open: openProp, onOpenChange, menu = NO_MENU }: ImageThumbProps) {
     const { t } = useTranslation('agent-chat');
     const key = useId();
     const buttonRef = useRef<HTMLButtonElement>(null);
     const context = useContext(ImageGroupContext);
+    const copyImage = useCopyImage();
     const group = actions === undefined && openProp === undefined ? context : null;
     const [ownOpen, setOwnOpen] = useState(false);
     const open = openProp ?? ownOpen;
@@ -399,10 +497,10 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
             return;
         }
 
-        group.store.set({ key, src, alt, element: buttonRef.current });
+        group.store.set({ key, src, alt, element: buttonRef.current, menu });
 
         return () => group.store.remove(key);
-    }, [group, key, src, alt]);
+    }, [group, key, src, alt, menu]);
 
     const setOpen = (next: boolean): void => {
         setOwnOpen(next);
@@ -441,7 +539,8 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
                 <DisplayImage
                     ref={threadMenuActions([
                         ...menu,
-                        { id: 'image.openLarge', group: 'open', label: t('generatedImage.openLarge'), icon: Maximize2, run: openLarge }
+                        { id: 'image.openLarge', group: 'open', label: t('generatedImage.openLarge'), icon: Maximize2, run: openLarge },
+                        { id: 'image.copy', group: 'copy', label: t('image.copy'), icon: Copy, run: () => void copyImage(src) }
                     ])}
                     src={src}
                     alt={alt}
@@ -449,7 +548,7 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
                     className={clsx(aspect !== undefined && 'size-full object-contain', className)}
                 />
             </button>
-            {group === null && <Lightbox images={[{ key, src, alt, element: null }]} index={0} open={open} onOpenChange={setOpen} actions={actions} />}
+            {group === null && <Lightbox images={[{ key, src, alt, element: null, menu }]} index={0} open={open} onOpenChange={setOpen} actions={actions} />}
         </>
     );
 }

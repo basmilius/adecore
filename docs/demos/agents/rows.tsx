@@ -1,5 +1,5 @@
 import type { ChatToolItem } from '@adecore/agent-contracts';
-import { liveWorkflowPhase, summarizeGroup, workflowPhases, workflowPhaseState, workflowPhaseTime } from '@adecore/agents-react/chat';
+import { liveWorkflowPhase, summarizeGroup, workflowPhases, workflowPhaseState, workflowPhaseTime, type TodoItem } from '@adecore/agents-react/chat';
 import {
     AgentTurnRow,
     CompactionRow,
@@ -10,6 +10,7 @@ import {
     WorkRow,
     ForksRow,
     TaskRow,
+    TodosRow,
     WorkflowAgentLine,
     WorkflowRow
 } from '@adecore/agents-react/chat/ui';
@@ -23,6 +24,12 @@ const tools = chatItems().filter((item): item is ChatToolItem => item.kind === '
 const reads = tools.filter((tool) => tool.name === 'Read' || tool.name === 'Grep');
 const workflow = workflowTool();
 const tasks = taskRows();
+
+const todos: TodoItem[] = [
+    { text: 'Find every caller of readSensor', state: 'done' },
+    { text: 'Catch a sensor that does not answer', state: 'active' },
+    { text: 'Cover it with a test', state: 'open' }
+];
 
 function WorkflowPhases() {
     const [picked, setPicked] = useState<number | null>(null);
@@ -64,14 +71,17 @@ function WorkflowPhases() {
 
 function Rows() {
     const [expanded, setExpanded] = useState(false);
+    const [todosOpen, setTodosOpen] = useState(true);
     const [openTask, setOpenTask] = useState<string | null>(null);
 
     return (
         <div className="chat-thread flex w-full max-w-2xl flex-col gap-3">
             <WorkRow tool={tools.find((tool) => tool.name === 'Bash')!} />
             <WorkGroupRow tools={reads} summary={summarizeGroup(reads)} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-            <WorkingRow startedAt={NOW - 14_000} />
+            <TodosRow todos={todos} running expanded={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />
+            <WorkingRow startedAt={NOW - 14_000} counts={{ steps: 4, thoughts: 1, questions: 0, subagents: 0, tasks: 0, messages: 0, errors: 1 }} />
             <WorkingRow startedAt={NOW - 102_000} thinkingTokens={3_400} />
+            <WorkingRow startedAt={NOW - 160_000} waitingSince={NOW - 48_000} />
             <WorkflowRow chatId={DEMO_CHAT} tool={workflow} workflow={workflow.workflow!} />
             <WorkflowPhases />
             <div>

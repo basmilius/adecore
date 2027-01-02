@@ -9,7 +9,7 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use common::Client;
+use common::{Client, target};
 use serde_json::{Value, json};
 
 const STAND_IN: &str = r#"#!/bin/bash
@@ -32,19 +32,9 @@ cat <&3 &
 cat >&3
 "#;
 
-fn mysql_target() -> Option<(String, u16, String, String)> {
-    let url = std::env::var("ADECORE_TEST_MYSQL_URL").ok()?;
-    let rest = url.strip_prefix("mysql://")?;
-    let (credentials, location) = rest.rsplit_once('@')?;
-    let address = location.split('/').next()?;
-    let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
-    let (host, port) = address.split_once(':').unwrap_or((address, "3306"));
-
-    Some((host.to_string(), port.parse().ok()?, user.to_string(), password.to_string()))
-}
-
-fn ssh_config(host: &str, port: u16, user: &str, password: &str, tunnel: Value) -> Value {
-    json!({ "engine": "mysql", "host": host, "port": port, "user": user, "password": password, "tunnel": tunnel })
+/// A connection whose tunnel never comes up, so the server and the login do not matter.
+fn unreached(ssh_host: &str) -> Value {
+    json!({ "engine": "mysql", "host": "127.0.0.1", "port": 3306, "user": "root", "password": "", "tunnel": { "kind": "ssh", "host": ssh_host } })
 }
 
 fn install_stand_in(directory: &Path) {
@@ -66,12 +56,7 @@ async fn tunnels_through_ssh() {
     let mut client = Client::new();
 
     if adecore_database_helper::tools::find("ssh").is_some() {
-        let real = client
-            .error(
-                "open",
-                json!({ "connection": ssh_config("127.0.0.1", 3306, "root", "", json!({ "kind": "ssh", "host": "adecore-no-such-host.invalid" })) }),
-            )
-            .await;
+        let real = client.error("open", json!({ "connection": unreached("adecore-no-such-host.invalid") })).await;
 
         assert_eq!(real["code"], "tunnel-failed", "{real}");
         assert!(!real["message"].as_str().unwrap().is_empty(), "{real}");
@@ -80,10 +65,7 @@ async fn tunnels_through_ssh() {
     }
 
     let option = client
-        .error(
-            "open",
-            json!({ "connection": ssh_config("127.0.0.1", 3306, "root", "", json!({ "kind": "ssh", "host": "-oProxyCommand=touch /tmp/adecore-pwned" })) }),
-        )
+        .error("open", json!({ "connection": unreached("-oProxyCommand=touch /tmp/adecore-pwned") }))
         .await;
 
     assert_eq!(option["code"], "invalid-request");
@@ -93,12 +75,7 @@ async fn tunnels_through_ssh() {
     install_stand_in(directory.path());
     let log = directory.path().join("ssh.log");
 
-    let unreachable = client
-        .error(
-            "open",
-            json!({ "connection": ssh_config("127.0.0.1", 3306, "root", "", json!({ "kind": "ssh", "host": "unreachable" })) }),
-        )
-        .await;
+    let unreachable = client.error("open", json!({ "connection": unreached("unreachable") })).await;
 
     assert_eq!(unreachable["code"], "tunnel-failed", "{unreachable}");
     assert_eq!(
@@ -106,15 +83,13 @@ async fn tunnels_through_ssh() {
         "ssh: Could not resolve hostname unreachable: nodename nor servname provided, or not known"
     );
 
-    let Some((host, port, user, password)) = mysql_target() else {
+    let Some(target) = target() else {
         return;
     };
 
-    let tunnel = json!({ "kind": "ssh", "host": "bastion", "port": 2222, "user": "deploy", "identityFile": "/tmp/key" });
-
-    let tested = client
-        .ok("test", json!({ "connection": ssh_config(&host, port, &user, &password, tunnel.clone()) }))
-        .await;
+    let connection = target.config(json!({ "tunnel": { "kind": "ssh", "host": "bastion", "port": 2222, "user": "deploy", "identityFile": "/tmp/key" } }));
+    let forward = format!("{}:{}", target.host, target.port);
+    let tested = client.ok("test", json!({ "connection": connection })).await;
 
     assert!(tested["server"]["version"].is_string(), "{tested}");
 
@@ -123,11 +98,11 @@ async fn tunnels_through_ssh() {
     assert!(
         logged
             .lines()
-            .any(|line| line == format!("-W {host}:{port} -o BatchMode=yes -o ExitOnForwardFailure=yes -p 2222 -l deploy -i /tmp/key bastion")),
+            .any(|line| line == format!("-W {forward} -o BatchMode=yes -o ExitOnForwardFailure=yes -p 2222 -l deploy -i /tmp/key bastion")),
         "{logged}"
     );
 
-    let session = client.open(ssh_config(&host, port, &user, &password, tunnel)).await;
+    let session = client.open(connection).await;
 
     let big = client
         .ok("execute", json!({ "session": session, "sql": "SELECT 1 AS one, REPEAT('y', 2000000) AS big" }))
@@ -136,14 +111,12 @@ async fn tunnels_through_ssh() {
     assert_eq!(big["results"][0]["rows"][0][0], 1);
     assert_eq!(big["results"][0]["rows"][0][1]["length"], 2_000_000);
 
-    let id = client.next_id();
-    let line = json!({ "id": id, "method": "execute", "params": { "session": session, "sql": "SELECT SLEEP(30)" } }).to_string();
-    let sleeping = tokio::spawn(client.dispatcher.submit(&line));
+    let (id, sleeping) = client.start("execute", json!({ "session": session, "sql": "SELECT SLEEP(30)" }));
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
 
     assert_eq!(client.ok("cancel", json!({ "request": id })).await, json!({ "cancelled": true }));
 
-    let cancelled: Value = serde_json::from_str(&sleeping.await.unwrap()).unwrap();
+    let cancelled = sleeping.await.unwrap();
 
     assert_eq!(cancelled["result"]["results"][0]["error"]["code"], "cancelled", "{cancelled}");
 

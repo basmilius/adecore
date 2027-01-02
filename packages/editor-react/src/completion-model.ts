@@ -5,7 +5,7 @@ import { escapeMarkdown, isEmptyHover, splitSignatures, type HoverText } from '.
 import { comparePositions, sameRange } from './positions.ts';
 import { indentSnippet } from './snippet-indent.ts';
 import type { SnippetTransformJob } from './snippet-transform-protocol.ts';
-import { compileSnippet, parseSnippet, tabOrder, type SnippetField, type SnippetStop, type SnippetTemplate, type SnippetVariableResolver } from './snippet.ts';
+import { compileSnippet, tabOrder, type SnippetField, type SnippetStop, type SnippetTemplate, type SnippetVariableResolver } from './snippet.ts';
 
 /* What is said about the active suggestion beside the list. */
 export interface CompletionDocs {
@@ -142,7 +142,7 @@ export function matchDetail(value: string, prefix: string): MatchDetail | undefi
         return { score: 3, positions: offsets.slice(0, query.length) };
     }
 
-    if (query.length < 2 || lower[0] !== query[0]) {
+    if (lower[0] !== query[0]) {
         return undefined;
     }
 
@@ -190,10 +190,6 @@ export function itemsOf(result: CompletionResult): { items: CompletionItem[]; in
     return {
         incomplete: list?.isIncomplete ?? false,
         items: items.flatMap((item) => {
-            if (typeof item?.label !== 'string') {
-                return [];
-            }
-
             try {
                 return [applyCompletionDefaults(item, list?.itemDefaults, { onInvalidRange: () => undefined })];
             } catch (error) {
@@ -302,11 +298,6 @@ export function qualifiersOf(items: readonly CompletionItem[]): string[] {
     }
 
     return result;
-}
-
-/* A snippet as the plain text it would insert: tab stops and variables vanish, placeholders and choices become their text, and the escapes of the format are undone. */
-export function snippetToText(snippet: string): string {
-    return parseSnippet(snippet).text;
 }
 
 const METHOD_KIND = 2;

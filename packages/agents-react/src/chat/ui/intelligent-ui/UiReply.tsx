@@ -11,7 +11,6 @@ import {
 } from '@adecore/intelligent-ui';
 import { ErrorBoundary, Tooltip } from '@adecore/ui';
 import {
-    Component,
     createContext,
     Fragment,
     memo,
@@ -27,16 +26,22 @@ import {
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { useChatHost } from '../../../host/host';
+import { useHostProjects } from '../../../host/host-hooks';
+import { DiffFallbackBoundary } from '../diff/DiffFallbackBoundary';
+import { linkText } from '../link-text';
 import { ReplyMarkdown } from '../Markdown';
 import { rehypeFadeWords } from '../rehype-fade';
 import { UiReplyNavigationContext } from '../reply-context';
+import { repoLink } from '../repo-link';
+import { RepoChip } from '../RepoChip';
 import { UiPageMemory } from './block-local';
+import { uiIsBlank, uiIsInline } from './block-parts';
 import { uiChildrenOf, revealUiSource, uiLiveChoiceReason, uiUrlDomain } from './node-text';
 import { UI_RENDERERS } from './registry';
 import type { UiRenderContext, UiRenderer } from './render-context';
 import { UiSourceCitation } from './renderers/content';
 import { uiReplyParts } from './reply-parts';
-import { UiBlockFrame } from './UiBlockFrame';
+import { UI_BLOCK, UiBlockFrame } from './UiBlockFrame';
 import { UiFallbackPart } from './UiFallbackPart';
 import { useUiDiffs } from './use-ui-diffs';
 import { useUiLinks } from './use-ui-links';
@@ -62,24 +67,22 @@ function localState(key: string, block: UiBlock, answered?: ChatUiAnswer): UiSta
     return state;
 }
 
-/* The block itself, as the parent of its top-level nodes. */
-const BLOCK = '$block';
+/*
+ * Parents whose text is read as written: a short tag, and the labels of controls, whose accessible
+ * name and sent text are that same string.
+ */
+const LITERAL_PARENTS = new Set(['Tag', 'Choice', 'Item', 'Switch', 'Button', 'Leaf']);
 
 /*
- * Parents whose text is read as written: code, a short tag, and the labels of controls, whose
- * accessible name and sent text are that same string.
+ * Parents that stack their children, where a run of text and inline nodes is one paragraph. It takes its size
+ * from what it stands in: a card is a shade smaller than the text of the reply, and a loose block is that text.
  */
-const LITERAL_PARENTS = new Set(['CodeBlock', 'Tag', 'Choice', 'Item', 'Switch', 'Slider', 'Segmented', 'Option', 'Button', 'Column', 'Leaf']);
-
-/* Parents that stack their children, where a run of text and inline nodes is one paragraph. */
 const PARAGRAPHS: Readonly<Record<string, string>> = {
-    [BLOCK]: 'text-xs text-text',
-    Tab: 'text-xs text-text',
-    Pane: 'text-xs text-text',
-    Section: 'text-xs text-text-muted'
+    [UI_BLOCK]: 'wrap-break-word text-text',
+    Tab: 'wrap-break-word text-text',
+    Pane: 'wrap-break-word text-text',
+    Section: 'wrap-break-word text-text-muted'
 };
-
-const LINKS = new Set(['File', 'Diff', 'Commit', 'Node']);
 
 /* Constructs that would start a block or load an image stay text; without GFM a table never forms. */
 const BLOCK_CONSTRUCTS = [
@@ -213,6 +216,12 @@ function ProseLink({ href, children }: { href?: string; children?: ReactNode }) 
         return children;
     }
 
+    const repo = repoLink(href);
+
+    if (repo !== null) {
+        return <RepoChip link={repo} url={href} text={linkText(children)} onOpen={() => openUrl(href)} />;
+    }
+
     return (
         <Tooltip label={uiUrlDomain(href)}>
             <button type="button" className="cursor-pointer text-accent underline underline-offset-2 select-text" onClick={() => openUrl(href)}>
@@ -276,25 +285,6 @@ function writtenTexts(nodes: readonly UiNode[], into = new Map<string, boolean>(
     return into;
 }
 
-function isInline(node: UiViewNode): boolean {
-    if (node.type === '$text') {
-        return true;
-    }
-
-    if (node.error !== undefined) {
-        return false;
-    }
-
-    // An open Diff is a tile of its own, also while its host has not answered or never will.
-    const chip = LINKS.has(node.type) && node.children.length === 0 && !(node.type === 'Diff' && node.props.open === true);
-
-    return node.type === 'Tag' || node.type === 'Keys' || chip;
-}
-
-function isBlank(node: UiViewNode): boolean {
-    return node.type === '$text' && String(node.props.text ?? '').trim() === '';
-}
-
 interface UiNodesProps {
     nodes: readonly UiViewNode[];
     parent: string;
@@ -306,9 +296,9 @@ interface UiNodesProps {
 function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     const drawn = (node: UiViewNode) => {
         const body = (
-            <UiNodeBoundary node={node}>
+            <DiffFallbackBoundary fallback={<UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />} resetKeys={[node]}>
                 <UiNodeBody node={node} parent={parent} texts={texts} context={context} />
-            </UiNodeBoundary>
+            </DiffFallbackBoundary>
         );
 
         const live = context.liveNode?.(node.id);
@@ -343,7 +333,7 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     let run: UiViewNode[] = [];
 
     const close = () => {
-        if (run.some((node) => !isBlank(node))) {
+        if (run.some((node) => !uiIsBlank(node))) {
             output.push(
                 <div key={`run:${run[0]!.id}`} className={paragraph}>
                     {run.map(drawn)}
@@ -355,7 +345,7 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     };
 
     for (const node of nodes) {
-        if (isInline(node)) {
+        if (uiIsInline(node)) {
             run.push(node);
 
             continue;
@@ -368,32 +358,6 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     close();
 
     return output;
-}
-
-interface UiNodeBoundaryProps {
-    node: UiViewNode;
-    children: ReactNode;
-}
-
-interface UiNodeBoundaryState {
-    failed: boolean;
-    node: UiViewNode;
-}
-
-class UiNodeBoundary extends Component<UiNodeBoundaryProps, UiNodeBoundaryState> {
-    override state = { failed: false, node: this.props.node };
-
-    static getDerivedStateFromError(): { failed: boolean } {
-        return { failed: true };
-    }
-
-    static getDerivedStateFromProps(props: UiNodeBoundaryProps, state: UiNodeBoundaryState): UiNodeBoundaryState | null {
-        return props.node === state.node ? null : { failed: false, node: props.node };
-    }
-
-    override render(): ReactNode {
-        return this.state.failed ? <UiFallbackPart fallback={this.props.node.fallback} problem={{ kind: 'failed' }} /> : this.props.children;
-    }
 }
 
 function UiNodeBody({
@@ -417,12 +381,12 @@ function UiNodeBody({
         );
     }
 
-    if (node.error !== undefined) {
-        return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
-    }
-
     if (!isUiComponent(node.type)) {
         return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'unknown', component: node.type }} />;
+    }
+
+    if (node.error !== undefined) {
+        return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
     }
 
     const Renderer = UI_RENDERERS[node.type] as UiRenderer<Record<string, unknown>> | null;
@@ -438,23 +402,8 @@ function UiNodeBody({
     );
 }
 
-/*
- * The points the machine froze beside a block, as a renderer asks for them. Until the block is frozen
- * nothing is looked up yet, unless the machine keeps no readings for this reply at all; once it is, a place
- * with no reading for its current address is one the machine did not look up.
- */
-function placeReader(frozen: ChatUiQueryState['blocks'][string] | undefined, revision: string | undefined, unrecorded: boolean): UiRenderContext['place'] {
-    if (frozen === undefined || frozen.revision !== revision) {
-        return () => (unrecorded ? null : undefined);
-    }
-
-    return (nodeId, address) => {
-        const reading = Object.hasOwn(frozen.places ?? {}, nodeId) ? frozen.places![nodeId] : undefined;
-
-        return reading?.address === address.trim() && reading.state === 'found' && reading.lat !== undefined && reading.lon !== undefined
-            ? { lat: reading.lat, lon: reading.lon, label: reading.label }
-            : null;
-    };
+function hasNode(nodes: readonly UiViewNode[], id: string): boolean {
+    return nodes.some((node) => node.id === id || hasNode(node.children, id));
 }
 
 /* What names a block and whether it still streams; the rest of its render context the block works out itself. */
@@ -464,15 +413,12 @@ function UiBlockBody({
     block,
     context,
     answered,
-    frozen,
-    unrecorded
+    frozen
 }: {
     block: UiBlock;
     context: UiBlockIdentity;
     answered?: ChatUiAnswer;
     frozen?: ChatUiQueryState['blocks'][string];
-    /* Set for a finished reply the machine keeps no readings for, which nothing will ever look up. */
-    unrecorded: boolean;
 }): ReactNode {
     // The block's state changes in place and only its revision says so; compiled, the evaluation of the first revision would stay.
     'use no memo';
@@ -536,14 +482,14 @@ function UiBlockBody({
 
     const diff = useUiDiffs(block, state, context, queries.reads, evaluation.nodes);
     const { liveValue, liveNode } = useUiLiveValues(block, evaluation.nodes, queries.currentReadings);
+    const project = useHostProjects(context.scopeId);
     const sendChoice = host.intelligentUi?.sendChoice;
-    const place = useMemo(() => placeReader(frozen, block.revision, unrecorded), [frozen, block.revision, unrecorded]);
 
     const rendering: UiRenderContext = {
         ...context,
         ...links,
+        project,
         diff,
-        place,
         answer,
         failedChoiceId,
         live: queries.live,
@@ -592,6 +538,8 @@ function UiBlockBody({
                   : undefined
     };
 
+    // The row that was picked says so itself, so the foot only speaks for a choice the block no longer has.
+    const gone = answered !== undefined && !(answered.revision === block.revision && hasNode(evaluation.nodes, answered.choiceId));
     const unknown = block.catalogVersion !== UI_CATALOG_VERSION;
     const failed = !unknown && !block.nodes.length && block.diagnostics.length > 0;
     const shownAsText = unknown ? t('blocks.unreadable') : failed ? block.diagnostics[0].message : undefined;
@@ -599,22 +547,20 @@ function UiBlockBody({
     return (
         <div ref={setElement} className="relative" data-ui-block={block.id} data-ui-revision={block.revision} tabIndex={-1}>
             {flashing && <span key={flash.nonce} className="chat-flash pointer-events-none absolute inset-0 rounded-lg" aria-hidden />}
-            <UiBlockFrame
-                live={queries.live}
-                nodes={evaluation.nodes}
-                phase={context.phase}
-                fixes={[...block.diagnostics, ...evaluation.diagnostics].filter((diagnostic) => diagnostic.severity !== 'warning')}
-                shownAsText={shownAsText}
-                answered={answered}
-            >
-                {unknown || failed ? (
-                    <ReplyMarkdown text={block.fallback} streaming={false} />
-                ) : (
-                    <CitationContext value={citations}>
-                        <UiNodes nodes={evaluation.nodes} parent={BLOCK} texts={texts} context={rendering} />
-                    </CitationContext>
-                )}
-            </UiBlockFrame>
+            <CitationContext value={citations}>
+                <UiBlockFrame
+                    live={queries.live}
+                    nodes={evaluation.nodes}
+                    phase={context.phase}
+                    fixes={[...block.diagnostics, ...evaluation.diagnostics].filter((diagnostic) => diagnostic.severity !== 'warning')}
+                    shownAsText={shownAsText}
+                    answered={gone ? answered : null}
+                    context={rendering}
+                    draw={(nodes, parent) => <UiNodes nodes={nodes} parent={parent} texts={texts} context={rendering} />}
+                >
+                    {unknown || failed ? <ReplyMarkdown text={block.fallback} streaming={false} /> : undefined}
+                </UiBlockFrame>
+            </CitationContext>
         </div>
     );
 }
@@ -639,17 +585,12 @@ export function UiReply({
         <div className="flex flex-col gap-(--chat-block-gap)">
             {uiReplyParts(text, blocks, context.phase === 'streaming').map((part, index) =>
                 part.kind === 'text' ? (
-                    part.text.trim() !== '' && (
-                        <Fragment key={`text:${index}`}>
-                            <ReplyMarkdown text={part.text} streaming={context.phase === 'streaming'} reply={reply} />
-                        </Fragment>
-                    )
+                    part.text.trim() !== '' && <ReplyMarkdown key={`text:${index}`} text={part.text} streaming={context.phase === 'streaming'} reply={reply} />
                 ) : (
                     <ErrorBoundary key={JSON.stringify([context.scopeId, context.chatId, context.itemId, part.block.id])} label="UI block">
                         <UiBlockBody
                             block={part.block}
                             frozen={queries?.blocks[part.block.id]}
-                            unrecorded={context.phase === 'final' && queries === undefined}
                             answered={answers?.[part.block.id]}
                             context={{ scopeId: context.scopeId, chatId: context.chatId, itemId: context.itemId, phase: context.phase, blockId: part.block.id }}
                         />

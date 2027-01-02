@@ -85,5 +85,5 @@ export function prettyJson(text: string): string | null {
         i++;
     }
 
-    return output.trim();
+    return output;
 }

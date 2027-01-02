@@ -103,6 +103,7 @@ describe('a Shiki document split into blocks', () => {
         await highlighter.loadTheme({ name: THEME, type: 'dark', tokenColors: [{ scope: 'comment', settings: { foreground: '#FF0000' } }] });
         const after = await highlight(0);
         expect(after).not.toBe(before);
+        expect(after).toContain('#FF0000');
         expect(after).toBe(highlighter.codeToHtml('/* comment */', { lang: 'typescript', theme: THEME }));
     });
 

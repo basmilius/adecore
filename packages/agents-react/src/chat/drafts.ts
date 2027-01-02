@@ -1,10 +1,34 @@
-import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { ChatAttachmentUpload, ChatQueuedMessage, ChatQuote } from '@adecore/agent-contracts';
 import { create } from 'zustand';
 import { persistedJson } from '../persisted-json';
 import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
-import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
-import { withQuote } from './quote';
+import { createComposerRegistry } from './composer-registry';
+import { shownChips, type ChipDraft } from './draft-chips';
+import {
+    carriageReturns,
+    fromWire,
+    restoredImageRefs,
+    rewritten,
+    storedImageRefs,
+    toWire,
+    validImageRefs,
+    withLineFeeds,
+    type ImageRef,
+    type StoredImageRef
+} from './image-refs';
+import { isTokenEnd, type ChipRange, type ReferenceToken, type TextRange } from './mentions';
+import {
+    joinBodies,
+    movedQuotes,
+    quotedBody,
+    quotesAsDraft,
+    quotesAsMarkdown,
+    trimmedAsRead,
+    validDraftQuotes,
+    type DraftBody,
+    type DraftQuote
+} from './quote';
 
 function storageKey(): string {
     return chatStorageKey('drafts');
@@ -17,10 +41,6 @@ export interface ChatDraft {
     /* Chats of the project picked with `#`, by id; apart from `references`, since every machine takes a chat. */
     chats: string[];
     attachments: ChatAttachmentUpload[];
-    /* A piece of an answer that goes above the text as a blockquote; empty for none. */
-    quote: string;
-    /* The reply the quote was taken from; null when the quote names none. */
-    quoteSource: string | null;
     /* Views and nodes of the project picked with `#`, by id. */
     references: string[];
     /* The name each pick was spelled with in the text, by id, so a chip outlives a rename; a pick without one takes the name it has now. */
@@ -32,28 +52,32 @@ export interface ChatDraft {
      * the composer (`toWire`). The field keeps the name it was stored under when only a picture had one.
      */
     imageRefs?: ImageRef[];
+    /*
+     * The quotes in the text: ranges over the words of each and over the lines that answer it. They
+     * belong to this text as `imageRefs` does, and whoever does not know them reads their words as text.
+     */
+    quotes?: DraftQuote[];
 }
 
-export const EMPTY_DRAFT: ChatDraft = { text: '', mentions: [], skills: [], chats: [], attachments: [], quote: '', quoteSource: null, references: [] };
+export const EMPTY_DRAFT: ChatDraft = { text: '', mentions: [], skills: [], chats: [], attachments: [], references: [] };
 
-// Older records only had text; the rest is filled in on read.
-type DraftRecord = {
+/* A draft as JSON, in storage or on its way to another device. Older records only had text; the rest is filled in on read. */
+export interface PackedDraft {
     text: string;
     mentions?: string[];
     skills?: string[];
     chats?: string[];
     attachments?: ChatAttachmentUpload[];
-    quote?: string;
-    quoteSource?: string;
     references?: string[];
     referenceNames?: Record<string, string>;
     // Only beside the files they point into; a record without files holds the wire's labels in its text.
     imageRefs?: StoredImageRef[];
-};
+    quotes?: ChatQuote[];
+}
 
-const storage = persistedJson<Record<string, DraftRecord>>(
+const storage = persistedJson<Record<string, PackedDraft>>(
     storageKey,
-    (raw) => (raw ? (JSON.parse(raw) as Record<string, DraftRecord>) : {}),
+    (raw) => (raw ? (JSON.parse(raw) as Record<string, PackedDraft>) : {}),
     {},
     () => chatStorageLegacyKeys('drafts')
 );
@@ -71,11 +95,16 @@ export function draftWithLineFeeds(draft: ChatDraft): ChatDraft {
 
     const { text, refs } = withLineFeeds(draft.text, draft.imageRefs ?? []);
 
-    return { ...draft, text, ...(draft.imageRefs === undefined ? {} : { imageRefs: [...refs] }) };
+    return {
+        ...draft,
+        text,
+        ...(draft.imageRefs === undefined ? {} : { imageRefs: [...refs] }),
+        ...movedQuotes(draft.quotes, (place) => place - carriageReturns(draft.text, place))
+    };
 }
 
 export function isEmptyDraft(draft: ChatDraft): boolean {
-    return draft.text.trim() === '' && draft.attachments.length === 0 && draft.quote === '';
+    return draft.text.trim() === '' && draft.attachments.length === 0;
 }
 
 /*
@@ -97,15 +126,47 @@ function trackDraft(chatId: string, held: boolean): void {
     useDrafts.setState({ ids: held ? [...ids, chatId] : ids.filter((id) => id !== chatId) });
 }
 
-/*
- * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
- * next composer of the chat finds the files here for as long as the page lives.
- */
-const useUnstoredDrafts = create<{ byChat: Record<string, { draft: ChatDraft; record: string }> }>(() => ({ byChat: {} }));
+interface UnstoredDrafts {
+    /*
+     * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
+     * next composer of the chat finds the files here for as long as the page lives.
+     */
+    byChat: Record<string, { draft: ChatDraft; record: string }>;
 
-/* Whether the files of a chat's draft end with the page; never where the app keeps nothing past it anyway. */
-export function useFilesUnstored(chatId: string): boolean {
-    return useUnstoredDrafts((state) => state.byChat[chatId] !== undefined && Boolean(chatStorageAdapter()));
+    /* The chats whose draft storage did not take at all, not even without its files. */
+    refused: readonly string[];
+}
+
+const useUnstoredDrafts = create<UnstoredDrafts>(() => ({ byChat: {}, refused: [] }));
+
+/* What of a chat's draft ends with the page, the whole of it or its files; null where the app keeps nothing past it anyway. */
+export function useUnstoredPart(chatId: string): 'draft' | 'files' | null {
+    return useUnstoredDrafts((state) => {
+        if (!chatStorageAdapter()) {
+            return null;
+        }
+
+        return state.refused.includes(chatId) ? 'draft' : state.byChat[chatId] === undefined ? null : 'files';
+    });
+}
+
+/* Every draft goes to storage in one record, so a write it takes keeps what it refused before as well. */
+function writeDrafts(drafts: Record<string, PackedDraft>): boolean {
+    const stored = storage.write(drafts);
+
+    if (stored && useUnstoredDrafts.getState().refused.length > 0) {
+        useUnstoredDrafts.setState({ refused: [] });
+    }
+
+    return stored;
+}
+
+function trackRefused(chatId: string): void {
+    const { refused } = useUnstoredDrafts.getState();
+
+    if (!refused.includes(chatId)) {
+        useUnstoredDrafts.setState({ refused: [...refused, chatId] });
+    }
 }
 
 function trackUnstored(chatId: string, unstored: { draft: ChatDraft; record: string } | null): void {
@@ -121,6 +182,17 @@ export function readDraft(chatId: string): ChatDraft {
     // What was typed a moment ago is the draft, whether or not storage has it yet.
     flushDrafts();
 
+    const draft = storedDraft(chatId);
+
+    // Another window may have written it since, and a composer that opens with that draft changed nothing.
+    if (listeners.size > 0) {
+        lastKnown.set(chatId, draft);
+    }
+
+    return draft;
+}
+
+function storedDraft(chatId: string): ChatDraft {
     const record = storage.read()[chatId];
 
     if (!record) {
@@ -134,21 +206,46 @@ export function readDraft(chatId: string): ChatDraft {
         return unstored.draft;
     }
 
+    return unpackDraft(record);
+}
+
+/*
+ * A draft as JSON, for a host that carries it to another device. The places where the text names a
+ * file are kept by the file's place in the list, since `imageRefs` only means something on this page.
+ * Without its files the text holds the labels a person can read in their place.
+ */
+export function packDraft(draft: ChatDraft, { files = true }: { files?: boolean } = {}): PackedDraft {
+    return recordOf(draft, files);
+}
+
+/* The draft a `packDraft` came from. What it leaves out is empty. */
+export function unpackDraft(record: PackedDraft): ChatDraft {
     const attachments = record.attachments ?? [];
     const imageRefs = restoredImageRefs(record.text, record.imageRefs, attachments);
+    const body = upgradedBody(record, imageRefs);
 
     return {
-        text: record.text,
         mentions: record.mentions ?? [],
         skills: record.skills ?? [],
         chats: record.chats ?? [],
         attachments,
-        quote: record.quote ?? '',
-        quoteSource: record.quoteSource ?? null,
         references: record.references ?? [],
         ...(record.referenceNames === undefined ? {} : { referenceNames: record.referenceNames }),
-        ...(imageRefs.length === 0 ? {} : { imageRefs })
+        ...body
     };
+}
+
+/* A draft used to hold one quote apart from its text, with everything typed as its answer. It is read as that point. */
+function upgradedBody(record: PackedDraft & { quote?: unknown; quoteSource?: unknown }, imageRefs: ImageRef[]): DraftBody {
+    const { text, quote, quoteSource } = record;
+
+    if (typeof quote !== 'string' || quote === '') {
+        const quotes = validDraftQuotes(text, record.quotes);
+
+        return { text, ...(imageRefs.length === 0 ? {} : { imageRefs }), ...(quotes.length === 0 ? {} : { quotes }) };
+    }
+
+    return quotedBody(quote, typeof quoteSource === 'string' ? quoteSource : null, { text, imageRefs });
 }
 
 /*
@@ -167,11 +264,16 @@ let pendingTimer: ReturnType<typeof setTimeout> | null = null;
  * since it costs no storage.
  */
 export function writeDraftSoon(chatId: string, draft: ChatDraft): void {
+    const changed = noteDraft(chatId, draft);
     pending.set(chatId, draft);
     trackDraft(chatId, !isEmptyDraft(draft));
 
     if (pendingTimer === null) {
         pendingTimer = setTimeout(flushDrafts, DRAFT_WRITE_DELAY_MS);
+    }
+
+    if (changed) {
+        tellListeners(chatId, draft);
     }
 }
 
@@ -188,6 +290,16 @@ export function flushDrafts(): void {
 }
 
 export function writeDraft(chatId: string, draft: ChatDraft): void {
+    const changed = noteDraft(chatId, draft);
+
+    storeDraft(chatId, draft);
+
+    if (changed) {
+        tellListeners(chatId, draft);
+    }
+}
+
+function storeDraft(chatId: string, draft: ChatDraft): void {
     // A draft that waited is older than this one.
     pending.delete(chatId);
 
@@ -197,14 +309,14 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     if (isEmptyDraft(draft)) {
         trackUnstored(chatId, null);
         delete drafts[chatId];
-        storage.write(drafts);
+        writeDrafts(drafts);
 
         return;
     }
 
     drafts[chatId] = recordOf(draft, true);
 
-    if (storage.write(drafts)) {
+    if (writeDrafts(drafts)) {
         trackUnstored(chatId, null);
 
         return;
@@ -213,39 +325,446 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     // A file can outgrow the storage quota; the text is the part worth keeping then.
     const record = recordOf(draft, false);
     drafts[chatId] = record;
-    storage.write(drafts);
+
+    if (!writeDrafts(drafts)) {
+        trackRefused(chatId);
+    }
+
     trackUnstored(chatId, draft.attachments.length === 0 ? null : { draft, record: JSON.stringify(record) });
 }
 
-function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
+function recordOf(draft: ChatDraft, withFiles: boolean): PackedDraft {
     const imageRefs = withFiles ? storedImageRefs(draft) : [];
+    // Without its files a pill has nothing to point at, so the text keeps the label a person can read.
+    const { text, quotes = [] } = withFiles ? draft : toWire(draft);
 
     return {
-        // Without its files a pill has nothing to point at, so the text keeps the label a person can read.
-        text: withFiles ? draft.text : toWire(draft).text,
+        text,
         mentions: draft.mentions,
         skills: draft.skills,
         chats: draft.chats,
         ...(withFiles ? { attachments: draft.attachments } : {}),
         ...(imageRefs.length === 0 ? {} : { imageRefs }),
-        quote: draft.quote,
-        ...(draft.quoteSource === null ? {} : { quoteSource: draft.quoteSource }),
+        ...(quotes.length === 0 ? {} : { quotes }),
         references: draft.references,
         ...namesOf(draft)
     };
 }
 
-function namesOf(draft: ChatDraft): Pick<DraftRecord, 'referenceNames'> {
+function namesOf(draft: ChatDraft): Pick<PackedDraft, 'referenceNames'> {
     return draft.referenceNames === undefined ? {} : { referenceNames: draft.referenceNames };
 }
 
-/* Text handed to a draft from outside the composer goes under what was already typed, never over it. */
-export function joinDraftText(current: string, added: string): string {
-    return current.trim() === '' ? added : `${current.replace(/\s+$/, '')}\n\n${added}`;
+type DraftListener = (chatId: string, draft: ChatDraft) => void;
+
+const listeners = new Set<DraftListener>();
+
+/* The draft each chat had when it last changed, kept only while somebody listens. */
+const lastKnown = new Map<string, ChatDraft>();
+
+/*
+ * Tells a host each time a person's draft changes. It is called on every keystroke, so whoever sends
+ * it on waits a moment first. A draft written as it already was is no change, and neither is one
+ * that `setDraft` put there, so two devices that follow each other never echo.
+ */
+export function listenDrafts(listener: DraftListener): () => void {
+    // An entry of its own, so the same function given twice is two listeners.
+    const entry: DraftListener = (chatId, draft) => listener(chatId, draft);
+    listeners.add(entry);
+
+    return () => {
+        listeners.delete(entry);
+
+        if (listeners.size === 0) {
+            lastKnown.clear();
+        }
+    };
+}
+
+/* Remembers the draft and says whether it differs from the one before it. Read ahead of the write, while storage still holds that one. */
+function noteDraft(chatId: string, draft: ChatDraft): boolean {
+    if (listeners.size === 0) {
+        return false;
+    }
+
+    const before = lastKnown.get(chatId) ?? pending.get(chatId) ?? storedDraft(chatId);
+    lastKnown.set(chatId, draft);
+
+    return !sameDraft(before, draft);
+}
+
+function tellListeners(chatId: string, draft: ChatDraft): void {
+    for (const listener of [...listeners]) {
+        // One that fails keeps nobody else from the draft, nor the message that empties the box from going out.
+        try {
+            // An async function is a listener as well, whatever the type says it returns.
+            const answer: unknown = listener(chatId, draft);
+            void Promise.resolve(answer).catch(reportListener);
+        } catch (error) {
+            reportListener(error);
+        }
+    }
+}
+
+function reportListener(error: unknown): void {
+    console.error('A listener for drafts failed.', error);
+}
+
+function sameList(first: readonly string[], second: readonly string[]): boolean {
+    return first.length === second.length && first.every((entry, index) => entry === second[index]);
+}
+
+function sameFiles(first: readonly ChatAttachmentUpload[], second: readonly ChatAttachmentUpload[]): boolean {
+    return (
+        first.length === second.length &&
+        first.every((upload, index) => {
+            const other = second[index]!;
+
+            return upload === other || (upload.name === other.name && upload.mime === other.mime && upload.data === other.data);
+        })
+    );
+}
+
+function sameNames(first: Readonly<Record<string, string>> = {}, second: Readonly<Record<string, string>> = {}): boolean {
+    const ids = Object.keys(first);
+
+    return ids.length === Object.keys(second).length && ids.every((id) => first[id] === second[id]);
+}
+
+export function sameQuotes(first: readonly DraftQuote[] = [], second: readonly DraftQuote[] = []): boolean {
+    const plain = (quotes: readonly DraftQuote[]): unknown => quotes.map(({ from, to, answer, source }) => [from, to, answer.from, answer.to, source?.itemId]);
+
+    return JSON.stringify(plain(first)) === JSON.stringify(plain(second));
+}
+
+function sameDraft(first: ChatDraft, second: ChatDraft): boolean {
+    return (
+        first === second ||
+        (first.text === second.text &&
+            sameList(first.mentions, second.mentions) &&
+            sameList(first.skills, second.skills) &&
+            sameList(first.chats, second.chats) &&
+            sameList(first.references, second.references) &&
+            sameNames(first.referenceNames, second.referenceNames) &&
+            sameFiles(first.attachments, second.attachments) &&
+            // By place, since a file read from storage again has another key.
+            JSON.stringify(storedImageRefs(first)) === JSON.stringify(storedImageRefs(second)) &&
+            sameQuotes(first.quotes, second.quotes))
+    );
 }
 
 export function union(first: readonly string[], second: readonly string[]): string[] {
     return [...first, ...second.filter((entry) => !first.includes(entry))];
+}
+
+function tokensOf(names: Iterable<[string, string]>): ReferenceToken[] {
+    return [...names].map(([id, name]) => ({ id, name }));
+}
+
+type Names = ReadonlyMap<string, string>;
+
+/*
+ * The references a draft draws, as the editor and a send read it: of two picks with one name the first is
+ * the one drawn, and one a person deleted again has no part in a join. One picked before names were kept
+ * goes by the name the other draft has for it.
+ */
+function drawnReferences(draft: ChatDraft, other: ChatDraft): ChipRange[] {
+    const tokens = [...draft.chats, ...draft.references].flatMap((id) => {
+        const name = draft.referenceNames?.[id] ?? other.referenceNames?.[id];
+
+        return name === undefined ? [] : [{ id, name }];
+    });
+
+    return shownChips(draft, tokens).filter(({ kind }) => kind === 'reference');
+}
+
+/* What stands for a reference under these names. One in `asText` keeps its words without the `#` in front. */
+function spelling(text: string, reference: ChipRange, names: Names, asText: ReadonlySet<ChipRange>): string {
+    return asText.has(reference) ? text.slice(reference.from + 1, reference.to) : `#${names.get(reference.value)!}`;
+}
+
+/* The draft with its references under these names, and where each then stands. */
+function respelled(draft: ChatDraft, references: readonly ChipRange[], names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } {
+    const { text, at } = rewritten(draft.text, references, (index) => spelling(draft.text, references[index]!, names, asText));
+
+    const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
+
+    return { body: { text, imageRefs: draft.imageRefs?.map(moved), ...movedQuotes(draft.quotes, at) }, places: references.map(moved) };
+}
+
+/* The numbers that stand behind `#name` in the texts. */
+function numbersBehind(name: string, texts: readonly string[]): Set<number> {
+    const token = `#${name} `;
+    const numbers = new Set<number>();
+
+    for (const text of texts) {
+        for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+            const digits = /^\d+/.exec(text.slice(at + token.length, at + token.length + 16));
+
+            if (digits !== null) {
+                numbers.add(Number(digits[0]));
+            }
+        }
+    }
+
+    return numbers;
+}
+
+// How often a text is read for its names, far more than a draft a person wrote takes. What has no name by then becomes text.
+const NAME_READINGS = 12;
+
+interface Naming {
+    /* The references whose places have to find their own id, in text order. */
+    references: readonly ChipRange[];
+    /* The name each id is to get when no other has it, in the order they choose. */
+    wanted: Names;
+    /*
+     * The names that stay, in a text that something came into. Words that already stood there may read as what
+     * came in, as they do when they are typed later. Without it every name may change and no word becomes a reference.
+     */
+    fixed?: Names;
+    picks: Pick<ChipDraft, 'mentions' | 'skills' | 'attachments'>;
+    /* The texts the names go into, whose numbers they pass over. */
+    texts: readonly string[];
+    written(names: Names, asText: ReadonlySet<ChipRange>): { body: Pick<ChipDraft, 'text' | 'imageRefs' | 'quotes'>; places: readonly TextRange[] };
+}
+
+/*
+ * One name for each thing a text points at. Where two want the same name the later one gets a number,
+ * since a name finds what it stands for. The text is read the way the editor will, and a name that
+ * is found anywhere but at its own places gets another number. All numbers that stand in the texts
+ * are passed over at once, so a long list of them costs no reading each. A reference no name can
+ * save, such as one that now stands in a fence, becomes text for good: a later join would find
+ * another view in it.
+ */
+function ownNames({ references, wanted, fixed, picks, texts, written }: Naming): { names: Names; asText: ReadonlySet<ChipRange> } {
+    const names = new Map(fixed);
+    const taken = new Set(names.values());
+    const numbers = new Map<string, number>();
+    const asText = new Set<ChipRange>();
+    const free = references.filter(({ value }) => fixed?.has(value) !== true);
+
+    const nameAll = (ids: Iterable<string>, texts: readonly string[]): void => {
+        const standing = new Map<string, Set<number>>();
+
+        for (const id of ids) {
+            const name = wanted.get(id)!;
+            let number = (numbers.get(id) ?? 0) + 1;
+            let given = number === 1 ? name : `${name} ${number}`;
+
+            if (number > 1 || taken.has(given)) {
+                // A file or a skill may hold the name with a number too, and would take its place.
+                const passed = standing.get(name) ?? numbersBehind(name, [...texts, ...picks.mentions, ...picks.skills]);
+                standing.set(name, passed);
+                number = Math.max(number, 2);
+
+                while (passed.has(number) || taken.has(`${name} ${number}`)) {
+                    number += 1;
+                }
+
+                // The next one of this name starts behind it.
+                passed.add(number);
+                given = `${name} ${number}`;
+            }
+
+            taken.delete(names.get(id) ?? '');
+            taken.add(given);
+            numbers.set(id, number);
+            names.set(id, given);
+        }
+    };
+
+    nameAll(wanted.keys(), texts);
+
+    for (let left = NAME_READINGS; free.length > asText.size; left--) {
+        // The words of the ones that became text may hold a name again, and there is no reading left to find out.
+        if (left === 0) {
+            free.forEach((reference) => asText.add(reference));
+
+            break;
+        }
+
+        const { body, places } = written(names, asText);
+        const shown = shownChips({ ...picks, ...body }, tokensOf(names));
+        const own = new Map(references.flatMap((reference, index) => (asText.has(reference) ? [] : [[places[index]!.from, reference.value]])));
+        const again = new Set<string>();
+        const lost: ChipRange[] = [];
+        let next = 0;
+
+        for (const chip of shown) {
+            const id = own.get(chip.from);
+
+            if (chip.kind !== 'reference' || id === chip.value || (fixed !== undefined && id === undefined)) {
+                continue;
+            }
+
+            // A name that stays makes the one it covers move on.
+            const other = fixed?.has(chip.value) === true ? id : chip.value;
+
+            if (other !== undefined && fixed?.has(other) !== true) {
+                again.add(other);
+            }
+        }
+
+        for (const [index, reference] of references.entries()) {
+            const { from, to } = places[index]!;
+
+            while (next < shown.length && shown[next]!.to <= from) {
+                next++;
+            }
+
+            const cover = shown[next];
+
+            if (asText.has(reference) || fixed?.has(reference.value) === true || (cover?.kind === 'reference' && cover.from < to)) {
+                continue;
+            }
+
+            // Nothing drawn here is code or a pill, and a file that ends in the name takes any number behind it as well.
+            if (cover === undefined || cover.from >= to || cover.to <= from + 1 + wanted.get(reference.value)!.length) {
+                lost.push(reference);
+            } else {
+                again.add(reference.value);
+            }
+        }
+
+        if (again.size === 0 && lost.length === 0) {
+            break;
+        }
+
+        if (left === 2) {
+            lost.push(...free.filter(({ value }) => again.has(value)));
+            again.clear();
+        }
+
+        lost.forEach((reference) => asText.add(reference));
+
+        const standing = new Set(free.filter((reference) => !asText.has(reference)).map(({ value }) => value));
+        [...names.keys()].filter((id) => !standing.has(id) && fixed?.has(id) !== true).forEach((id) => names.delete(id));
+
+        nameAll(
+            [...again].filter((id) => standing.has(id)),
+            [body.text]
+        );
+    }
+
+    return { names, asText };
+}
+
+/*
+ * Two drafts as one. Where both texts hold another name for the same thing, the one below takes over
+ * that of the one above. Where they hold one name for two things, the one below gets a number.
+ */
+function joinedAlike(above: ChatDraft, below: ChatDraft): { body: DraftBody; names: Names } {
+    const inAbove = drawnReferences(above, below);
+    const inBelow = drawnReferences(below, above);
+    const references = [...inAbove, ...inBelow];
+    const wanted = new Map<string, string>();
+
+    const want = (id: string, name: string): void => {
+        if (!wanted.has(id)) {
+            wanted.set(id, name);
+        }
+    };
+
+    inAbove.forEach(({ value, from, to }) => want(value, above.text.slice(from + 1, to)));
+    inBelow.forEach(({ value, from, to }) => want(value, below.text.slice(from + 1, to)));
+
+    const picks = {
+        mentions: union(above.mentions, below.mentions),
+        skills: union(above.skills, below.skills),
+        attachments: [...above.attachments, ...below.attachments]
+    };
+
+    const written = (names: Names, asText: ReadonlySet<ChipRange>): { body: DraftBody; places: TextRange[] } => {
+        const top = respelled(above, inAbove, names, asText);
+        const bottom = respelled(below, inBelow, names, asText);
+        const body = joinBodies(top.body, bottom.body);
+        const offset = body.text.length - bottom.body.text.length;
+
+        return { body, places: [...top.places, ...bottom.places.map(({ from, to }) => ({ from: from + offset, to: to + offset }))] };
+    };
+
+    const { names, asText } = ownNames({ references, wanted, picks, texts: [above.text, below.text], written });
+
+    return { body: written(names, asText).body, names: references.length > asText.size ? names : new Map() };
+}
+
+/*
+ * The names for references that came into a draft at `place`, by a pick or a paste, by the same rule as a
+ * join. Only what came in is written anew: an undo brings the text around it back as it was, and that has to
+ * find its names. For that reason a pick whose chip was deleted keeps its name as well. `held` is what the
+ * draft pointed at already, and `spelled` every reference that what came in spells.
+ */
+export function namesInPlace(
+    draft: ChipDraft,
+    place: TextRange,
+    came: readonly ReferenceToken[],
+    held: readonly ReferenceToken[],
+    spelled: readonly ReferenceToken[] = came
+): { changes: Array<TextRange & { insert: string }>; tokens: ReferenceToken[] } {
+    if (came.length === 0) {
+        return { changes: [], tokens: [] };
+    }
+
+    const referencesIn = (tokens: readonly ReferenceToken[], end?: number): ChipRange[] =>
+        shownChips(draft, tokens, end).filter(({ kind }) => kind === 'reference');
+
+    // Read up to the place alone, since what came in may have joined on to the last one.
+    const around = [...referencesIn(held, place.from), ...referencesIn(held).filter(({ from }) => from >= place.to)];
+    // A name in plain text that goes on in the words behind it is not one.
+    const inside = referencesIn(spelled, place.to).filter(({ from, to }) => from >= place.from && (to < place.to || isTokenEnd(draft.text[place.to])));
+    const isNew = (reference: ChipRange): boolean => inside.includes(reference) && came.some(({ id }) => id === reference.value);
+    const references = [...around, ...inside].sort((a, b) => a.from - b.from);
+
+    const written: Naming['written'] = (given, words) => {
+        const { text, at } = rewritten(draft.text, references, (index) => spelling(draft.text, references[index]!, given, words));
+        const moved = <Range extends TextRange>(range: Range): Range => ({ ...range, from: at(range.from), to: at(range.to) });
+
+        return {
+            body: { text, imageRefs: draft.imageRefs?.map(moved), quotes: draft.quotes?.map(moved) },
+            places: references.map(moved)
+        };
+    };
+
+    /* The names while these stay, and which of what came in then reads as another view because of the words behind it. */
+    const namedWith = (fixed: Names): { names: Names; asText: ReadonlySet<ChipRange>; misread: ChipRange[] } => {
+        const wanted = new Map(inside.filter(({ value }) => !fixed.has(value)).map(({ value, from, to }) => [value, draft.text.slice(from + 1, to)]));
+        const { names, asText } = ownNames({ references, wanted, fixed, picks: draft, texts: [draft.text], written });
+        const { body, places } = written(names, asText);
+        const read = new Map(shownChips({ ...draft, ...body }, tokensOf(names)).map((chip) => [chip.from, chip.value]));
+        const misread = references.filter(
+            (reference, index) => isNew(reference) && fixed.has(reference.value) && read.get(places[index]!.from) !== reference.value
+        );
+
+        return { names, asText, misread };
+    };
+
+    const fixed = new Map(held.map(({ id, name }) => [id, name]));
+    const first = namedWith(fixed);
+    // One that has no chip elsewhere can take a new name instead.
+    const renamed = first.misread.filter(({ value }) => !around.some((reference) => reference.value === value));
+    renamed.forEach(({ value }) => fixed.delete(value));
+    const { names, asText: words, misread } = renamed.length === 0 ? first : namedWith(fixed);
+    const asText = new Set([...words, ...misread]);
+
+    const changes = inside
+        .map((reference) => ({ from: reference.from, to: reference.to, insert: spelling(draft.text, reference, names, asText) }))
+        .filter(({ from, to, insert }) => insert !== draft.text.slice(from, to));
+
+    const given = [...names.values()];
+
+    const tokens = came.flatMap(({ id, name }) => {
+        const own = names.get(id);
+
+        if (own !== undefined) {
+            return [{ id, name: own }];
+        }
+
+        // One without a chip, such as in code, comes along only while no name could be read as the other.
+        return given.some((other) => name.startsWith(other) || other.startsWith(name)) ? [] : [{ id, name }];
+    });
+
+    return { changes, tokens };
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
@@ -258,18 +777,14 @@ const NO_ROOM_RESERVED: ReservedRoom = { count: 0, bytes: 0 };
 
 /*
  * A queued message taken back to edit goes above what was typed since, with its files beside the
- * draft's. A quote it was sent with is part of its text; the draft keeps the one it holds. Both sides
- * keep the pictures their text names: the ranges of what was typed move down with it, and since a
- * number is only the place of a first mention, two messages that each name an "image 1" read 1 and 2
- * once joined.
- *
- * All of it or none: when a file does not fit within the limits, the draft comes back as it was with
- * the files that stood in the way. Half a message would lose those files and leave a placeholder in
- * the text that names nothing, so whoever asked keeps the whole message until it fits.
+ * draft's. The numbers are given anew, since each is only the place of a first mention: two messages
+ * that each name an "image 1" read 1 and 2 once joined. All of it or none: when a file does not fit
+ * within the limits, the draft comes back as it was with the files that stood in the way. Half a
+ * message would lose those files and leave a placeholder in the text that names nothing.
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
-    taken: Omit<ChatDraft, 'quote' | 'quoteSource'>,
+    taken: ChatDraft,
     reserved: ReservedRoom = NO_ROOM_RESERVED
 ): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
     const checked = checkAttachmentLimits(
@@ -282,134 +797,126 @@ export function takeBackIntoDraft(
         return { draft: current, rejected: checked.rejected };
     }
 
-    const alone = current.text.trim() === '';
-    const text = alone ? taken.text : joinDraftText(taken.text, current.text);
+    const { body, names } = joinedAlike(taken, current);
     const attachments = [...taken.attachments, ...current.attachments];
-    // A box that was emptied keeps its names, and a newer one would no longer be in the text that comes back.
-    const names = { ...taken.referenceNames, ...(alone ? {} : current.referenceNames) };
-
-    const imageRefs = validImageRefs(
-        text,
-        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(current.imageRefs ?? [], text.length - current.text.length))],
-        attachments
-    );
+    const { text, imageRefs: refs = [], quotes = [] } = body;
+    // One without a name in either draft goes by the name it has now, which only the host knows.
+    const isKept = (id: string): boolean => names.has(id) || (taken.referenceNames?.[id] ?? current.referenceNames?.[id]) === undefined;
+    const imageRefs = validImageRefs(text, refs, attachments);
 
     return {
         draft: {
             text,
             mentions: union(taken.mentions, current.mentions),
             skills: union(taken.skills, current.skills),
-            chats: union(taken.chats, current.chats),
+            chats: union(taken.chats, current.chats).filter(isKept),
             attachments,
-            quote: current.quote,
-            quoteSource: current.quoteSource,
-            references: union(taken.references, current.references),
-            ...(Object.keys(names).length === 0 ? {} : { referenceNames: names }),
-            ...(imageRefs.length === 0 ? {} : { imageRefs })
+            references: union(taken.references, current.references).filter(isKept),
+            ...(names.size === 0 ? {} : { referenceNames: Object.fromEntries(names) }),
+            ...(imageRefs.length === 0 ? {} : { imageRefs }),
+            ...(quotes.length === 0 ? {} : { quotes })
         },
         rejected: []
     };
 }
 
-// The blank lines a text opens with, which say nothing; the indentation of the first line that holds something is not among them.
-const BLANK_LINES_BEFORE = /^(?:[ \t]*\r?\n)+/;
-
 /*
- * A text with a label in it, as it leaves. Indentation on its first line stays where it means
- * something: four columns are code, where a label is text and names nothing, and a list marker
- * counts the lines under it from where it stands. That is how the draft was read when its files were
- * numbered and put in order, so cut off, a label would name another file, or one where it named
- * none, to everyone who reads the message. Anything less, the blank lines before it and the white
- * space after it change nothing a reader sees.
+ * A draft as it leaves: pills as the wire's labels, with the files they name first, and each quote as
+ * a blockquote with its answer under it. The length limit counts this text and the send hands it
+ * over, so the two never disagree.
  */
-function trimmedAsRead(text: string): string {
-    const body = text.replace(BLANK_LINES_BEFORE, '').trimEnd();
-    let column = 0;
-    let at = 0;
-
-    for (; at < body.length; at++) {
-        if (body[at] === ' ') {
-            column += 1;
-        } else if (body[at] === '\t') {
-            column += 4 - (column % 4);
-        } else {
-            break;
-        }
+export function outgoingMessage(draft: ChatDraft): Pick<ChatDraft, 'text' | 'attachments'> & { quotes?: ChatQuote[] } {
+    if (draft.quotes !== undefined && draft.quotes.length > 0) {
+        return toWire({ ...quotesAsMarkdown(draft), attachments: draft.attachments });
     }
 
-    return column >= 4 || /[-+*0-9]/.test(body.charAt(at)) ? body : body.trimStart();
+    const wire = toWire(draft);
+
+    return { ...wire, text: trimmedAsRead(wire.text) };
 }
 
-// A whole label, as a person or a pill wrote it. Half of one (`[Image #`, `[File #N]`) is plain text and leaves trimmed.
-const LABEL = /\[(?:Image|File) #[1-9][0-9]{0,2}\]/;
-
-/*
- * The text of a draft as it leaves: pills as the wire's labels, without the white space around it,
- * under its quote. The one text both the length limit counts and the send hands over, so the two
- * never disagree.
- *
- * A text that holds a label keeps the indentation its reading rests on (`trimmedAsRead`), whoever
- * wrote that label. A message taken back from the queue holds the labels it had in code as plain
- * characters, with no pill on them: they were code because of that indentation, and they must be
- * code again when the message is sent a second time. A text without a label leaves trimmed, byte for
- * byte as it always did.
- */
-export function outgoingText(draft: ChatDraft): string {
-    const { text } = toWire(draft);
-
-    return withQuote(draft.quote, LABEL.test(text) ? trimmedAsRead(text) : text.trim());
+/* A message as a draft again; its labels become pills of its own files, and its quotes the lines they were typed as. */
+export function sentDraft(
+    message: Pick<ChatQueuedMessage, 'text' | 'quotes' | 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>,
+    uploads: ChatAttachmentUpload[]
+): ChatDraft {
+    return {
+        ...quotesAsDraft(fromWire(message.text, uploads, message.quotes)),
+        mentions: message.mentions ?? [],
+        skills: message.skills ?? [],
+        chats: message.chats ?? [],
+        attachments: uploads,
+        references: message.references ?? [],
+        ...(message.referenceNames === undefined ? {} : { referenceNames: message.referenceNames })
+    };
 }
 
 /*
  * A message that comes back to the box (one the host did not take, or one taken out of the queue)
- * goes back as the draft it was, pills and files included, above what was typed since. Its quote is
- * the draft's quote again, unless another one was picked meanwhile: then it stays with its text as
- * the blockquote it was sent as. When its files do not fit beside the ones added since, nothing is
- * joined and they come back rejected: the caller keeps the whole message apart rather than lose them.
+ * goes back as the draft it was, above what was typed since. When its files do not fit beside the
+ * ones added since, nothing is joined and they come back rejected, so the caller can keep the whole
+ * message.
  */
 export function giveBackUnsent(
     current: ChatDraft,
     unsent: ChatDraft,
     reserved: ReservedRoom = NO_ROOM_RESERVED
 ): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
-    const ownQuote = current.quote === '';
-    const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
-
-    const merged = takeBackIntoDraft(
-        current,
-        {
-            ...unsent,
-            text,
-            ...(unsent.imageRefs === undefined ? {} : { imageRefs: shiftImageRefs(unsent.imageRefs, text.length - unsent.text.length) })
-        },
-        reserved
-    );
-
-    if (merged.rejected.length > 0) {
-        return merged;
-    }
+    const merged = takeBackIntoDraft(current, unsent, reserved);
 
     // Into an empty box it is the draft it was, with nothing to join.
-    if (isEmptyDraft(current)) {
-        return { draft: unsent, rejected: [] };
+    return merged.rejected.length === 0 && isEmptyDraft(current) ? { draft: unsent, rejected: [] } : merged;
+}
+
+/*
+ * Two drafts of one chat as one, the first above the second, for a person who keeps both. The files
+ * of the first have to fit beside those of the second: when they do not, the second comes back as it
+ * was with the files that stood in the way.
+ */
+export function joinDrafts(above: ChatDraft, below: ChatDraft): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    return giveBackUnsent(below, above);
+}
+
+const replacers = createComposerRegistry<(draft: ChatDraft) => void>();
+
+export function takeDraftReplacements(chatId: string, take: (draft: ChatDraft) => void): () => void {
+    return replacers.register(chatId, take);
+}
+
+/*
+ * Puts another draft in a chat in place of the one it holds, such as one typed on another device. A
+ * mounted composer shows it at once; one with a queued message open keeps that message and shows the
+ * draft after it. A file still being read is left out, and a send that waits for one is called off.
+ */
+export function setDraft(chatId: string, draft: ChatDraft): void {
+    const read = draftWithLineFeeds(draft);
+    // The editor leaves out a place that names no file or quote, which would come back as a change nobody made.
+    const next = {
+        ...read,
+        ...(read.imageRefs === undefined ? {} : { imageRefs: validImageRefs(read.text, read.imageRefs, read.attachments) }),
+        ...(read.quotes === undefined ? {} : { quotes: validDraftQuotes(read.text, read.quotes) })
+    };
+
+    if (listeners.size > 0) {
+        lastKnown.set(chatId, next);
     }
 
-    return ownQuote ? { draft: { ...merged.draft, quote: unsent.quote, quoteSource: unsent.quoteSource }, rejected: merged.rejected } : merged;
+    storeDraft(chatId, next);
+    replacers.latest(chatId)?.(next);
 }
 
 type DraftTaker = (text: string) => void;
 
-/* The composers on screen, by chat. One that is not mounted reads what was offered from storage when it is. */
-const takers = new Map<string, DraftTaker>();
+/* Text handed to a draft from outside the composer goes under what was already typed, never over it. */
+export function withText(draft: ChatDraft, added: string): ChatDraft {
+    return { ...draft, ...joinBodies(draft, { text: added }) };
+}
+
+/* A composer that is not mounted reads what was offered from storage when it is. */
+const takers = createComposerRegistry<DraftTaker>();
 
 export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
-    takers.set(chatId, take);
-
-    return () => {
-        if (takers.get(chatId) === take) {
-            takers.delete(chatId);
-        }
-    };
+    return takers.register(chatId, take);
 }
 
 /*
@@ -417,7 +924,7 @@ export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
  * composer owns its draft and writes it back to storage itself, so it has to be the one to take it.
  */
 export function offerDraft(chatId: string, text: string): void {
-    const take = takers.get(chatId);
+    const take = takers.latest(chatId);
 
     if (take) {
         take(text);
@@ -426,6 +933,6 @@ export function offerDraft(chatId: string, text: string): void {
     }
 
     const current = readDraft(chatId);
-    // Appended, so the ranges of what was there still stand; a label in the offered text names nothing here.
-    writeDraft(chatId, { ...current, text: joinDraftText(current.text, text) });
+    // A label in the offered text names nothing here.
+    writeDraft(chatId, withText(current, text));
 }

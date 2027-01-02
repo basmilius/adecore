@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clampShift, maxShift, shiftNeed, shiftThumb, sidewaysDelta, type WheelStep } from './shift.ts';
+import { clampShift, maxShift, shiftNeed, sidewaysDelta, type WheelStep } from './shift.ts';
 
 function step(extra: Partial<WheelStep>): WheelStep {
     return { deltaX: 0, deltaY: 0, deltaMode: 0, shiftKey: false, ...extra };
@@ -50,24 +50,5 @@ describe('the sideways part of a wheel step', () => {
     test('steps in lines and pages are counted in pixels', () => {
         expect(sidewaysDelta(step({ deltaX: 2, deltaMode: 1 }), 300)).toBe(32);
         expect(sidewaysDelta(step({ deltaX: 1, deltaMode: 2 }), 300)).toBe(300);
-    });
-});
-
-describe('the thumb of the indicator', () => {
-    test('is as wide as the share of the content the rows show', () => {
-        expect(shiftThumb(0, 100, 200, 300)).toEqual({ left: 0, width: 150 });
-    });
-
-    test('travels the track as the rows slide', () => {
-        expect(shiftThumb(50, 100, 200, 300)).toEqual({ left: 25, width: 150 });
-        expect(shiftThumb(100, 100, 200, 300)).toEqual({ left: 50, width: 150 });
-    });
-
-    test('stays large enough to see', () => {
-        expect(shiftThumb(0, 10_000, 200, 300).width).toBe(24);
-    });
-
-    test('fills the track when there is nothing to slide', () => {
-        expect(shiftThumb(0, 0, 200, 300)).toEqual({ left: 0, width: 200 });
     });
 });

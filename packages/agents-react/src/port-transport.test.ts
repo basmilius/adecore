@@ -106,9 +106,11 @@ describe('portTransport', () => {
 
     test('a frame the port refuses to send fails its request instead of throwing', async () => {
         const { port } = fakePort();
+        const cause = new DOMException('could not be cloned', 'DataCloneError');
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
 
         port.send = () => {
-            throw new DOMException('could not be cloned', 'DataCloneError');
+            throw cause;
         };
 
         const transport = portTransport(port);
@@ -116,6 +118,8 @@ describe('portTransport', () => {
         const failure = await asked.catch((e: unknown) => e);
         expect(errorCode(failure)).toBe('not-sent');
         expect((failure as Error).message).toBe('Could not reach the agents. Try again.');
+        expect(warn).toHaveBeenCalledWith('Could not send a chat.list request', cause);
+        warn.mockRestore();
     });
 
     test('closing fails what still waits as a lost connection and refuses what comes after', async () => {

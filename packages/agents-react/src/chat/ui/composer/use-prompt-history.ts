@@ -1,12 +1,13 @@
-import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload, ChatUserItem } from '@adecore/agent-contracts';
+import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload, ChatQuote, ChatUserItem } from '@adecore/agent-contracts';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { useChatRow } from '../../../state/chats';
 import { readStoredAttachments } from '../../attachments';
-import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
-import { fromWire, readableLabels } from '../../image-refs';
+import { draftWithLineFeeds, sameQuotes, sentDraft, takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { readableLabels } from '../../image-refs';
+import { quotesAsDraft } from '../../quote';
 import type { ComposerDraft } from './use-composer-draft';
 
 // How many sent prompts the arrow keys walk back through, per chat.
@@ -28,6 +29,7 @@ export interface PromptHistory {
 interface SentPrompt {
     id: string;
     text: string;
+    quotes?: ChatQuote[];
     picks: Pick<ChatDraft, 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>;
     attachments: readonly ChatAttachment[];
 }
@@ -36,6 +38,7 @@ function sentPrompt(item: ChatUserItem): SentPrompt {
     return {
         id: item.id,
         text: item.text,
+        ...(item.quotes === undefined ? {} : { quotes: item.quotes }),
         picks: {
             mentions: item.mentions ?? [],
             skills: item.skills ?? [],
@@ -50,41 +53,50 @@ function sentPrompt(item: ChatUserItem): SentPrompt {
 
 interface Walk {
     index: number;
-    /* The text the box holds for the recalled prompt; any other text is an edit. */
-    text: string;
+    /* The draft the box holds for the recalled prompt; any other is an edit, or something that came in from outside. */
+    shown: ChatDraft;
     /* What the box held when the walk began, which it holds again once the walk is left. */
     before: ChatDraft;
+}
+
+/* Whether the box still holds a recalled prompt as it was put there, without an edit, a quote or a message that came back. */
+function stillShows(draft: ChatDraft, shown: ChatDraft): boolean {
+    return draft.text === shown.text && sameQuotes(draft.quotes, shown.quotes) && draft.attachments.length === shown.attachments.length;
 }
 
 /*
  * A sent prompt as the box takes it, beside what it held before the walk. With its files read back, its
  * labels are pills on them again; without, or when they would not fit, its labels read as words.
  */
-export function recalledDraft(
+function recalledDraft(
     before: ChatDraft,
     prompt: SentPrompt,
     uploads: ChatAttachmentUpload[] | null,
     wordOf: (kind: ChatAttachmentKind, n: number) => string
 ): ChatDraft {
     if (uploads !== null) {
-        const named = takeBackIntoDraft(before, { ...prompt.picks, ...fromWire(prompt.text, uploads), attachments: uploads });
+        const named = takeBackIntoDraft(before, { ...sentDraft(prompt, uploads), ...prompt.picks });
 
         if (named.rejected.length === 0) {
             return named.draft;
         }
     }
 
-    return takeBackIntoDraft(before, { ...prompt.picks, text: readableLabels(prompt.text, prompt.attachments, wordOf), attachments: [] }).draft;
+    const words = quotesAsDraft(readableLabels(prompt.text, prompt.attachments, wordOf, prompt.quotes));
+
+    return takeBackIntoDraft(before, { ...prompt.picks, ...words, attachments: [] }).draft;
 }
 
 /* The prompts sent in this chat, for the arrow keys to put back in an empty box with the files they were sent with. */
-export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft' | 'setDraft'>): PromptHistory {
+export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft' | 'setDraft' | 'latest'>): PromptHistory {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
     const order = useChatRow(chatId, (row) => row?.order);
     const items = useChatRow(chatId, (row) => row?.structure);
-    const [walk, setWalk] = useState<Walk | null>(null);
+    const [begun, setWalk] = useState<Walk | null>(null);
+    // Leaving a walk puts the box back, so a walk is over once the box holds anything a person would lose by that.
+    const walk = begun !== null && stillShows(box.draft, begun.shown) ? begun : null;
     // Counted up by every step and every end of a walk, so files read back late land only on the step that asked for them.
     const steps = useRef(0);
     // The files read back during this walk, by message, so a step back and forth reads them once.
@@ -117,16 +129,18 @@ export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft
         const step = steps.current + 1;
         steps.current = step;
 
-        const put = (uploads: ChatAttachmentUpload[] | null): void => {
-            const draft = recalledDraft(before, prompt, uploads, wordOf);
+        const put = (uploads: ChatAttachmentUpload[] | null): ChatDraft => {
+            // As the box will hold it, or a prompt with other line ends would read as edited at once.
+            const draft = draftWithLineFeeds(recalledDraft(before, prompt, uploads, wordOf));
 
-            setWalk({ index, text: draft.text, before });
+            setWalk({ index, shown: draft, before });
             box.setDraft(draft);
+
+            return draft;
         };
 
         const known = read.current.get(prompt.id);
-
-        put(known ?? null);
+        const words = put(known ?? null);
 
         if (known !== undefined || prompt.attachments.length === 0) {
             return;
@@ -135,7 +149,7 @@ export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft
         // The words stay when the files cannot be read back, such as once the host let go of them.
         void readStoredAttachments((attachment) => host.attachments.read(scope.id, chatId, attachment.id), prompt.attachments).then(
             (uploads) => {
-                if (steps.current === step) {
+                if (steps.current === step && stillShows(box.latest.current, words)) {
                     read.current.set(prompt.id, uploads);
                     put(uploads);
                 }
@@ -178,12 +192,12 @@ export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft
     };
 
     return {
-        recalled: (text) => walk !== null && text === walk.text,
+        recalled: (text) => walk !== null && text === walk.shown.text,
         recall,
         forget: end,
         leave,
         edited: (text) => {
-            if (walk !== null && text !== walk.text) {
+            if (begun !== null && text !== begun.shown.text) {
                 end();
             }
         }

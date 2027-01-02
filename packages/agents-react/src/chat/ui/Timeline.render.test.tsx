@@ -1,22 +1,21 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { HOST_TASK_ORIGIN, type ChatToolItem, type ProviderInfo } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
-import { ChatHostProvider, type ChatHost, type CommandLook, type ToolLook } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook, type ToolRunCard } from '../../host/host';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
+import { useProvidersStore } from '../../state/providers';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
-import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
+import { useTimelineFlash } from '../timeline-flash';
+import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
-const scope: ChatScope = {
-    id: 'render-test',
-    keyOf: (chatId) => `render-test/${chatId}`,
-    owns: (key) => key.startsWith('render-test/'),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} } as unknown as ChatScope['transport'],
-    chats: { loadEarlier: async () => undefined } as unknown as ChatScope['chats']
-};
+const scope = testScope('render-test', { transport: IDLE_TRANSPORT, chats: { loadEarlier: async () => undefined } });
 
 const KEY = scope.keyOf('chat');
 
@@ -90,20 +89,6 @@ const NO_HOST: Partial<ChatHost> = {};
 async function mounted(layout: Layout, activeTurnId: string | null, run: (mount: Mounted) => Promise<void>, setup: Setup = {}): Promise<void> {
     const page = createPage();
 
-    const fromPage = [
-        'window',
-        'document',
-        'Node',
-        'Element',
-        'HTMLElement',
-        'SVGElement',
-        'getComputedStyle',
-        'requestAnimationFrame',
-        'cancelAnimationFrame'
-    ] as const;
-
-    const names = [...fromPage, 'ResizeObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
     const view = page.window as unknown as { Element: { prototype: object }; HTMLElement: { prototype: object } };
 
     const heightOf = (element: HTMLElement): number => {
@@ -153,30 +138,25 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
         configurable: true
     });
 
-    // No styles at all here, so a padding reads as nothing.
-    page.window.getComputedStyle ??= () => ({}) as CSSStyleDeclaration;
     const frames = new Map<number, FrameRequestCallback>();
     let nextFrame = 1;
 
-    page.window.requestAnimationFrame = (callback: FrameRequestCallback) => {
-        const id = nextFrame++;
-        frames.set(id, callback);
+    const restoreGlobals = lendPage(page, {
+        SVGElement: page.window.SVGElement,
+        // No styles at all here, so a padding reads as nothing.
+        getComputedStyle: page.window.getComputedStyle ?? (() => ({})),
+        requestAnimationFrame: (callback: FrameRequestCallback) => {
+            const id = nextFrame++;
+            frames.set(id, callback);
 
-        return id;
-    };
+            return id;
+        },
+        cancelAnimationFrame: (id: number) => {
+            frames.delete(id);
+        },
+        ResizeObserver: ManualResizeObserver
+    });
 
-    page.window.cancelAnimationFrame = (id: number) => {
-        frames.delete(id);
-    };
-
-    (page.window as unknown as { ResizeObserver: unknown }).ResizeObserver = ManualResizeObserver;
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: ManualResizeObserver, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
     const root = createRoot(page.host);
     const tracker = renderTracker(page.host);
     const commits: Fiber[][] = [];
@@ -238,16 +218,7 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
         await act(async () => root.unmount());
         ManualResizeObserver.all.clear();
         useChats.getState().forget(KEY);
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 }
 
@@ -426,7 +397,7 @@ test('growing a reply cannot hide earlier rows while the thread still fits witho
 
 test('loading an older page keeps the reader on the same message', async () => {
     const items: ChatThreadItem[] = Array.from({ length: 40 }, (_, index) => ({
-        id: `reply-${index}`,
+        id: `paged-${index}`,
         kind: 'assistant',
         turnId: null,
         createdAt: index + 1,
@@ -448,16 +419,56 @@ test('loading an older page keeps the reader on the same message', async () => {
                 scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
             });
 
-            expect(page.host.querySelector('[data-item-id="reply-25"]')).not.toBeNull();
+            expect(page.host.querySelector('[data-item-id="paged-25"]')).not.toBeNull();
             layout.rowHeights.unshift(...Array(20).fill(56));
             await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: items.slice(0, 20), history: { start: 0, cursor: null } }));
             expect(scroller.scrollTop).toBe(1400);
             await act(async () => scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true })));
-            expect(page.host.querySelector('[data-item-id="reply-25"]')).not.toBeNull();
+            expect(page.host.querySelector('[data-item-id="paged-25"]')).not.toBeNull();
         },
         { items: items.slice(20) }
     );
 });
+
+for (const [what, jump] of [
+    ['a message', () => jumpToTimelineItem(KEY, 'reply-3')],
+    ['a turn', () => jumpToTimelineTurn(KEY, 'turn-old', 'prompt')]
+] as const) {
+    test(`a jump to ${what} on a page that fails to load says so and is over`, async () => {
+        const items: ChatThreadItem[] = Array.from({ length: 20 }, (_, index) => ({
+            id: `reply-${index + 20}`,
+            kind: 'assistant',
+            turnId: null,
+            createdAt: index + 21,
+            text: `Reply ${index + 20}`,
+            streaming: false
+        }));
+
+        const toasts: unknown[] = [];
+        const load = spyOn(scope.chats, 'loadEarlier').mockImplementation(() => Promise.reject(new Error('No answer')));
+
+        try {
+            await mounted(
+                { rowHeights: Array(21).fill(56), composerHeight: 0, clampScroll: true },
+                null,
+                async () => {
+                    await act(async () => useChats.getState().reset(KEY, infoOf(null), items, { history: { start: 20, cursor: 'g:20' }, pending: [] }));
+                    // The thread itself asks for the page near its top as well.
+                    load.mockClear();
+                    await act(async () => void jump());
+                    expect(load).toHaveBeenCalledTimes(1);
+                    expect(toasts).toEqual([{ kind: 'error', title: 'Could not load earlier messages', description: 'No answer' }]);
+
+                    await act(async () => useChats.getState().apply(KEY, { type: 'item', item: { ...items[0]!, id: 'reply-40', createdAt: 41 } }));
+                    expect(load).toHaveBeenCalledTimes(1);
+                },
+                { items, host: { notify: (toast) => void toasts.push(toast) } }
+            );
+        } finally {
+            load.mockRestore();
+        }
+    });
+}
 
 test('the strip follows a message coming out from under the composer while the reader scrolls inside a long reply', async () => {
     // The second message is in the virtualizer's range the whole time, so only the scroll itself can tell the strip.
@@ -521,13 +532,13 @@ function shellThread(): ChatThreadItem[] {
     ];
 }
 
-/* The text of each tool line without its time, semibold in asterisks and what only a screen reader reads in parentheses. */
+/* The text of each tool line without its time, the brand in asterisks and what only a screen reader reads in parentheses. */
 function linesOf(host: HTMLElement): string[] {
     return [...host.querySelectorAll('.group\\/line')].map((line) => {
         const copy = line.cloneNode(true) as HTMLElement;
         copy.querySelector('time')?.remove();
 
-        for (const bold of copy.querySelectorAll('.font-semibold')) {
+        for (const bold of copy.querySelectorAll('.font-medium')) {
             bold.textContent = `*${bold.textContent}*`;
         }
 
@@ -544,12 +555,12 @@ test('tool groups keep the host program branding, and opening a single call reve
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['Used *Orbit* probe 1 times', 'Used *Orbit* link 2 times', 'Ran 1 command']);
+            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', '*Command*ls -la']);
             expect(page.host.querySelectorAll('[data-mark="orbit"]')).toHaveLength(2);
-            const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
+            const group = page.host.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]')[1]!;
             await act(async () => group.click());
             expect(group.getAttribute('aria-expanded')).toBe('true');
-            expect(linesOf(page.host)).toContain('*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep');
+            expect(linesOf(page.host).filter((line) => line.startsWith('*Orbit* Link'))).toHaveLength(2);
         },
         { items: shellThread(), host: LOOKS_HOST }
     );
@@ -568,7 +579,7 @@ test('a turn that only compacted shows the divider, and no line of how long it w
         async ({ page }) => {
             const text = page.host.textContent ?? '';
             expect(text).toContain('Context compacted from');
-            expect(text).not.toContain('Worked for');
+            expect(text).not.toContain('Worked');
         },
         { items }
     );
@@ -641,7 +652,7 @@ test('without looks every shell run reads as a command group', async () => {
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['Ran 1 command', 'Ran 2 commands', 'Ran 1 command']);
+            expect(linesOf(page.host)).toEqual(['*Command*sleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', '*Command*ls -la']);
             expect(page.host.querySelector('[data-mark]')).toBeNull();
         },
         { items: shellThread() }
@@ -674,8 +685,6 @@ test('a call of a tool look reads as its tool, with the host names for its value
         { rowHeights: [40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
-            await act(async () => group.click());
             expect(linesOf(page.host)).toContain('*Orbit* Probelaunch probe=Main Deck(probe-1) wait=5');
             expect(page.host.querySelectorAll('[data-mark="orbit"]').length).toBeGreaterThan(0);
         },
@@ -717,7 +726,6 @@ test('a value a tool look names as a reference is the reference chip, which open
         { rowHeights: [40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            await act(async () => page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click());
             const chip = page.host.querySelector<HTMLElement>('.group\\/line [data-chip="reference"]')!;
             expect(chip.getAttribute('data-chip-value')).toBe('deck-1');
             expect(chip.textContent).toBe('#Main Deck');
@@ -750,18 +758,117 @@ test('a failed call leaves its group and its line in their own tone and says so 
         null,
         async ({ page }) => {
             const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
-            expect(linesOf(page.host)).toEqual(['Used *Orbit* link 3 times · 2 failed']);
+            expect(linesOf(page.host)).toEqual(['Used Orbit link 3 times2 failed']);
             expect(group.className).not.toContain('text-status-error');
-            expect(group.querySelector('.text-status-error')?.textContent).toBe(' · 2 failed');
+            expect(group.querySelector('.text-status-error')?.textContent).toBe('2 failed');
             await act(async () => group.click());
             const failed = [...page.host.querySelectorAll<HTMLElement>('[data-find-item] .group\\/line')].filter((line) =>
-                line.textContent?.includes('Failed')
+                line.textContent?.endsWith('failed')
             );
             expect(failed).toHaveLength(2);
             expect(failed.map((line) => line.className.includes('text-status-error'))).toEqual([false, false]);
-            expect(failed.map((line) => line.querySelector('.text-status-error')?.textContent)).toEqual(['Failed', 'Failed']);
+            expect(failed.map((line) => line.querySelector('span.text-status-error:last-of-type')?.textContent)).toEqual(['failed', 'failed']);
         },
         { items: [link('a', 'error', 1), link('b', 'done', 2), link('c', 'error', 3)], host: LOOKS_HOST }
+    );
+});
+
+test('a jump to a call that gave way to the row of its task, or to a request a limit refused, lands on the row that stands for it', async () => {
+    const callOf = (id: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 1,
+        turnId: 't',
+        toolUseId: id,
+        name: 'mcp__orbit__crew_start',
+        input: {},
+        output: 'task-1',
+        state: 'done',
+        parentToolUseId: null
+    });
+
+    const turn: ChatThreadItem = { id: 't', kind: 'turn', createdAt: 0, turnId: 't', state: 'done', endedAt: 9, costUsd: 0 };
+    const other: ChatThreadItem = { ...callOf('other'), name: 'Bash', input: { command: 'ls' } };
+    const reply: ChatThreadItem = { id: 'reply', kind: 'assistant', createdAt: 8, turnId: 't', text: 'Under way.', streaming: false };
+
+    const task: ChatThreadItem = {
+        id: 'task-task-1',
+        kind: 'subagent',
+        createdAt: 2,
+        turnId: 't',
+        toolUseId: 'task-task-1',
+        description: 'Check the deck',
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 2,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        origin: HOST_TASK_ORIGIN
+    };
+
+    const refused: ChatThreadItem = {
+        id: 'refused',
+        kind: 'note',
+        createdAt: 10,
+        turnId: null,
+        level: 'error',
+        text: 'The request failed: rate limit',
+        limit: { kind: 'usage' },
+        parentToolUseId: 'task-task-1'
+    };
+
+    const limit = { kind: 'usage' as const };
+
+    const gathered: ChatThreadItem[] = [
+        { id: 't2', kind: 'turn', createdAt: 11, turnId: 't2', state: 'error', endedAt: 12, costUsd: 0, limit },
+        { id: 't2-error', kind: 'note', createdAt: 12, turnId: 't2', level: 'error', text: 'Usage limit', limit }
+    ];
+
+    const CREW: ToolLook = {
+        server: 'orbit',
+        Mark: () => null,
+        describe: (label) => ({ label }),
+        openedTasks: ({ output }) => (output === null ? null : [output])
+    };
+
+    let missing = 0;
+
+    await mounted(
+        { rowHeights: [40, 40, 56, 40], composerHeight: 0 },
+        null,
+        async () => {
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'start', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('task-task-1');
+
+            await act(async () => {
+                jumpToTimelineTurn(KEY, 't2', 'prompt');
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'other', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).not.toBe('limit-refused');
+
+            await act(async () => {
+                jumpToTimelineItem(KEY, 'refused', { flash: true, onMissing: () => missing++ });
+            });
+
+            expect(useTimelineFlash.getState().target?.rowId).toBe('limit-refused');
+            expect(missing).toBe(0);
+        },
+        { items: [turn, other, callOf('start'), task, reply, refused, ...gathered], host: { toolLooks: [CREW] } }
     );
 });
 
@@ -937,6 +1044,29 @@ test('a retained reading position republishes its jump-to-end state after Activi
     });
 });
 
+test('a message of a chat whose provider cannot fork offers a fork once another provider can take it', async () => {
+    const provider = (kind: string, fork: boolean) => ({ kind, installed: true, capabilities: { chat: true, fork } }) as unknown as ProviderInfo;
+    const turn: ChatThreadItem = { id: 'turn-1', kind: 'turn', turnId: 'turn-1', createdAt: 1, state: 'done', endedAt: 2, costUsd: 0 };
+    const setup = { items: [turn, ...threadOf().slice(0, 2)], info: { ...infoOf(null), provider: 'plain' }, host: { fork: () => undefined } };
+
+    try {
+        await mounted(
+            { rowHeights: [60, 60, 60], composerHeight: 0 },
+            null,
+            async ({ page }) => {
+                const offered = () => page.host.querySelectorAll('[aria-label="Fork from here"]').length;
+                await act(async () => useProvidersStore.getState().setProviders(scope.id, [provider('plain', false)]));
+                expect(offered()).toBe(0);
+                await act(async () => useProvidersStore.getState().setProviders(scope.id, [provider('plain', false), provider('claude', true)]));
+                expect(offered()).toBeGreaterThan(0);
+            },
+            setup
+        );
+    } finally {
+        useProvidersStore.getState().forget(scope.id);
+    }
+});
+
 test('usage ticks on chat status do not re-render Timeline or MessageActions', async () => {
     await mounted({ rowHeights: [60, 60, 60, 60, 60, 60, 40], composerHeight: 0 }, 'turn-3', async ({ commits }) => {
         await act(async () => {
@@ -997,6 +1127,85 @@ test('a structural update in the live turn does not re-render an earlier app-car
 
             expect(drawnCards).toEqual([]);
             expect(cardRenders).toBe(initialRenders);
+        },
+        { host }
+    );
+});
+
+test('a call opened to watch its output stays open while others join it and once it settles', async () => {
+    const call = (id: string, state: 'done' | 'running'): ChatThreadItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 40,
+        turnId: 'turn-3',
+        toolUseId: id,
+        name: 'Bash',
+        input: { command: id },
+        output: state === 'running' ? null : `${id} is through`,
+        state,
+        parentToolUseId: null
+    });
+
+    await mounted({ rowHeights: Array.from({ length: 12 }, () => 40), composerHeight: 0 }, 'turn-3', async ({ page }) => {
+        const apply = (item: ChatThreadItem) => act(async () => useChats.getState().apply(KEY, { type: 'item', item }));
+        const line = (words: string) => [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes(words));
+
+        await apply(call('make', 'running'));
+        await act(async () => line('make')!.click());
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+
+        await apply(call('ls', 'running'));
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+
+        await apply(call('make', 'done'));
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+        expect(page.host.textContent).toContain('make is through');
+    });
+});
+
+test('a find opens a group that opened by itself and a person closed', async () => {
+    const call = (id: string): ChatThreadItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 40,
+        turnId: 'turn-3',
+        toolUseId: id,
+        name: 'Bash',
+        input: { command: id },
+        output: null,
+        state: 'running',
+        parentToolUseId: null
+    });
+
+    let options: TimelineFindOptions | null = null;
+
+    const host: Partial<ChatHost> = {
+        useTimelineFind: (given) => {
+            options = given;
+
+            return { open: false, bar: null, reveal: null, hitRows: [], currentRow: null };
+        }
+    };
+
+    const group = () => options!.rows.find((row) => row.kind === 'work-group')!;
+
+    await mounted(
+        { rowHeights: Array.from({ length: 12 }, () => 40), composerHeight: 0 },
+        'turn-3',
+        async ({ page }) => {
+            const line = (words: string) => [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes(words))!;
+
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('make') }));
+            await act(async () => line('make').click());
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('ls') }));
+            expect(group()).toMatchObject({ expanded: true });
+            await act(async () => options!.openGroup(group().toggleId));
+            expect(group()).toMatchObject({ expanded: true });
+
+            await act(async () => line('2 commands').click());
+            expect(group()).toMatchObject({ expanded: false });
+            await act(async () => options!.openGroup(group().toggleId));
+            expect(group()).toMatchObject({ expanded: true });
         },
         { host }
     );
@@ -1104,5 +1313,60 @@ test('an older page that arrives while a reply streams leaves a reader at the en
             expect(timelineAtEnd('chat')).toBe(true);
         },
         { items: newestPage('running', true) }
+    );
+});
+
+test('a card that gathers draws what it went on over as the thread does, and a menu there finds its row', async () => {
+    const card: ToolRunCard = {
+        takes: () => true,
+        gathers: true,
+        Card: ({ steps, expanded, onToggle }) => (
+            <div>
+                <button type="button" data-card onClick={onToggle}>
+                    {steps.map((step) => (step.kind === 'aside' ? `${step.said} (${step.calls}, ${step.failed})` : step.id)).join(', ')}
+                </button>
+                {expanded && steps.map((step) => step.kind === 'aside' && <section key={step.id}>{step.content}</section>)}
+            </div>
+        )
+    };
+    const call = (id: string, name: string): ChatToolItem => ({
+        id,
+        kind: 'tool',
+        turnId: 'turn-g',
+        createdAt: 1,
+        toolUseId: id,
+        name,
+        input: { command: 'ls -la' },
+        output: 'src',
+        state: 'done',
+        parentToolUseId: null
+    });
+    const items: ChatThreadItem[] = [
+        call('look', 'mcp__orbit__look'),
+        { id: 'said', kind: 'assistant', turnId: 'turn-g', createdAt: 1, text: 'Now the **next** window.', streaming: false },
+        call('shell', 'Bash'),
+        call('act', 'mcp__orbit__act')
+    ];
+
+    await mounted(
+        { rowHeights: [40, 60], composerHeight: 0 },
+        'turn-g',
+        async ({ page }) => {
+            const button = page.host.querySelector('[data-card]')!;
+            expect(button.textContent).toBe('look, Now the next window. (1, 0), act');
+            expect(page.host.querySelector('[data-item-id="shell"]')).toBeNull();
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            const drawn = [...page.host.querySelectorAll<HTMLElement>('section [data-item-id]')];
+            expect(drawn.map((row) => row.dataset.itemId)).toEqual(['said', 'shell']);
+            expect(drawn[0]!.querySelector('strong')?.textContent).toBe('next');
+            expect(drawn[1]!.textContent).toContain('ls -la');
+
+            await act(async () => button.dispatchEvent(new page.window.Event('click', { bubbles: true })));
+            expect(page.host.querySelector('section')).toBeNull();
+            await act(async () => void jumpToTimelineItem(KEY, 'said', { flash: true }));
+            expect(page.host.querySelector('section [data-item-id="said"] .chat-flash')).not.toBeNull();
+        },
+        { items, host: { toolLooks: [{ server: 'orbit', Mark: () => null, describe: (name) => ({ label: name }), runCard: card }] } }
     );
 });

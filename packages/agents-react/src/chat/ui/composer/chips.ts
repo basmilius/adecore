@@ -8,8 +8,9 @@ import { MarkGlyph } from '../../../agents/AgentIcon';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import type { HostSkill, ReferenceIconProps } from '../../../host/host';
 import type { ReferableKind, ReferenceStep } from '../../../host/references';
+import { draftChipRanges } from '../../draft-chips';
 import { tokenOf } from '../../image-refs';
-import { chipRanges, namedChipParts, withNamedChips, type ReferenceToken } from '../../mentions';
+import { namedChipParts, type ReferenceToken } from '../../mentions';
 import { useUploadThumbnail } from '../../thumbnails';
 import { CHIP_IN_EDITOR, MENTION_TONE, REFERENCE_TONE, SKILL_TONE, TOKEN_ICON_IN_EDITOR } from '../chips';
 import { FileChip, ImageChip } from '../ImageChip';
@@ -18,6 +19,7 @@ import { referenceGlyph } from '../reference-icons';
 import { ReferenceTrail } from '../ReferenceTrail';
 import { codeRanges } from './editor';
 import { imagesOf, pillsOf } from './image-field';
+import { quotesOf } from './quote-field';
 
 interface ChipChoices {
     mentions: string[];
@@ -45,7 +47,17 @@ const referenceMark = Decoration.mark({ class: `${REFERENCE_TONE} ${CHIP_IN_EDIT
 
 const roots = new WeakMap<HTMLElement, Root>();
 
-class ReferenceIcon extends WidgetType {
+/* A widget that draws with React, whose root is kept in `roots` under the element `toDOM` returned. */
+abstract class RootWidget extends WidgetType {
+    override destroy(dom: HTMLElement): void {
+        const root = roots.get(dom);
+        roots.delete(dom);
+        // The editor drops a widget inside React's own commit, where a root may not unmount at once.
+        queueMicrotask(() => root?.unmount());
+    }
+}
+
+class ReferenceIcon extends RootWidget {
     readonly id: string;
     readonly kind: ReferableKind;
     readonly hostIcon: ComponentType<ReferenceIconProps> | null;
@@ -85,20 +97,13 @@ class ReferenceIcon extends WidgetType {
 
         return holder;
     }
-
-    override destroy(dom: HTMLElement): void {
-        const root = roots.get(dom);
-        roots.delete(dom);
-        // The editor drops a widget inside React's own commit, where a root may not unmount at once.
-        queueMicrotask(() => root?.unmount());
-    }
 }
 
 /*
  * A model or an account in place of its whole token: the CLI's mark in the color of the account it runs
  * on, and the name the machine knows it by. The token is one atom, so the caret steps over it whole.
  */
-class NamedChipWidget extends WidgetType {
+class NamedChipWidget extends RootWidget {
     readonly cli: AgentKind;
     readonly look: NamedChipLook;
 
@@ -142,16 +147,10 @@ class NamedChipWidget extends WidgetType {
 
         return chip;
     }
-
-    override destroy(dom: HTMLElement): void {
-        const root = roots.get(dom);
-        roots.delete(dom);
-        queueMicrotask(() => root?.unmount());
-    }
 }
 
 /* A skill of the host's own in place of its `$name`: the host's mark and the title. One atom, like a named chip. */
-class HostSkillWidget extends WidgetType {
+class HostSkillWidget extends RootWidget {
     readonly skill: HostSkill;
 
     constructor(skill: HostSkill) {
@@ -176,12 +175,6 @@ class HostSkillWidget extends WidgetType {
 
         return chip;
     }
-
-    override destroy(dom: HTMLElement): void {
-        const root = roots.get(dom);
-        roots.delete(dom);
-        queueMicrotask(() => root?.unmount());
-    }
 }
 
 /* The pill of a picture with the thumbnail of its upload, which is made once and then found again. */
@@ -198,7 +191,7 @@ function DraftImageChip({ upload, n, lit }: { upload: ChatAttachmentUpload; n: n
  * the same number is the same widget, and another number or a change of light only draws its
  * contents again.
  */
-class ImageChipWidget extends WidgetType {
+class ImageChipWidget extends RootWidget {
     readonly key: string;
     readonly n: number;
     readonly upload: ChatAttachmentUpload;
@@ -250,12 +243,6 @@ class ImageChipWidget extends WidgetType {
 
         return true;
     }
-
-    override destroy(dom: HTMLElement): void {
-        const root = roots.get(dom);
-        roots.delete(dom);
-        queueMicrotask(() => root?.unmount());
-    }
 }
 
 /*
@@ -295,10 +282,7 @@ function chipMarks(state: EditorState): ChipMarks {
     const marks: Range<Decoration>[] = [];
     const atoms: Range<Decoration>[] = [];
     const text = state.doc.toString();
-    const code = codeRanges(state);
     const lit = state.facet(choices).images?.lit ?? null;
-    // No token reaches into a pill: the placeholder under it is the file's, whatever a name happens to spell.
-    const taken = [...code, ...imagesOf(state).refs];
 
     for (const pill of pillsOf(state)) {
         const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(tokenOf(pill.kind, pill.n));
@@ -308,8 +292,9 @@ function chipMarks(state: EditorState): ChipMarks {
         atoms.push(atom);
     }
 
-    // `@a.ts` in backticks is code, not a mention.
-    for (const range of withNamedChips(text, chipRanges(text, mentions, skills, taken, references), taken)) {
+    const taken = { code: codeRanges(state), images: imagesOf(state).refs, quotes: quotesOf(state) };
+
+    for (const range of draftChipRanges(text, { mentions, skills, references }, taken)) {
         if (range.kind === 'model' || range.kind === 'account') {
             // A named range always holds a `<cli>/`, since the pattern that found it requires one.
             const { cli, id, account } = namedChipParts(range.value)!;
@@ -359,7 +344,8 @@ const chipField = StateField.define<ChipMarks>({
         tr.docChanged ||
         tr.startState.facet(choices) !== tr.state.facet(choices) ||
         syntaxTree(tr.startState) !== syntaxTree(tr.state) ||
-        imagesOf(tr.startState) !== imagesOf(tr.state)
+        imagesOf(tr.startState) !== imagesOf(tr.state) ||
+        quotesOf(tr.startState) !== quotesOf(tr.state)
             ? chipMarks(tr.state)
             : marks,
     provide: (field) => [EditorView.decorations.from(field, (value) => value.marks), EditorView.atomicRanges.of((view) => view.state.field(field).atoms)]

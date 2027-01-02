@@ -37,6 +37,15 @@ describe('an image in a reply', () => {
         expect(render('![Lamp](images/lamp.png)', null)).toContain('<img src="images/lamp.png" alt="Lamp"/>');
     });
 
+    test.each(['//cdn.example.com/lamp.png', '//server/share/lamp.png', '/%5Cserver/share/lamp.png'])(
+        '%p names another host, so it never goes to the host as a file',
+        (target) => {
+            const html = render(`![Lamp](${target})`, '/repo');
+            expect(html).toContain(`<img src="${target}" alt="Lamp"/>`);
+            expect(html).not.toContain('<figure');
+        }
+    );
+
     test('a host without one keeps the image as written', () => {
         expect(render('![Lamp](/home/me/lamp.png)', null, {})).toContain('<img src="/home/me/lamp.png" alt="Lamp"/>');
     });

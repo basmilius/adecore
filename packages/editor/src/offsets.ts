@@ -1,6 +1,6 @@
 import type { DocumentChange } from '@adecore/editor-core';
 
-/* Where an offset is after a batch of changes. One inside a replaced range lands after the new text. */
+/* Where an offset is after a batch of changes, as the document moves a caret. One inside a replaced range, or at an insertion, lands after the new text. */
 export function mapOffset(offset: number, changes: readonly DocumentChange[]): number {
     let delta = 0;
 
@@ -9,7 +9,7 @@ export function mapOffset(offset: number, changes: readonly DocumentChange[]): n
             break;
         }
 
-        if (offset < change.to || (offset === change.from && change.from === change.to)) {
+        if (offset < change.to) {
             return change.from + delta + change.insertedLength;
         }
 
@@ -36,7 +36,7 @@ export function offsetMapper(changes: readonly DocumentChange[]): (offset: numbe
             const middle = (low + high) >>> 1;
             const change = changes[middle]!;
 
-            if (change.to < offset || (change.to === offset && change.from !== change.to)) {
+            if (change.to <= offset) {
                 low = middle + 1;
             } else {
                 high = middle;

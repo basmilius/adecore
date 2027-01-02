@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { UI_TONES, uiDescription, uiPropList, type UiPlaces } from './prop-list.ts';
+import { parseUiEventTime } from './event-time.ts';
+import { UI_TONES, uiPropList } from './prop-list.ts';
 
 export const UI_CATALOG_VERSION = 1;
 export const UiToneSchema = z.enum(UI_TONES);
@@ -13,7 +14,11 @@ const rows = z.array(z.record(z.string(), z.unknown())).max(1000);
 const empty = z.strictObject({});
 const tone = UiToneSchema.optional();
 const tones = z.record(z.string(), UiToneSchema).optional();
+const moment = text.refine((value) => parseUiEventTime(value) !== null, 'Give a time as HH:MM, a date as YYYY-MM-DD, or both as YYYY-MM-DDTHH:MM.');
 const cell = z.enum(['text', 'number', 'bytes', 'duration', 'date', 'file', 'tag', 'percent']);
+
+const UI_WEATHER_CONDITIONS = ['clear', 'partly', 'cloudy', 'fog', 'drizzle', 'rain', 'snow', 'thunder', 'wind'] as const;
+const UI_LINE_ICONS = ['calendar', 'clock', 'commit', 'merge', 'message', 'moon', 'person', 'release', 'sun'] as const;
 
 export const UI_GROUPS = {
     status: { description: 'Summarize a result or show progress.', rules: 'Use one leading Summary. Children are inline prose, not headings or tables.' },
@@ -22,14 +27,6 @@ export const UI_GROUPS = {
     content: {
         description: 'Include code, attachments and sources.',
         rules: 'Image accepts a chat attachment or generated="latest", never a URL or a local path. Gallery and Compare take chat attachments too. Model takes a chat attachment of a model file, and is shown only when the person asks to see a model, never on your own after writing or changing one. The host says how to attach a file of your own.'
-    },
-    places: {
-        description: 'Show places on a map the host draws.',
-        rules: 'Never a tile or map URL. The host chooses the map.',
-        placing: {
-            coordinates: 'Give lat and lon in decimal degrees for every Place.',
-            addresses: 'Give lat and lon in decimal degrees, or an address the host looks up.'
-        }
     },
     links: { description: 'Refer to a host-owned resource.', rules: 'The host checks every target. No arbitrary navigation or file reads.' },
     inputs: {
@@ -71,7 +68,15 @@ export const UI_CATALOG = {
     Progress: {
         group: 'status',
         description: 'Progress with a label; omit value for indeterminate progress.',
-        schema: z.strictObject({ value: number.nonnegative().optional(), max: number.positive().optional(), tone, detail: text.optional() }),
+        schema: z.strictObject({
+            value: number.nonnegative().optional(),
+            max: number.positive().optional(),
+            tone,
+            detail: text.optional(),
+            // The count over a thin bar, or segments a person can count.
+            layout: z.enum(['count', 'segments']).optional()
+        }),
+        unannounced: ['layout'],
         text: 'label',
         quantity: { props: ['value', 'max'] },
         example: '<Progress value={7} max={12}>Files migrated</Progress>'
@@ -86,7 +91,13 @@ export const UI_CATALOG = {
     Step: {
         group: 'status',
         description: 'One step in a sequence.',
-        schema: z.strictObject({ state: z.enum(['done', 'running', 'pending', 'failed', 'skipped']).default('pending'), detail: text.optional() }),
+        schema: z.strictObject({
+            state: z.enum(['done', 'running', 'pending', 'failed', 'skipped']).default('pending'),
+            detail: text.optional(),
+            // What makes the step done, on a line under it.
+            until: text.optional()
+        }),
+        unannounced: ['until'],
         parent: 'Steps',
         needs: 'state=done|running|pending|failed|skipped',
         text: 'label',
@@ -113,10 +124,127 @@ export const UI_CATALOG = {
         text: 'title',
         aliases: { time: 'at', date: 'at' }
     },
+    Flow: {
+        group: 'status',
+        description: 'How something works, as numbered hops in order.',
+        schema: empty,
+        unannounced: true,
+        children: ['Hop'],
+        count: { min: 1, max: 32 },
+        example:
+            '<Flow><Hop at="0 s" detail="This happens often.">The phone reports a new network</Hop><Hop aside="With an answer nothing changes">The app asks whether the route still works</Hop></Flow>'
+    },
+    Hop: {
+        group: 'status',
+        description: 'One hop of a Flow; at is when it happens, detail explains it and aside is the way it goes otherwise.',
+        schema: z.strictObject({ at: text.optional(), detail: text.optional(), aside: text.optional() }),
+        unannounced: true,
+        parent: 'Flow',
+        text: 'title',
+        aliases: { time: 'at', description: 'detail', branch: 'aside' }
+    },
+    Checks: {
+        group: 'status',
+        description: 'What was checked after a piece of work, and what was not.',
+        schema: empty,
+        unannounced: true,
+        children: ['Check'],
+        count: { min: 1, max: 100 },
+        example: '<Checks><Check>Unit tests</Check><Check done={false} detail="No machine at hand">Windows</Check></Checks>'
+    },
+    Check: {
+        group: 'status',
+        description: 'One check, done unless done is false; children say what it covers.',
+        schema: z.strictObject({ done: z.boolean().default(true), detail: text.optional() }),
+        unannounced: true,
+        parent: 'Checks',
+        text: 'label'
+    },
+    Findings: {
+        group: 'status',
+        description: 'What a review or an investigation turned up.',
+        schema: empty,
+        unannounced: true,
+        children: ['Finding'],
+        count: { min: 1, max: 50 },
+        example:
+            '<Findings><Finding title="The picture shares a channel with the terminal" state="confirmed" fix="Send the picture over a channel of its own" path="src/channel.ts" line={40} size="M">A lost frame holds the terminal up.</Finding></Findings>'
+    },
+    Finding: {
+        group: 'status',
+        description: 'One finding; children describe it, fix says what solves it, path where it is and size how much work that is.',
+        schema: z.strictObject({
+            title: text,
+            state: z.enum(['confirmed', 'unexplained', 'accepted', 'fixed']).optional(),
+            fix: text.optional(),
+            path: text.optional(),
+            line: number.int().positive().max(10000000).optional(),
+            size: text.optional(),
+            open: z.boolean().optional()
+        }),
+        unannounced: true,
+        parent: 'Findings',
+        text: 'description',
+        aliases: { label: 'title', name: 'title', solution: 'fix', file: 'path', effort: 'size' },
+        link: { type: 'File', props: { path: 'path', line: 'line' } }
+    },
+    Countdown: {
+        group: 'status',
+        description:
+            "The time left until a moment, counted by the reader's clock; children say what it leads to. until and from are HH:MM for today, YYYY-MM-DD, or YYYY-MM-DDTHH:MM with an optional Z or ±HH:MM. With from it draws how far the period is.",
+        schema: z.strictObject({ until: moment, from: moment.optional() }),
+        unannounced: true,
+        text: 'what it leads to',
+        aliases: { to: 'until', end: 'until', start: 'from', since: 'from' },
+        example: '<Countdown until="2027-01-29" from="2026-12-01">The site goes live</Countdown>'
+    },
+    Schedule: {
+        group: 'status',
+        description: 'What is planned or runs by itself, a line per run.',
+        schema: empty,
+        unannounced: true,
+        children: ['Run'],
+        count: { min: 1, max: 50 },
+        example: '<Schedule><Run at="03:00" state="running">Backups</Run><Run at="Every Monday" detail="read only">Dependency updates</Run></Schedule>'
+    },
+    Run: {
+        group: 'status',
+        description: 'One planned run; at is a time or date as an Event takes it, or words such as "Every Monday". project is the id of the project it is in.',
+        schema: z.strictObject({
+            at: text,
+            state: z.enum(['planned', 'running', 'done', 'failed', 'paused']).default('planned'),
+            detail: text.optional(),
+            project: name.optional()
+        }),
+        unannounced: true,
+        parent: 'Schedule',
+        text: 'title',
+        aliases: { time: 'at', date: 'at', status: 'state', description: 'detail' }
+    },
+    Lines: {
+        group: 'status',
+        description: 'A few short remarks, a line each behind an icon.',
+        schema: empty,
+        unannounced: true,
+        children: ['Line'],
+        count: { min: 1, max: 20 },
+        example: '<Lines><Line tone="success">The release is live</Line><Line icon="merge">Six pull requests merged</Line></Lines>'
+    },
+    Line: {
+        group: 'status',
+        description: 'One remark; without an icon it wears the one of its tone.',
+        schema: z.strictObject({ icon: z.enum(UI_LINE_ICONS).optional(), tone }),
+        unannounced: true,
+        parent: 'Lines',
+        text: 'remark',
+        aliases: { type: 'tone', variant: 'tone' }
+    },
     Stats: {
         group: 'data',
         description: 'A small set of key numbers.',
-        schema: empty,
+        // The first number large with the rest beside it, or a row for each.
+        schema: z.strictObject({ layout: z.enum(['lead', 'rows']).optional() }),
+        unannounced: ['layout'],
         children: ['Stat'],
         example: '<Stats><Stat label="Tests" value={6777} previous={6412} tone="success"/><Stat label="CI" value={21.6} unit="min"/></Stats>'
     },
@@ -153,8 +281,10 @@ export const UI_CATALOG = {
     },
     Parts: {
         group: 'data',
-        description: 'How a whole divides, as one bar of up to six parts.',
-        schema: z.strictObject({ unit: text.optional() }),
+        description: 'How a whole divides into up to six parts.',
+        // A row for each part, or one bar divided by them.
+        schema: z.strictObject({ unit: text.optional(), layout: z.enum(['rows', 'bar']).optional() }),
+        unannounced: ['layout'],
         children: ['Part'],
         count: { min: 1, max: 6 },
         example: '<Parts unit="tokens"><Part value={6100000}>Large model</Part><Part value={2400000}>Small model</Part></Parts>'
@@ -168,7 +298,7 @@ export const UI_CATALOG = {
     },
     EntityList: {
         group: 'data',
-        description: 'Labeled facts about an entity, as tiles up to four and as a list from five unless layout says otherwise.',
+        description: 'Labeled facts about an entity, in two columns, or as a list where a value is long, unless layout says otherwise.',
         schema: z.strictObject({ layout: z.enum(['tiles', 'list']).optional() }),
         children: ['Entry'],
         example: '<EntityList><Entry label="ci">21 min 38 sec</Entry><Entry label="far-future-clock">16 min 46 sec</Entry></EntityList>'
@@ -184,7 +314,15 @@ export const UI_CATALOG = {
     Table: {
         group: 'data',
         description: 'Rows with named columns; sort is a column key, with " desc" behind it for the largest first.',
-        schema: z.strictObject({ rows, sort: text.max(256).optional() }),
+        schema: z.strictObject({
+            rows,
+            sort: text.max(256).optional(),
+            // The key of a note on each row, under its first cell.
+            note: name.optional(),
+            // The last row, by column key, which a sort never moves.
+            total: z.record(z.string(), z.unknown()).optional()
+        }),
+        unannounced: ['note', 'total'],
         children: ['Column'],
         aliases: { data: 'rows' },
         example:
@@ -198,8 +336,11 @@ export const UI_CATALOG = {
             title: text.optional(),
             unit: text.optional(),
             as: cell.optional(),
-            tones
+            tones,
+            // Reads yes, partly and no as marks, with any words after them, such as "partly: read only".
+            check: z.boolean().optional()
         }),
+        unannounced: ['check'],
         parent: 'Table',
         aliases: { label: 'title', name: 'title', field: 'key', type: 'as', format: 'as' }
     },
@@ -211,11 +352,66 @@ export const UI_CATALOG = {
             data: z.array(z.record(z.string(), scalar)).max(1000),
             unit: text.optional(),
             title: text.optional(),
-            tones
+            tones,
+            // A line across the plot, such as a goal or a limit, and what it is called.
+            target: number.optional(),
+            targetLabel: text.optional(),
+            // The side of the target that is good news, whose bars wear the color of success.
+            good: z.enum(['below', 'above']).optional(),
+            // Marks the bar of this moment, for labels that are hours, times or dates.
+            now: z.boolean().optional()
         }),
+        unannounced: ['target', 'targetLabel', 'good', 'now', '$text'],
+        text: 'sentence',
         aliases: { type: 'kind', rows: 'data' },
         series: { prop: 'data', label: 'label', unit: 'unit' },
         example: '<Chart kind="stacked" data={[{"label": "Core", "passed": 32, "failed": 1}, {"label": "Client", "passed": 58, "failed": 4}]}/>'
+    },
+    Shifts: {
+        group: 'data',
+        description: 'Values before and after a change, each pair as two bars.',
+        schema: z.strictObject({ unit: text.optional(), beforeLabel: text.optional(), afterLabel: text.optional() }),
+        unannounced: true,
+        children: ['Shift'],
+        count: { min: 1, max: 24 },
+        example:
+            '<Shifts unit="Mbit/s"><Shift before={6.3} after={16.9} detail="20 Mbit/s, 1% loss" change="2.7x as fast" tone="success">Bad wifi</Shift></Shifts>'
+    },
+    Shift: {
+        group: 'data',
+        description: 'One value before and after; detail is what it was measured under and change what the difference comes down to.',
+        schema: z.strictObject({ before: number.nonnegative(), after: number.nonnegative(), detail: text.optional(), change: text.optional(), tone }),
+        unannounced: true,
+        parent: 'Shifts',
+        text: 'label',
+        aliases: { from: 'before', to: 'after', previous: 'before', value: 'after' }
+    },
+    Weather: {
+        group: 'data',
+        description: 'The weather at a place; children say it in one sentence, facts are up to four short remarks under it.',
+        schema: z.strictObject({ condition: z.enum(UI_WEATHER_CONDITIONS), temperature: number, facts: z.array(text).max(4).optional() }),
+        unannounced: true,
+        text: 'sentence',
+        aliases: { temp: 'temperature', icon: 'condition' },
+        example: '<Weather condition="partly" temperature={4} facts={["Wind SW 4", "Sunset 16:41"]}>Dry until 14:00, then rain</Weather>'
+    },
+    NowPlaying: {
+        group: 'data',
+        description: 'Music, radio or video that plays; position and duration are seconds. It only shows, a person controls nothing with it.',
+        schema: z.strictObject({
+            title: text,
+            detail: text.optional(),
+            // Where it plays, such as a room or a device.
+            place: text.optional(),
+            kind: z.enum(['music', 'radio', 'video']).default('music'),
+            paused: z.boolean().optional(),
+            position: number.nonnegative().optional(),
+            duration: number.positive().optional(),
+            ends: text.optional()
+        }),
+        unannounced: true,
+        aliases: { name: 'title', artist: 'detail', type: 'kind', room: 'place', device: 'place' },
+        example: '<NowPlaying title="Random Access Memories" detail="Daft Punk" place="Living room" position={740} duration={3480}/>'
     },
     Tabs: {
         group: 'structure',
@@ -361,45 +557,12 @@ export const UI_CATALOG = {
         text: 'caption',
         example: '<Model attachment="att_1" alt="The housing">The housing with the new clip</Model>'
     },
-    Map: {
-        group: 'places',
-        description: 'One to 50 places on a map the host draws, with a numbered list under it; bind value to let a person pick a place.',
-        schema: z.strictObject({ value: scalar.optional() }),
-        children: ['Place'],
-        binding: 'value',
-        count: { min: 1, max: 50 },
-        example: '<Map><Place lat={52.0907} lon={5.1214} detail="Open until 18:00">The Village Coffee</Place></Map>'
-    },
-    Place: {
-        group: 'places',
-        description: 'One place by lat and lon. Children are the name.',
-        lookup: {
-            prop: 'address',
-            description:
-                'One place by lat and lon, or by an address the host looks up; with both, the point the host finds for the address wins and lat and lon stand when it finds none. Children are the name.',
-            needs: 'lat={number} lon={number}|address'
-        },
-        schema: z
-            .strictObject({
-                lat: number.min(-90).max(90).optional(),
-                lon: number.min(-180).max(180).optional(),
-                address: text.max(512).optional(),
-                detail: text.optional(),
-                value: scalar.optional()
-            })
-            .refine(
-                (props) => (props.lat === undefined) === (props.lon === undefined) && (props.lat !== undefined || props.address !== undefined),
-                'Give lat with lon, or an address.'
-            ),
-        parent: 'Map',
-        needs: 'lat={number} lon={number}',
-        text: 'name',
-        aliases: { lng: 'lon', long: 'lon', longitude: 'lon', latitude: 'lat' }
-    },
     Sources: {
         group: 'content',
         description: 'Numbered sources without preloading.',
-        schema: empty,
+        // The first one large over the rest, or only where they all are from.
+        schema: z.strictObject({ layout: z.enum(['list', 'feature', 'hosts']).optional() }),
+        unannounced: ['layout'],
         children: ['Source'],
         example: '<Sources><Source title="The API reference" url="https://example.com/api"/></Sources>'
     },
@@ -407,10 +570,21 @@ export const UI_CATALOG = {
         group: 'content',
         description: 'An HTTP or HTTPS source by url, or a host node by its id; exactly one.',
         schema: z
-            .strictObject({ title: text, url: text.regex(/^https?:\/\//i).optional(), node: name.optional() })
+            .strictObject({ title: text, url: text.regex(/^https?:\/\//i).optional(), node: name.optional(), detail: text.optional() })
             .refine((props) => (props.url === undefined) !== (props.node === undefined), 'Give url or node, exclusively.'),
+        unannounced: ['detail'],
         parent: 'Sources',
-        needs: 'title url|node'
+        needs: 'title url|node',
+        link: { type: 'Node', props: { id: 'node' } }
+    },
+    Ref: {
+        group: 'content',
+        description: 'A pull request or an issue by its address, named by what the address says; children say what it is about.',
+        schema: z.strictObject({ url: text.regex(/^https:\/\//i) }),
+        unannounced: true,
+        text: 'note',
+        aliases: { href: 'url' },
+        example: '<Ref url="https://github.com/acme/weather/pull/222">The network change</Ref>'
     },
     File: {
         group: 'links',
@@ -464,6 +638,26 @@ export const UI_CATALOG = {
         description: 'A host node.',
         schema: z.strictObject({ id: name }),
         example: '<Node id="node_1">The chat that did the research</Node>'
+    },
+    Projects: {
+        group: 'links',
+        description: 'What happens in a few projects, a Project each.',
+        // A line for each behind a dot, or the name over what is said of it.
+        schema: z.strictObject({ layout: z.enum(['rows', 'labels']).optional() }),
+        unannounced: true,
+        children: ['Project'],
+        count: { min: 1, max: 50 },
+        example: '<Projects><Project id="weather">Version 2 is live</Project><Project id="tides">Waits for a review</Project></Projects>'
+    },
+    Project: {
+        group: 'links',
+        description:
+            'A project of the host by its id, in a sentence or in Projects; children say what happens there. name shows where the host does not know it.',
+        schema: z.strictObject({ id: name, name: text.optional() }),
+        unannounced: true,
+        text: 'what happens there',
+        aliases: { project: 'id', projectId: 'id', title: 'name', label: 'name' },
+        example: '<Project id="weather"/>'
     },
     Checklist: {
         group: 'inputs',
@@ -584,7 +778,9 @@ export const UI_CATALOG = {
     Choices: {
         group: 'choices',
         description: 'Shortcuts after finished work, never a question you wait on.',
-        schema: empty,
+        // Tiles beside each other weigh a few options, under what they answer.
+        schema: z.strictObject({ layout: z.enum(['tiles']).optional(), title: text.optional() }),
+        unannounced: ['layout', 'title'],
         children: ['Choice'],
         example: '<Choices><Choice primary context="Commit the three files and push">Commit and push</Choice><Choice>Not yet</Choice></Choices>'
     },
@@ -605,8 +801,19 @@ export function isUiComponent(name: string): name is UiComponentName {
     return Object.hasOwn(UI_CATALOG, name);
 }
 
-export function uiCatalogText(places: UiPlaces = 'coordinates'): string {
-    return Object.entries(UI_CATALOG)
-        .map(([name, entry]) => `${name}(${uiPropList(entry, places).join(', ')}): ${uiDescription(entry, places)}`)
+/*
+ * The components an agent is told about. A new one is drawn a release before that, with
+ * `unannounced`, so the clients a person has open can read it by the time an agent writes it.
+ * On a component that agents already know, `unannounced` lists the props they do not.
+ */
+export const UI_ANNOUNCED: readonly UiComponentName[] = (Object.keys(UI_CATALOG) as UiComponentName[]).filter((name) => {
+    const entry = UI_CATALOG[name];
+
+    return !('unannounced' in entry) || entry.unannounced !== true;
+});
+
+export function uiCatalogText(): string {
+    return UI_ANNOUNCED.map((name) => [name, UI_CATALOG[name]] as const)
+        .map(([name, entry]) => `${name}(${uiPropList(entry).join(', ')}): ${entry.description}`)
         .join('\n');
 }

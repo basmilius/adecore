@@ -7,17 +7,7 @@ import {
     type ChatWorkflow,
     type ChatWorkflowAgent
 } from '@adecore/agent-contracts';
-import { readableAssistantText } from '../readable-text.ts';
-
-/* The first line of a subagent's report that says something, which is all a line about it has room for. */
-function firstLine(text: string | null): string {
-    return (
-        (text ?? '')
-            .split('\n')
-            .find((line) => line.trim() !== '')
-            ?.trim() ?? ''
-    );
-}
+import { firstLine, readableAssistantText } from '../readable-text.ts';
 
 /* The request id stays on a request that no longer waits, so the state beside it is what tells a parent not to answer it. */
 const QUESTION_STATES: Record<ChatQuestionItem['state'], string> = {
@@ -78,7 +68,7 @@ export function renderTranscript(items: readonly ChatItem[]): string {
 
         switch (item.kind) {
             case 'subagent': {
-                const report = firstLine(item.result ?? item.summary);
+                const report = firstLine(item.result ?? item.summary ?? '');
                 lines.push(`> Subagent "${item.description}" (${item.status}, ${item.toolUseId})${report ? `: ${report}` : ''}`, '');
 
                 break;

@@ -7,6 +7,7 @@ import { AgentHost } from '../host/agent-host.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { fakeCodexWith } from '../testing/fake-codex.ts';
+import { chatWatch } from './chat-session.fixture.test.ts';
 
 test('a Claude /clear moves the chat to the new conversation, with an empty context and no goal, and a resume takes it up', async () => {
     const home = await mkdtemp(join(tmpdir(), 'adecore-clear-'));
@@ -19,27 +20,13 @@ test('a Claude /clear moves the chat to the new conversation, with an empty cont
         spawn: claude.spawn
     });
     const chats = host.chats;
-    const waiting: Array<() => void> = [];
-    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
+    const { observe, until } = chatWatch();
+    observe(chats);
     const info = (): ChatInfo => chats.get('chat')!.info;
-
-    // Looked at after every chat event; no clock is involved.
-    const until = (done: (info: ChatInfo) => boolean): Promise<void> =>
-        new Promise((resolve) => {
-            const look = (): void => {
-                if (done(info())) {
-                    resolve();
-                } else {
-                    waiting.push(look);
-                }
-            };
-
-            look();
-        });
 
     const turn = async (text: string, done: (info: ChatInfo) => boolean = () => true): Promise<void> => {
         await chats.send('chat', text);
-        await until((current) => current.activeTurnId === null && (current.queue ?? []).length === 0 && done(current));
+        await until(() => info().activeTurnId === null && (info().queue ?? []).length === 0 && done(info()));
     };
 
     try {
@@ -79,22 +66,8 @@ test('a clear lets go of a message held for a new Codex thread, so the cleared c
     });
 
     const chats = host.chats;
-    const waiting: Array<() => void> = [];
-    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
-
-    // Looked at after every chat event; no clock is involved.
-    const until = (done: () => boolean): Promise<void> =>
-        new Promise((resolve) => {
-            const look = (): void => {
-                if (done()) {
-                    resolve();
-                } else {
-                    waiting.push(look);
-                }
-            };
-
-            look();
-        });
+    const { observe, until } = chatWatch();
+    observe(chats);
 
     const items = (): ChatItem[] => chats.get('chat')!.thread.list();
 

@@ -45,7 +45,7 @@ const MODIFIER_FIELDS: Readonly<Record<string, 'mod' | 'ctrl' | 'meta' | 'alt' |
 };
 
 function isKey(word: string): boolean {
-    return /^[A-Za-z0-9]$/.test(word) || word in PUNCTUATION_CODES || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
+    return /^[A-Za-z0-9]$/.test(word) || Object.hasOwn(PUNCTUATION_CODES, word) || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
 }
 
 /**
@@ -160,7 +160,6 @@ export function matchesShortcut(target: Shortcut, event: KeyLike, apple: boolean
     return !isAltGrText(event, apple) && matchesKey(target.key, event);
 }
 
-/* The punctuation keys by their code, the other way round from `PUNCTUATION_CODES`. */
 const PUNCTUATION_BY_CODE: Readonly<Record<string, string>> = /* @__PURE__ */ Object.fromEntries(
     Object.entries(PUNCTUATION_CODES).map(([key, code]) => [code, key])
 );

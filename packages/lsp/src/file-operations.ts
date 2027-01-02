@@ -47,11 +47,7 @@ export function renamesTaken(filters: readonly FileOperationFilter[], files: rea
     return files.filter((file) => anyTakes(filters, file.oldUri, file.directory)).map(({ oldUri, newUri }) => ({ oldUri, newUri }));
 }
 
-export function createsTaken(filters: readonly FileOperationFilter[], files: readonly CreatedFile[]): FileCreate[] {
-    return files.filter((file) => anyTakes(filters, file.uri, file.directory)).map(({ uri }) => ({ uri }));
-}
-
-/* The files deleted that a server asked to hear about, by the filters it registered. A folder is matched as one, not by what was in it. */
-export function deletesTaken(filters: readonly FileOperationFilter[], files: readonly DeletedFile[]): FileDelete[] {
+/* The files created or deleted that a server asked to hear about, by the filters it registered. A folder is matched as one, not by what is in it. */
+export function filesTaken(filters: readonly FileOperationFilter[], files: readonly (CreatedFile | DeletedFile)[]): (FileCreate | FileDelete)[] {
     return files.filter((file) => anyTakes(filters, file.uri, file.directory)).map(({ uri }) => ({ uri }));
 }

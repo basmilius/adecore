@@ -74,6 +74,17 @@ export async function flush(): Promise<void> {
     }
 }
 
+/* A fixed generator of fractions below 1, so a failing sequence can be replayed. */
+export function seeded(seed: number): () => number {
+    let state = seed;
+
+    return () => {
+        state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+
+        return state / 2_147_483_648;
+    };
+}
+
 export const origin = { line: 0, character: 0 };
 
 export async function sessionWith(capabilities: ServerCapabilities = {}, options?: LspSessionOptions) {

@@ -1,11 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatTurnLimit, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import { asError } from '@adecore/utils/errors';
 import { z } from 'zod';
 import type { ApprovalDecision, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
-import { ApiTools, CONTINUE_MESSAGE, INTERRUPTED, apiInstructions, endTurn, readThread, writeThread, type ApiHostTools, type ToolRounds } from './api-chat.ts';
+import {
+    ApiLimitError,
+    ApiTools,
+    CONTINUE_MESSAGE,
+    INTERRUPTED,
+    apiInstructions,
+    endTurn,
+    readThread,
+    writeThread,
+    type ApiHostTools,
+    type ToolRounds
+} from './api-chat.ts';
 import { apiEffectiveMode, executeApiTool, type ExecuteApiTool } from './api-tools.ts';
 import { readChatCompletionsStream, type ChatCompletionsAnswer, type ChatCompletionsTokens } from './chat-completions-stream.ts';
+import { readProjectInstructions } from './project-instructions.ts';
 
 const MessageSchema = z.object({
     role: z.enum(['user', 'assistant', 'tool']),
@@ -80,7 +93,10 @@ interface ChatCompletionsWords {
 }
 
 export interface ChatCompletionsSpec {
-    /** The API as a person reads it. Every error the backend writes starts with it, and only such an error reaches the person as it is. */
+    /**
+     * The API as a person reads it. Every error the backend writes starts with it, and only such an error and
+     * `words.disconnected` reach the person as they are.
+     */
     name: string;
 
     /** The base URL. A request goes to `<url>/chat/completions` and follows no redirect. */
@@ -105,8 +121,12 @@ export interface ChatCompletionsSpec {
     /** Read as each run starts, so a change holds from the next message. */
     toolRounds(): ToolRounds;
 
-    /** The error for a status that is not ok. Never build it from the body, which may quote the request and with it the key. */
-    httpError(status: number): Error;
+    /**
+     * The error for a status that is not ok. Never build it from the body, which may quote the request and with it the key.
+     * An `ApiLimitError` ends the turn on its limit. A 429 is often only a short rate limit, so look at what is left
+     * of the plan before you call it a usage limit.
+     */
+    httpError(status: number): Error | Promise<Error>;
 
     /** The tokens of every request that reported them, awaited before a stop can end the turn. */
     onUsage?(usage: ChatCompletionsUsage): Promise<void>;
@@ -120,9 +140,11 @@ export interface ChatCompletionsSpec {
 export class ChatCompletionsBackend implements ChatBackend {
     readonly pid = null;
     private opened = false;
+    private disposed = false;
     private controller: AbortController | null = null;
     private work: Promise<void> | null = null;
     private messages: Message[] = [];
+    private projectInstructions: string | null = null;
     private readonly sessionId: string;
     private readonly path: string;
     private readonly launch: BackendLaunch;
@@ -161,7 +183,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     }
 
     async start(): Promise<void> {
-        if (this.opened) {
+        if (this.opened || this.disposed) {
             return;
         }
 
@@ -176,6 +198,15 @@ export class ChatCompletionsBackend implements ChatBackend {
         if (this.launch.resume) {
             this.messages = await readThread(this.path, z.array(MessageSchema), this.spec.name);
             this.repairPendingTools();
+        }
+
+        // Read once: a system prompt that changes under a running chat costs its prompt cache.
+        this.projectInstructions =
+            this.launch.projectConfig === false ? null : await readProjectInstructions(this.launch.cwd, this.spec.supportsTools(this.launch.selection.model));
+
+        // Closed while the files were read.
+        if (this.disposed) {
+            return;
         }
 
         this.opened = true;
@@ -213,6 +244,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     private async run(input: TurnInput, controller: AbortController): Promise<void> {
         const { name } = this.spec;
         let failure: string | undefined;
+        let limit: ChatTurnLimit | undefined;
 
         try {
             this.messages.push({ role: 'user', content: [input.preamble, input.text].filter(Boolean).join('\n\n') });
@@ -246,20 +278,29 @@ export class ChatCompletionsBackend implements ChatBackend {
 
             throw new Error(`${name} reached ${rounds} tool rounds. Send another message to continue.`);
         } catch (error) {
-            // Never forward fetch errors or raw remote bodies: these can contain credentials.
-            failure = error instanceof Error && error.message.startsWith(name) ? error.message : this.spec.words.failed;
+            failure = this.sentenceOf(error) ?? this.spec.words.failed;
+            limit = error instanceof ApiLimitError ? error.limit : undefined;
         } finally {
             this.repairPendingTools();
 
             try {
                 await this.save();
-            } catch {
-                failure = `${name} could not save this conversation.`;
+            } catch (error) {
+                failure = this.sentenceOf(error) ?? `${name} could not save this conversation.`;
+                // Waiting for a limit to pass does not help a conversation that cannot be kept.
+                limit = undefined;
             }
 
             this.controller = null;
-            endTurn(this.host, controller, failure);
+            endTurn(this.host, controller, failure, limit);
         }
+    }
+
+    /* What an error says when the backend or the host wrote it. Never a fetch error or a raw remote body: these can contain credentials. */
+    private sentenceOf(error: unknown): string | null {
+        const { name, words } = this.spec;
+
+        return error instanceof Error && (error.message.startsWith(name) || error.message === words.disconnected) ? error.message : null;
     }
 
     /* One request of a round, streamed into the thread under `ref`, with the tokens it spent logged before a stop can end the turn. */
@@ -281,23 +322,25 @@ export class ChatCompletionsBackend implements ChatBackend {
             throw new Error(this.spec.words.disconnected);
         }
 
+        const ended = AbortSignal.any([signal, idle.signal]);
+
         const response = await this.spec.request(`${this.spec.url}/chat/completions`, {
             method: 'POST',
             redirect: 'error',
             headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            signal: AbortSignal.any([signal, idle.signal]),
+            signal: ended,
             body: JSON.stringify({
                 model,
                 stream: true,
                 // The API sends the counts of a streamed request only when asked, and both the context meter and a usage log read them.
                 stream_options: { include_usage: true },
-                messages: [{ role: 'system', content: apiInstructions(this.launch) }, ...this.messages],
+                messages: [{ role: 'system', content: apiInstructions(this.launch, this.projectInstructions) }, ...this.messages],
                 ...(this.spec.supportsTools(model) ? { tools: (await this.tools.definitions()).map((tool) => ({ type: 'function', function: tool })) } : {})
             })
         });
 
         if (!response.ok) {
-            throw this.spec.httpError(response.status);
+            throw await this.refusalOf(response.status, ended);
         }
 
         if (!response.body) {
@@ -335,6 +378,23 @@ export class ChatCompletionsBackend implements ChatBackend {
         }
 
         return answer;
+    }
+
+    /* What the host makes of a status. It may ask the API for more first, which neither a stop nor the time a request may take waits for. */
+    private async refusalOf(status: number, signal: AbortSignal): Promise<Error> {
+        signal.throwIfAborted();
+        let stop = (): void => undefined;
+
+        const stopped = new Promise<never>((_resolve, reject) => {
+            stop = () => reject(asError(signal.reason));
+            signal.addEventListener('abort', stop, { once: true });
+        });
+
+        try {
+            return await Promise.race([this.spec.httpError(status), stopped]);
+        } finally {
+            signal.removeEventListener('abort', stop);
+        }
     }
 
     /* A crash may leave assistant calls without results; the ones that came stay and the rest read as interrupted. */
@@ -392,6 +452,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     }
 
     async dispose(): Promise<void> {
+        this.disposed = true;
         this.interrupt();
         await this.work;
         await this.tools.close();

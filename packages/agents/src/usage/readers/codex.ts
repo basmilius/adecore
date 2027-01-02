@@ -1,4 +1,4 @@
-import { asObject, asString, int, parseObject, type UsageRecord } from '../record.ts';
+import { asObject, asString, countsTokens, int, parseObject, type UsageRecord } from '../record.ts';
 
 export function codexMightCarryUsage(line: string): boolean {
     return ['token_count', 'turn_context', 'session_meta', 'thread_settings_applied', 'token_usage_record', 'compacted'].some((type) => line.includes(type));
@@ -24,6 +24,8 @@ interface CodexCounts {
 export interface CodexParserState {
     model: string | null;
     sessionId: string;
+    /* The thread that spawned this one, whose session it counts toward as well. */
+    parentId?: string;
     cwd: string;
     /* The running cumulative total of the last line, which the next line is a delta against. */
     total: CodexCounts | null;
@@ -60,10 +62,6 @@ export function createCodexState(): CodexParserState {
     };
 }
 
-export function cloneCodexState(state: CodexParserState): CodexParserState {
-    return structuredClone(state);
-}
-
 function countsOf(usage: Record<string, unknown>): CodexCounts {
     return {
         input: int(usage.input_tokens),
@@ -91,15 +89,16 @@ function deltaOf(total: CodexCounts, previous: CodexCounts | null): CodexCounts 
     return delta.input < 0 || delta.cached < 0 || delta.cacheWrite < 0 || delta.output < 0 || delta.reasoning < 0 ? null : delta;
 }
 
-/* A thread that was forked or spawned repeats its parent's events before its own work starts. */
-export function isForkOrSubagent(payload: Record<string, unknown>): boolean {
-    if (typeof payload.forked_from_id === 'string' || typeof payload.parent_thread_id === 'string') {
-        return true;
-    }
-
+/* The thread that spawned the one this header opens; empty for one a person started or forked. */
+function parentThreadOf(payload: Record<string, unknown>): string {
     const spawn = asObject(asObject(payload.source)?.subagent)?.thread_spawn;
 
-    return typeof asObject(spawn)?.parent_thread_id === 'string';
+    return asString(payload.parent_thread_id) || asString(asObject(spawn)?.parent_thread_id);
+}
+
+/* A thread that was forked or spawned repeats its parent's events before its own work starts. */
+export function isForkOrSubagent(payload: Record<string, unknown>): boolean {
+    return typeof payload.forked_from_id === 'string' || parentThreadOf(payload) !== '';
 }
 
 /* Codex includes cache reads and writes in input_tokens. Compaction can appear separately from
@@ -121,6 +120,11 @@ export function parseCodexLine(line: string, state: CodexParserState): UsageReco
         state.sawSessionMeta = true;
         state.sessionId = asString(payload.id) || asString(payload.session_id);
         state.cwd = asString(payload.cwd);
+        const parentId = parentThreadOf(payload);
+
+        if (parentId !== '') {
+            state.parentId = parentId;
+        }
 
         if (isForkOrSubagent(payload)) {
             state.suppressing = true;
@@ -293,7 +297,7 @@ function usageRecord(counts: CodexCounts, timestampMs: number, model: string, st
         reasoning: Math.min(counts.output, counts.reasoning)
     };
 
-    if (uncached + counts.cached + counts.cacheWrite + counts.output === 0) {
+    if (!countsTokens(totals)) {
         return null;
     }
 

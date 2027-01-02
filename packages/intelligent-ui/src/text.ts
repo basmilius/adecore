@@ -1,18 +1,16 @@
-import { UI_CATALOG, UI_GROUPS, type UiGroupName } from './catalog.ts';
+import { UI_ANNOUNCED, UI_CATALOG, UI_GROUPS, type UiGroupName } from './catalog.ts';
 import { UI_FENCE_LANGUAGE } from './compiler.ts';
 import { type UiBlock } from './compiler.ts';
-import { UI_TONES, uiDescription, uiPropList, uiRequirement, type UiPlaces } from './prop-list.ts';
+import { UI_TONES, uiPropList, uiRequirement } from './prop-list.ts';
 
-export function uiCompactCatalog(places: UiPlaces = 'coordinates'): string {
-    return Object.entries(UI_CATALOG)
-        .map(([name, entry]) => {
-            const props = uiPropList(entry, places)
-                .map((prop) => prop.replaceAll(' ', ''))
-                .join(',');
+export function uiCompactCatalog(): string {
+    return UI_ANNOUNCED.map((name) => {
+        const props = uiPropList(UI_CATALOG[name])
+            .map((prop) => prop.replaceAll(' ', ''))
+            .join(',');
 
-            return `${name}${props ? `: ${props}` : ''}`;
-        })
-        .join(' · ');
+        return `${name}${props ? `: ${props}` : ''}`;
+    }).join(' · ');
 }
 
 export interface UiTextOptions {
@@ -22,8 +20,6 @@ export interface UiTextOptions {
     catalog?: 'props' | 'names';
     // With `names`, how the agent gets the props of a group, in the host's own words.
     detailHint?: string;
-    // What the host does with a Place: `coordinates` (the default) when the agent must give lat and lon, `addresses` when the host also looks an address up.
-    places?: UiPlaces;
 }
 
 function uiSyntax(language: string): string {
@@ -42,24 +38,23 @@ function uiExample(language: string): string {
 }
 
 function uiGroupComponents(group: string) {
-    return Object.entries(UI_CATALOG).filter(([, entry]) => entry.group === group);
+    return UI_ANNOUNCED.map((name) => [name, UI_CATALOG[name]] as const).filter(([, entry]) => entry.group === group);
 }
 
 /* One line per group with its components and what each needs, for a host that hands the optional props out per group. */
-function uiGroupNames(detailHint: string | undefined, places: UiPlaces): string {
+function uiGroupNames(detailHint: string | undefined): string {
     const lines = Object.keys(UI_GROUPS).map(
         (group) =>
             `${group}: ${uiGroupComponents(group)
-                .map(([name, entry]) => uiRequirement(name, entry, places))
+                .map(([name, entry]) => uiRequirement(name, entry))
                 .join(', ')}`
     );
 
     return `Components by group${detailHint ? ` (${detailHint})` : ''}, required props (text: words between the tags):\n${lines.join('\n')}`;
 }
 
-export function uiSessionNote({ fenceLanguage = UI_FENCE_LANGUAGE, catalog = 'props', detailHint, places = 'coordinates' }: UiTextOptions = {}): string {
-    const components =
-        catalog === 'names' ? uiGroupNames(detailHint, places) : `Catalog (? means optional, a prop without a type takes text): ${uiCompactCatalog(places)}`;
+export function uiSessionNote({ fenceLanguage = UI_FENCE_LANGUAGE, catalog = 'props', detailHint }: UiTextOptions = {}): string {
+    const components = catalog === 'names' ? uiGroupNames(detailHint) : `Catalog (? means optional, a prop without a type takes text): ${uiCompactCatalog()}`;
 
     return `${uiSyntax(fenceLanguage)} Prose outside. Only named catalog props, no styling. $name = literal JSON; input value={$name}; Button action={@Set($name, literal)}, {@Reset($name)} or {@Reset()} changes local state only; braced expressions: @Count, @Filter(list,row,predicate), @Sum, @Join, @Round. Show/Each control children. Choices are shortcuts after finished work that the person may ignore. When your turn would end waiting on the person (a missing fact, a decision, a go-ahead for work you would otherwise do), ask with your own question tool if you have one, otherwise in prose, never with Choices. Choice labels and precise context stay visible and send once. Image: attachment or generated="latest", never URL/path. Model only when the person asks to see one. No code execution. State resets on reload. ${components}\nExample:\n${uiExample(fenceLanguage)}\n`;
 }
@@ -79,25 +74,25 @@ export interface UiGroupDescription {
     components: UiComponentReference[];
 }
 
-/* A group as the catalog's data gives it, with the rules and props of a host that places as `places` says. */
-export function uiGroupDescription(group: UiGroupName, places: UiPlaces = 'coordinates'): UiGroupDescription {
-    const { description, rules, placing }: { description: string; rules: string; placing?: Record<UiPlaces, string> } = UI_GROUPS[group];
+/* A group as the catalog's data gives it. */
+export function uiGroupDescription(group: UiGroupName): UiGroupDescription {
+    const { description, rules } = UI_GROUPS[group];
 
     return {
         description,
-        rules: placing ? `${placing[places]} ${rules}` : rules,
+        rules,
         components: uiGroupComponents(group).map(([name, entry]) => ({
             name,
-            description: uiDescription(entry, places),
-            props: uiPropList(entry, places),
+            description: entry.description,
+            props: uiPropList(entry),
             ...('example' in entry ? { example: entry.example } : {})
         }))
     };
 }
 
 /* One group as the reference writes it: its description and rules, then every component with its props. */
-export function uiGroupReference(group: UiGroupName, places: UiPlaces = 'coordinates'): string {
-    const { description, rules, components } = uiGroupDescription(group, places);
+export function uiGroupReference(group: UiGroupName): string {
+    const { description, rules, components } = uiGroupDescription(group);
 
     return [
         description,
@@ -108,8 +103,8 @@ export function uiGroupReference(group: UiGroupName, places: UiPlaces = 'coordin
     ].join('\n');
 }
 
-export function uiReferenceText({ fenceLanguage = UI_FENCE_LANGUAGE, places = 'coordinates' }: UiTextOptions = {}): string {
-    const groups = (Object.keys(UI_GROUPS) as UiGroupName[]).map((group) => uiGroupReference(group, places)).join('\n\n');
+export function uiReferenceText({ fenceLanguage = UI_FENCE_LANGUAGE }: UiTextOptions = {}): string {
+    const groups = (Object.keys(UI_GROUPS) as UiGroupName[]).map((group) => uiGroupReference(group)).join('\n\n');
 
     return `${uiSyntax(fenceLanguage)}\nExample:\n${uiExample(fenceLanguage)}\n\n${groups}`;
 }

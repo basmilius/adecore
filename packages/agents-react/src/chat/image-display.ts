@@ -10,6 +10,15 @@ export async function imageForDisplay(blob: Blob): Promise<Blob> {
     return heicTo({ blob, type: 'image/png' });
 }
 
+export function dataUrlOf(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(reader.error);
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(blob);
+    });
+}
+
 /** Makes embedded HEIC/HEIF data URLs readable in a sandboxed HTML preview without changing the saved document. */
 export async function imageDocumentForDisplay(html: string): Promise<string> {
     const sources = [...new Set(html.match(/data:image\/(?:heic|heif)(?:-sequence)?;base64,[A-Za-z0-9+/=]+/gi) ?? [])];
@@ -21,14 +30,7 @@ export async function imageDocumentForDisplay(html: string): Promise<string> {
             const mime = source.slice(5, source.indexOf(';')).toLowerCase();
             const bytes = Uint8Array.from(atob(source.slice(comma + 1)), (character) => character.charCodeAt(0));
             const blob = await imageForDisplay(new Blob([bytes], { type: mime }));
-            const converted = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result));
-                reader.onerror = () => reject(reader.error);
-                reader.readAsDataURL(blob);
-            });
-
-            result = result.replaceAll(source, converted);
+            result = result.replaceAll(source, await dataUrlOf(blob));
         } catch {
             // A broken picture must not prevent the rest of the document from opening.
         }

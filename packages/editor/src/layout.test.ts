@@ -1,6 +1,7 @@
 import { describe, expect, test, spyOn } from 'bun:test';
 import { DocumentModel } from '@adecore/editor-core';
-import { EditorLayout, type LayoutConfig, type TextRow, scanLine, wrapIndent, wrapStops } from './layout.ts';
+import { seededRandom } from '../../../scripts/random.ts';
+import { EditorLayout, type LayoutConfig, type TextRow, scanLine, wrapIndent } from './layout.ts';
 import { type LayoutMetrics } from './line-geometry.ts';
 
 /* Every character is 10px wide, a line 20px tall, so the numbers in an assertion can be read off the text. */
@@ -60,8 +61,8 @@ describe('rows', () => {
 
         layout.configure({
             blocks: [
-                { id: 'a', at: 4, placement: 'above', height: 30 },
-                { id: 'b', at: 0, placement: 'below', height: 10 }
+                { id: 'a', at: 4, placement: 'above', height: 30, render: () => {} },
+                { id: 'b', at: 0, placement: 'below', height: 10, render: () => {} }
             ]
         });
 
@@ -80,7 +81,7 @@ describe('rows', () => {
 describe('lens rows', () => {
     test('are one code line high whatever they were given, and sit above the line they follow', () => {
         const { layout } = layoutOf('one\n    two');
-        layout.configure({ blocks: [{ id: 'l', at: 8, placement: 'above', height: 99, lens: true }] });
+        layout.configure({ blocks: [{ id: 'l', at: 8, placement: 'above', height: 99, lens: true, render: () => {} }] });
 
         expect(layout.rows.map((row) => [row.key, row.top, row.height])).toEqual([
             ['line:0', 0, 20],
@@ -104,7 +105,7 @@ describe('lens rows', () => {
 describe('geometry', () => {
     test('places each character at its width and tabs on the next stop', () => {
         const { layout } = layoutOf('a\tb');
-        const geometry = layout.geometry(layout.rows[0] as never);
+        const geometry = layout.geometry(layout.rows[0] as TextRow);
         expect(geometry.before).toEqual([0, 10, 40, 50]);
 
         expect(geometry.runs.map((run) => [run.text, run.x])).toEqual([
@@ -115,20 +116,20 @@ describe('geometry', () => {
 
     test('keeps a combined character whole', () => {
         const { layout } = layoutOf('éx');
-        const geometry = layout.geometry(layout.rows[0] as never);
+        const geometry = layout.geometry(layout.rows[0] as TextRow);
         expect(geometry.offsets).toEqual([0, 2, 3]);
     });
 
     test('draws a composition as text, without the padding of an inlay', () => {
         const { layout } = layoutOf('ab');
         layout.configure({ inlays: [{ id: 'composition', at: 1, text: "'", composition: true }] });
-        expect(layout.geometry(layout.rows[0] as never).inlays[0]).toMatchObject({ x: 10, width: 20 });
+        expect(layout.geometry(layout.rows[0] as TextRow).inlays[0]).toMatchObject({ x: 10, width: 20 });
     });
 
     test('adds an inlay between two characters', () => {
         const { layout } = layoutOf('ab');
         layout.configure({ inlays: [{ id: 'hint', at: 1, text: 'xx' }] });
-        const geometry = layout.geometry(layout.rows[0] as never);
+        const geometry = layout.geometry(layout.rows[0] as TextRow);
         expect(geometry.inlays[0]).toMatchObject({ x: 10, width: 24 });
         expect(geometry.before[1]).toBe(10);
         expect(geometry.after[1]).toBe(34);
@@ -195,29 +196,26 @@ describe('movement', () => {
 
     test('walk over a widget between two lines', () => {
         const { layout } = layoutOf('ab\ncd');
-        layout.configure({ blocks: [{ id: 'w', at: 3, placement: 'above', height: 30 }] });
+        layout.configure({ blocks: [{ id: 'w', at: 3, placement: 'above', height: 30, render: () => {} }] });
         expect(layout.verticalOffset(1, 1, 10)).toBe(4);
     });
 });
 
 describe('soft wrap', () => {
-    const offsetsOf = (text: string): number[] => Array.from({ length: text.length + 1 }, (_, i) => i);
+    const rowStartsOf = (text: string, limit: number): number[] => scanLine({ start: 0, end: text.length, text }, METRICS, limit, []).rowStarts;
 
     test('breaks after the space a word ends in', () => {
-        const text = 'aaa bbb ccc';
-        expect(wrapStops(text, offsetsOf(text), METRICS, 60)).toEqual([4, 8]);
-        expect(wrapStops(text, offsetsOf(text), METRICS, 1000)).toEqual([]);
+        expect(rowStartsOf('aaa bbb ccc', 60)).toEqual([0, 4, 8]);
+        expect(rowStartsOf('aaa bbb ccc', 1000)).toEqual([0]);
     });
 
     test('breaks in the middle of a word that is longer than the line', () => {
-        const text = 'abcdefghijkl';
         // Continuation rows start two characters in, so they hold two characters fewer.
-        expect(wrapStops(text, offsetsOf(text), METRICS, 60)).toEqual([6, 10]);
+        expect(rowStartsOf('abcdefghijkl', 60)).toEqual([0, 6, 10]);
     });
 
     test('lets trailing spaces hang over the edge instead of wrapping them', () => {
-        const text = 'ab     cd';
-        expect(wrapStops(text, offsetsOf(text), METRICS, 40)).toEqual([7]);
+        expect(rowStartsOf('ab     cd', 40)).toEqual([0, 7]);
     });
 
     test('indents continuation rows to the line indentation plus a step', () => {
@@ -498,18 +496,6 @@ function apart<Edit extends { from: number; to: number }>(edits: Edit[]): Edit[]
 }
 
 describe('an edit', () => {
-    function random(seed: number): () => number {
-        let state = seed;
-
-        return () => {
-            state = (state + 0x6d2b79f5) | 0;
-            let value = Math.imul(state ^ (state >>> 15), 1 | state);
-            value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-
-            return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-        };
-    }
-
     const PIECES = ['a', 'word ', 'longer words that wrap ', '\n', '\r\n', '\r', '\t'];
 
     function piece(next: () => number, length: number): string {
@@ -534,7 +520,7 @@ describe('an edit', () => {
 
     for (const wrapWidth of [null, 100]) {
         test(`lays out the rows a full build would, wrap=${wrapWidth !== null}`, () => {
-            const next = random(wrapWidth ?? 7);
+            const next = seededRandom(wrapWidth ?? 7);
             const model = new DocumentModel(piece(next, 300));
             const layout = new EditorLayout(model, METRICS);
             layout.configure({ wrapWidth });
@@ -554,7 +540,8 @@ describe('an edit', () => {
                         id: `block${index}`,
                         at: at(),
                         placement: next() < 0.5 ? ('above' as const) : ('below' as const),
-                        height: 10 + index
+                        height: 10 + index,
+                        render: () => {}
                     })),
                     folds: Array.from({ length: Math.floor(next() * 4) }, () => {
                         const startLine = line();
@@ -617,12 +604,12 @@ describe('an edit', () => {
         const caret = model.getLine(50_000).start + 10;
         model.applyEdits([{ from: caret, to: caret, text: 'x' }]);
         expect(lines.mock.calls.length).toBeLessThan(10);
-        expect(layout.rows[0]).toBe(first!);
-        expect(layout.rows.at(-1)).toBe(last!);
+        expect(layout.rows[0]).toBe(first);
+        expect(layout.rows.at(-1)).toBe(last);
         lines.mockClear();
         model.applyEdits([{ from: caret, to: caret, text: '\n' }]);
         expect(lines.mock.calls.length).toBeLessThan(10);
-        expect(layout.rows.at(-1)).toBe(last!);
+        expect(layout.rows.at(-1)).toBe(last);
         expect(last!.key).toBe('line:100000');
         lines.mockRestore();
         subscription.dispose();

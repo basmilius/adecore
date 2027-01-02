@@ -55,8 +55,8 @@ function holdCode(text: string): { prose: string; held: string[] } {
 
 /*
  * An answer is markdown on the wire and rendered text on screen, so a copy as text undoes the marks the
- * renderer swallowed. `_` stays: it is a letter in half the identifiers an agent writes (`file_path`).
- * Code comes through as it was written.
+ * renderer swallowed. `_` stays, and `__` inside a word: they are letters in half the identifiers an
+ * agent writes (`file_path`, `mcp__docs__search`). Code comes through as it was written.
  */
 export function stripMarkdown(text: string): string {
     const { prose, held } = holdCode(text);
@@ -66,7 +66,8 @@ export function stripMarkdown(text: string): string {
         .replace(/^ *> ?/gm, '')
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+        .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
+        .replace(/(?<![\p{L}\p{N}_])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}_])/gu, '$1')
         .replace(/\*(?=\S)([^*\n]*\S)\*/g, '$1')
         .trim()
         .replace(HELD_CODE, (match, index) => held[Number(index)] ?? match);
@@ -92,15 +93,32 @@ export function messageTextOf(row: TimelineRow): string | null {
         case 'work-live':
         case 'workflow':
             return outputOf(row.tool);
+        case 'work-card': {
+            const between = new Map(row.between?.map(({ after, rows }) => [after, rows]));
+
+            const outputs = row.items
+                .flatMap((item) => [
+                    item.kind === 'tool' ? outputOf(item) : null,
+                    // The calls of an open group stand below it as rows too, and the group hands over what they printed.
+                    ...(between.get(item.id) ?? []).filter((inner) => !('nested' in inner)).map(messageTextOf)
+                ])
+                .filter((output) => output !== null);
+
+            return outputs.length > 0 ? outputs.join('\n\n') : null;
+        }
         case 'work-group': {
             const outputs = row.tools.map(outputOf).filter((output): output is string => output !== null);
 
             return outputs.length > 0 ? outputs.join('\n\n') : null;
         }
+        case 'todos':
+            return row.todos.map((todo) => `[${todo.state === 'done' ? 'x' : ' '}] ${todo.text}`).join('\n');
         case 'subagent':
             return row.item.result ?? row.item.summary ?? null;
         case 'note':
             return row.text;
+        case 'limit':
+            return [...new Set(row.failures.map((failure) => failure.text))].join('\n');
         case 'message':
             return row.message.text || null;
         case 'sent':

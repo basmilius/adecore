@@ -1,17 +1,22 @@
-import { FileIcon, Icon, ScrollArea } from '@adecore/ui';
+import { FileIcon, Icon, ScrollArea, Tooltip } from '@adecore/ui';
 import clsx from 'clsx';
-import { Zap } from 'lucide-react';
-import { createContext, memo, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { Copy, Table2, Zap } from 'lucide-react';
+import { createContext, memo, useContext, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { MarkGlyph } from '../../agents/AgentIcon';
 import { useChatHost, type ChatHost, type FileRef, type ShellCodeBlockContext } from '../../host/host';
+import { useHostCommitLink } from '../../host/host-hooks';
+import { threadMenuActions } from '../logic/thread-menu-actions';
 import type { ReferenceToken } from '../mentions';
+import { copyTable, tableTextOf } from '../table-copy';
 import { MENTION_TONE, SKILL_TONE, TOKEN_ICON } from './chips';
 import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
 import { DisplayImage } from './DisplayImage';
 import { useFileLinkCwd, useFileLinkScopeId, useFileLinkTarget, useOpenFileLink } from './file-links';
+import { linkText } from './link-text';
 import { fileUrlTransform, isFileHref, webUrlTransform } from './link-url';
 import { createMarkdownBlockSplitter } from './markdown-blocks';
 import { messageVariant, parseMarkdown } from './markdown-cache';
@@ -23,6 +28,10 @@ import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type Ch
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
+import { remarkSourceChips } from './remark-source-chips';
+import { repoLink } from './repo-link';
+import { RepoChip } from './RepoChip';
+import { useCopyImage } from './use-copy-image';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 
@@ -30,6 +39,8 @@ type ShellFence = Pick<ShellCodeBlockContext, 'language' | 'code'> & { closed: b
 
 const ShellCodeBlockReplyContext = createContext<ShellCodeBlockReply | null>(null);
 const BlockCodeContext = createContext(false);
+/* Whether the block is the last of a reply that is still being written. */
+const GrowingBlockContext = createContext(false);
 
 interface MarkdownNode {
     type: string;
@@ -83,6 +94,38 @@ function remarkShellCodeBlocks() {
                     'data-shell-closed': shell.closed
                 }
             };
+        }
+    };
+}
+
+/* A fence without its closing line. The last line may stand in a list or a quote, so its indentation and quote marks do not count. */
+function isOpenFence(source: string): boolean {
+    const opening = /^[ \t]*(`{3,}|~{3,})/.exec(source)?.[1];
+
+    if (opening === undefined) {
+        return false;
+    }
+
+    const lineFeed = source.lastIndexOf('\n');
+    const closing = lineFeed === -1 ? undefined : /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(source.slice(lineFeed + 1))?.[1];
+
+    return closing === undefined || closing[0] !== opening[0] || closing.length < opening.length;
+}
+
+/* Marks the fence a block ends in while nothing closed it, however deep in a list or a quote it stands. */
+function remarkOpenFence() {
+    return (tree: MarkdownNode, file: { value: unknown }) => {
+        let last: MarkdownNode | undefined = tree;
+
+        while (last?.children !== undefined) {
+            last = last.children.at(-1);
+        }
+
+        const start = last?.position?.start.offset;
+        const end = last?.position?.end.offset;
+
+        if (last?.type === 'code' && start !== undefined && end !== undefined && isOpenFence(String(file.value).slice(start, end))) {
+            last.data = { ...last.data, hProperties: { ...last.data?.hProperties, 'data-fence-open': true } };
         }
     };
 }
@@ -145,9 +188,43 @@ function FileLink({ target, className, children }: { target: FileRef; className?
     );
 }
 
+// A number or a word of these letters alone is hardly ever a commit, and each hash is a question to the host.
+const COMMIT_HASH = /^(?=.*[a-f])(?=.*\d)[0-9a-f]{7,40}$/;
+
+/* A hash an agent wrote down, which opens its commit where the host has it. */
+function CommitCode({ hash, cwd, scopeId }: { hash: string; cwd: string; scopeId: string }) {
+    const commit = useHostCommitLink(hash, cwd, scopeId);
+
+    if (commit === null) {
+        return <PlainCode text={hash} />;
+    }
+
+    return (
+        <Tooltip label={commit.subject === '' ? hash : commit.subject}>
+            <button type="button" className="cursor-pointer text-left text-accent select-text" data-commit={hash} onClick={() => commit.open()}>
+                <code className={clsx(INLINE_CODE, 'hover:underline')}>{hash}</code>
+            </button>
+        </Tooltip>
+    );
+}
+
+/* Set for the words of a link, where code is no link of its own: a button may not stand inside an anchor. */
+const InLinkContext = createContext(false);
+
 /* Inline code, which is a file reference often enough that it is worth asking every time. */
 function InlineCode({ text }: { text: string }) {
+    const inLink = useContext(InLinkContext);
     const target = useFileLinkTarget(text);
+    const cwd = useFileLinkCwd();
+    const scopeId = useFileLinkScopeId();
+
+    if (inLink) {
+        return <PlainCode text={text} />;
+    }
+
+    if (cwd !== null && scopeId !== null && COMMIT_HASH.test(text)) {
+        return <CommitCode hash={text} cwd={cwd} scopeId={scopeId} />;
+    }
 
     if (target === null) {
         return <PlainCode text={text} />;
@@ -181,19 +258,27 @@ function hrefPath(href: string): string {
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
     const target = useFileLinkTarget(hrefPath(href ?? ''));
 
-    if (target !== null) {
-        return (
-            <FileLink target={target} className="text-accent underline underline-offset-2">
-                {children}
-            </FileLink>
-        );
-    }
-
-    // A file nothing here can open is no address a browser should follow.
-    return <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>;
+    return (
+        <InLinkContext value>
+            {target !== null ? (
+                <FileLink target={target} className="text-accent underline underline-offset-2">
+                    {children}
+                </FileLink>
+            ) : (
+                // A file nothing here can open is no address a browser should follow.
+                <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>
+            )}
+        </InLinkContext>
+    );
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
+    const repo = href === undefined ? null : repoLink(href);
+
+    if (repo !== null) {
+        return <RepoChip link={repo} url={href!} text={linkText(children)} />;
+    }
+
     return (
         <a href={href} target="_blank" rel="noreferrer">
             {children}
@@ -211,6 +296,11 @@ function localImagePath(src: string, cwd: string | null): string | null {
     }
 
     const target = hrefPath(src);
+
+    // Another host on the web, or on Windows a share of another computer, which reading would contact.
+    if (/^[/\\]{2}/.test(target)) {
+        return null;
+    }
 
     if (target.startsWith('/')) {
         return target;
@@ -230,26 +320,73 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
     const path = typeof src === 'string' ? localImagePath(src, cwd) : null;
 
     if (HostImage === undefined || path === null) {
-        return <DisplayImage src={src} alt={alt} />;
+        return <PlainImage src={src} alt={alt} />;
     }
 
     return <HostImage path={path} alt={alt ?? ''} />;
 }
 
 function PlainImage({ src, alt }: { src?: string; alt?: string }) {
-    return <DisplayImage src={src} alt={alt} />;
+    const { t } = useTranslation('agent-chat');
+    const copyImage = useCopyImage();
+
+    return (
+        <DisplayImage
+            ref={threadMenuActions([
+                src !== undefined && { id: 'image.copy', group: 'copy', label: t('image.copy'), icon: Copy, run: () => void copyImage(src) }
+            ])}
+            src={src}
+            alt={alt}
+        />
+    );
+}
+
+/* A table wider than the column scrolls on its own instead of pushing the thread sideways. */
+function MarkdownTable({ children }: { children?: ReactNode }) {
+    const { t } = useTranslation('agent-chat');
+    const table = useRef<HTMLTableElement>(null);
+
+    const copy = (): void => {
+        if (table.current !== null) {
+            void copyTable(tableTextOf(table.current));
+        }
+    };
+
+    return (
+        <div ref={threadMenuActions([{ id: 'table.copy', group: 'copy', label: t('timeline.menu.copyTable'), icon: Table2, run: copy }])} className="contents">
+            <ScrollArea axis="x" className="chat-table">
+                <table ref={table}>{children}</table>
+            </ScrollArea>
+        </div>
+    );
+}
+
+/*
+ * A fenced block as the host draws it, else a diagram or a code block. The host gets a fence only once
+ * it closed, so it never draws a body that is still being written.
+ */
+function FencedCode({ lang, code, open = false, shell = null }: { lang: string; code: string; open?: boolean; shell?: ShellFence | null }) {
+    const reply = useContext(ShellCodeBlockReplyContext);
+    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
+    const drawn = open ? null : renderCodeFence?.(lang, code);
+
+    if (drawn !== undefined && drawn !== null) {
+        return drawn;
+    }
+
+    if (lang === 'mermaid') {
+        return <MermaidDiagram code={code} />;
+    }
+
+    return <CodeBlock code={code} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />;
 }
 
 function MarkdownCode({ className, children, plain = false }: { className?: string; children?: ReactNode; plain?: boolean }) {
     const block = useContext(BlockCodeContext);
-    const { renderCodeFence } = useChatHost();
     const text = String(children ?? '');
 
     if (block) {
-        const lang = languageOf(className);
-        const code = text.replace(/\n$/, '');
-
-        return renderCodeFence?.(lang, code) ?? (lang === 'mermaid' ? <MermaidDiagram code={code} /> : <CodeBlock code={code} lang={lang} />);
+        return <FencedCode lang={languageOf(className)} code={text.replace(/\n$/, '')} />;
     }
 
     return plain ? <PlainCode text={text} /> : <InlineCode text={text} />;
@@ -260,18 +397,9 @@ const components = {
         return <BlockCodeContext.Provider value={true}>{children}</BlockCodeContext.Provider>;
     },
     code: MarkdownCode,
-    a({ href, children }: { href?: string; children?: ReactNode }) {
-        return <MarkdownLink href={href}>{children}</MarkdownLink>;
-    },
+    a: MarkdownLink,
     img: MarkdownImage,
-    table({ children }: { children?: ReactNode }) {
-        // A table wider than the column scrolls on its own instead of pushing the thread sideways.
-        return (
-            <ScrollArea axis="x" className="chat-table">
-                <table>{children}</table>
-            </ScrollArea>
-        );
-    }
+    table: MarkdownTable
 };
 
 /* For text from outside this machine, where a path in inline code is not a file anybody meant to open here. */
@@ -313,9 +441,8 @@ const replyComponents = {
 };
 
 function ReplyCode({ className, children, node }: { className?: string; children?: ReactNode } & ExtraProps) {
-    const reply = useContext(ShellCodeBlockReplyContext);
     const block = useContext(BlockCodeContext);
-    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
+    const growing = useContext(GrowingBlockContext);
     const properties = node?.properties;
     const language = properties?.['data-shell-language'];
     const code = properties?.['data-shell-code'];
@@ -328,19 +455,9 @@ function ReplyCode({ className, children, node }: { className?: string; children
     const text = String(children ?? '');
 
     if (block) {
-        const lang = languageOf(className);
-        const body = text.replace(/\n$/, '');
-        const drawn = renderCodeFence?.(lang, body);
+        const open = growing && properties?.['data-fence-open'] === true;
 
-        if (drawn !== undefined && drawn !== null) {
-            return drawn;
-        }
-
-        if (lang === 'mermaid') {
-            return <MermaidDiagram code={body} />;
-        }
-
-        return <CodeBlock code={body} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />;
+        return <FencedCode lang={languageOf(className)} code={text.replace(/\n$/, '')} open={open} shell={shell} />;
     }
 
     return <InlineCode text={text} />;
@@ -447,9 +564,8 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
     );
 }
 
-// Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
 const PLUGINS = [remarkChatGfm, remarkLineBreakTags];
-const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks];
+const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks, remarkOpenFence];
 const PLUGINS_WITH_BREAKS = [remarkChatGfm, remarkLineBreakTags, remarkBreaks];
 const MESSAGE_PLUGINS = [remarkChatGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
@@ -512,24 +628,12 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string
  */
 const ReplyFence = memo(function ReplyFence({ info, body, source, open }: { info: string; body: string; source: string; open: boolean }) {
     const reply = useContext(ShellCodeBlockReplyContext);
-    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
     // The class markdown gives the code, read back the way a parsed fence's is.
     const lang = languageOf(`language-${info.split(/[ \t]/, 1)[0]}`);
-    const shell = reply === null ? null : shellFence(source);
-    // The host gets a fence only once it closed, so it never draws a body that is still being written.
-    const drawn = open ? null : renderCodeFence?.(lang, body);
-
-    if (drawn !== undefined && drawn !== null) {
-        return drawn;
-    }
 
     return (
         <CodeStreamingContext.Provider value={open}>
-            {lang === 'mermaid' ? (
-                <MermaidDiagram code={body} />
-            ) : (
-                <CodeBlock code={body} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />
-            )}
+            <FencedCode lang={lang} code={body} open={open} shell={reply === null ? null : shellFence(source)} />
         </CodeStreamingContext.Provider>
     );
 });
@@ -580,7 +684,10 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
                             open={streaming && !block.fence.closed}
                         />
                     ) : (
-                        <ReplyBlock key={index} text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        // A context for the same reason as above: a block that stops growing is not parsed again.
+                        <GrowingBlockContext.Provider key={index} value={streaming && index === blocks.length - 1}>
+                            <ReplyBlock text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        </GrowingBlockContext.Provider>
                     )
                 )}
             </ShellCodeBlockReplyContext.Provider>
@@ -611,10 +718,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     const chips: ChipOptions = { mentions, skills, references };
     const rehypePlugins: [typeof rehypeChips, ChipOptions][] = [[rehypeChips, chips]];
     const named = pictures !== undefined || files !== undefined;
+    const picked = [mentions, skills, references].some((list) => list !== undefined && list.length > 0);
+    const counts = { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 };
 
-    const remarkPlugins: Options['remarkPlugins'] = named
-        ? [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 }], remarkBreaks]
-        : MESSAGE_PLUGINS;
+    let remarkPlugins: Options['remarkPlugins'] = MESSAGE_PLUGINS;
+
+    if (picked) {
+        remarkPlugins = [remarkChatGfm, remarkHtmlAsText, [remarkSourceChips, { ...chips, ...counts }], remarkBreaks];
+    } else if (named) {
+        remarkPlugins = [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, counts], remarkBreaks];
+    }
+
     const variant = messageVariant(
         chips,
         pictures?.map((picture) => picture.id),
@@ -629,7 +743,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     });
 
     return (
-        <div className="chat-markdown prose prose-sm max-w-none text-sm">
+        <div className="chat-markdown chat-message prose prose-sm max-w-none text-sm">
             {named ? <MessagePictures value={{ image: pictures ?? [], file: files ?? [] }}>{message}</MessagePictures> : message}
         </div>
     );

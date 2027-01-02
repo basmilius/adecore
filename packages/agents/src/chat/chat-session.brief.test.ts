@@ -75,6 +75,24 @@ describe('a brief for one prompt', () => {
         await run.session.dispose();
     });
 
+    test('goes with a message that steers the running turn', async () => {
+        const run = rig({ promptNotes: titledNotes() });
+        const steered: Array<string | null> = [];
+
+        run.backend.steerTurn = async (input) => {
+            steered.push(input.preamble);
+
+            return true;
+        };
+
+        run.session.send('busy');
+        await flush();
+
+        expect(await run.session.sendInput('change course', { delivery: 'steer', brief: 'publish it' })).toMatchObject({ queued: false });
+        expect(steered).toEqual(['publish it']);
+        await run.session.dispose();
+    });
+
     test('goes with a wake, and a refused wake leaves it for nobody', async () => {
         const run = rig({ promptNotes: titledNotes() });
         run.session.send('start');

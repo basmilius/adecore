@@ -1,15 +1,14 @@
 import type { EditorLineHighlight } from '@adecore/editor';
-import { parseChord } from '@adecore/editor/keymap';
 import { diffDisplay, diffSplit, sourceLineOf, type DiffDocument, type DiffDisplay } from '@adecore/merge';
 import { useOverlayScrollbars } from '@adecore/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_UNFOLD_LIMITS, expandDiff } from './diff-expansion.ts';
-import { DiffOverlays, type MountedDiff } from './diff-overlays.tsx';
+import { DiffOverlays } from './diff-overlays.tsx';
 import { repaintOnTokens } from './diff-syntax.ts';
 import type { DiffViewProps } from './diff-view-props.ts';
 import { wordMarks } from './diff-wordmarks.ts';
-import { LineActionHost, RowHost } from './row-host.ts';
+import { applyDiffSettings, mountDiffEditor, type MountedDiff } from './mounted-diff.ts';
 import { SplitDiffView } from './SplitDiffView.tsx';
 
 interface UnifiedViewProps extends DiffViewProps {
@@ -57,29 +56,11 @@ function UnifiedDiffView({
             return;
         }
 
-        const initial = current.current;
-
-        const editor = engine.mount(host, {
-            text: initial.display.text,
-            theme: initial.theme,
-            wrap: initial.wrap,
-            label: initial.label,
-            readOnly: true,
-            partial: true,
-            // Prompt cards use this chord for their primary action; a read-only review has no split-line action.
-            handBack: [parseChord('Mod+Enter')]
-        });
-
-        applied.current = { theme: initial.theme, wrap: initial.wrap, label: initial.label };
-
-        editor.setLineTokens((line) => {
-            const { display, tokens } = current.current;
-            const row = display.rows[line];
-
-            return row === undefined ? null : tokens?.get(row.new === undefined ? 'old' : 'new', (row.new ?? row.old)!.index);
-        });
-
-        setMounted({ engine, editor, rows: new RowHost(editor, 'diff-gaps'), actions: new LineActionHost(editor, 'diff-status') });
+        const { display, theme, wrap, label } = current.current;
+        const fresh = mountDiffEditor(engine, host, display.text, { theme, wrap, label }, 'diff-gaps');
+        const { editor } = fresh;
+        applied.current = { theme, wrap, label };
+        setMounted(fresh);
         setScroller(host.querySelector<HTMLElement>('.se-viewport'));
 
         const measure = (): void => setHeight(editor.getContentHeight());
@@ -174,21 +155,9 @@ function UnifiedDiffView({
             return;
         }
 
-        const previous = applied.current;
-
-        if (previous.theme !== theme) {
-            mounted.editor.setTheme(theme);
-        }
-
-        if (previous.wrap !== wrap) {
-            mounted.editor.setWrap(wrap);
-        }
-
-        if (previous.label !== label) {
-            mounted.editor.setLabel(label);
-        }
-
-        applied.current = { theme, wrap, label };
+        const next = { theme, wrap, label };
+        applyDiffSettings(mounted.editor, applied.current, next);
+        applied.current = next;
     }, [mounted, engine, theme, wrap, label]);
 
     useLayoutEffect(() => {

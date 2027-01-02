@@ -7,7 +7,7 @@ import { removeFile, writeAtomic } from '@adecore/utils/fs';
 import { errorText } from '../error-text.ts';
 import { applyEntry, decodeHistory, encodeEntry, encodeHeader, type FileUsage, type HistoryEntry } from './history-file.ts';
 import { decodeIndex } from './index-file.ts';
-import { foldByKey, type UsageRecord } from './record.ts';
+import { foldByKey, sessionKey, type UsageRecord } from './record.ts';
 import { decodeState, encodeState, type ScanState } from './scan-state.ts';
 
 const HISTORY_FILE = 'history.jsonl';
@@ -35,8 +35,8 @@ async function readOptional(path: string): Promise<Buffer | null> {
  * a path counted instead of adding to it.
  */
 export class UsageStore {
-    readonly usage = new Map<string, FileUsage>();
     readonly state = new Map<string, ScanState>();
+    private readonly usage = new Map<string, FileUsage>();
     private readonly dir: string;
     private pending: HistoryEntry[] = [];
     // What `records` answered, until a transcript counts something else.
@@ -92,6 +92,19 @@ export class UsageStore {
         await removeFile(join(this.dir, LEGACY_INDEX_FILE));
     }
 
+    /* Lets go of everything in memory, for a next `load` to read again. False when the disk does not have all of it, and then nothing goes. */
+    release(): boolean {
+        if (this.pending.length > 0 || this.rewriteNext || this.stateDirty) {
+            return false;
+        }
+
+        this.usage.clear();
+        this.state.clear();
+        this.folded = null;
+
+        return true;
+    }
+
     /* The same array until something changes, so a caller only reads it. */
     records(): readonly UsageRecord[] {
         if (this.folded !== null) {
@@ -115,6 +128,22 @@ export class UsageStore {
         return this.folded;
     }
 
+    /* The session that spawned each session that was spawned, both as `sessionKey`. */
+    parents(): ReadonlyMap<string, string> {
+        const parents = new Map<string, string>();
+
+        for (const { provider, records, tail, parentId, sessionId } of this.usage.values()) {
+            // A history from before the session was kept has it in its records alone.
+            const own = sessionId ?? (records[0] ?? tail[0])?.sessionId;
+
+            if (parentId !== undefined && own !== undefined) {
+                parents.set(sessionKey(provider, own), sessionKey(provider, parentId));
+            }
+        }
+
+        return parents;
+    }
+
     /* A transcript read from the start: what it counts now replaces what it counted. */
     replace(path: string, usage: FileUsage, state: ScanState): void {
         this.setState(path, state);
@@ -133,7 +162,13 @@ export class UsageStore {
         this.setState(path, state);
         const known = this.usage.get(path);
 
-        if (added.records.length === 0 && known?.provider === added.provider && isDeepStrictEqual(known.tail, added.tail)) {
+        if (
+            added.records.length === 0 &&
+            known?.provider === added.provider &&
+            isDeepStrictEqual(known.tail, added.tail) &&
+            (added.parentId ?? known.parentId) === known.parentId &&
+            (added.sessionId ?? known.sessionId) === known.sessionId
+        ) {
             return;
         }
 

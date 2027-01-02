@@ -10,7 +10,7 @@ import { compileUi } from '@adecore/intelligent-ui/compiler';
 const blocks = compileUi(replyText, { id: itemId, final: true, fenceLanguage: 'ui', querySchemas });
 ```
 
-`compileUi(text, options)` finds every UI fence in Markdown, unfinished ones included, and compiles each. `compileUiBlock(source, options)` compiles the contents of one fence. `UiCompileOptions`:
+`compileUi(text, options)` finds every UI fence in Markdown, unfinished ones included, and compiles each. A line that holds only [images of attachments](/intelligent-ui/components/content#image) compiles to a block too, whose `start` and `end` are the range of those lines. `compileUiBlock(source, options)` compiles the contents of one fence. `UiCompileOptions`:
 
 | Option             | What it does                                                                        |
 | ------------------ | ----------------------------------------------------------------------------------- |
@@ -68,6 +68,7 @@ compiler.clear();
 
 Two checks skip work for replies without blocks:
 
+- `uiMayDraw(text, fenceLanguage?)`: whether compiling the text may give a block, from a UI fence or from a loose image of an attachment. Ask this one before you create a compiler or a stream.
 - `uiHasFence(text, fenceLanguage?)`: whether the text opens a UI fence.
 - `uiMayReferenceHost(text)`: whether it may declare a query or name a link target, before any access is captured.
 
@@ -90,7 +91,7 @@ Complex expressions can exceed the step, iteration or output limits even when th
 
 A host may pass overrides, a `Partial<UiLimits>`, as the last argument of `new UiState`, `evaluateUiBlock`, `uiValidatedState`, `uiLinkTargets` and `resolveUiChoice`, and as the fourth of `uiQueryArguments`. `UI_LIMITS` itself never changes. A positive `milliseconds` enables an elapsed-time check, whose result depends on machine load. Every other limit must be a positive safe integer.
 
-`UI_REPLY_LIMITS` bounds a whole reply: 16 blocks, 262,144 UTF-16 units of UI source and 2,048 compiled nodes. The block that crosses a limit becomes its text with one `budget_exceeded` diagnostic, and later fences stay text.
+`UI_REPLY_LIMITS` bounds a whole reply: 16 blocks, of which at most 8 from loose images, 262,144 UTF-16 units of UI source and 2,048 compiled nodes. The block that crosses a limit becomes its text with one `budget_exceeded` diagnostic, and later fences stay text.
 
 ## Diagnostics and failures
 
@@ -106,7 +107,7 @@ Every node and block carries a text fallback that clients show and other agents 
 
 ## The catalog in code
 
-`UI_CATALOG` holds every component: its `group`, `description` and zod `schema`, with `parent`, `children`, `binding`, `action` or `example` (a block that compiles) where it has one. `lookup` on an entry gives what it says to a host that looks addresses up. A `parent` is one name or a list. `UI_GROUPS` holds each group's description and rules (the places group also holds `placing`, one sentence per `places` option below), and `UiGroupName` is the union of its keys. `UiComponentName` is the union of the catalog's keys and `UiProps<Name>` the props a schema accepts. `isUiComponent(name)` checks a name. `UiToneSchema` validates a `UiTone`. `UI_CATALOG_VERSION` changes on incompatible changes; a block of another version draws as its fallback.
+`UI_CATALOG` holds every component: its `group`, `description` and zod `schema`, with `parent`, `children`, `binding`, `action` or `example` (a block that compiles) where it has one. A `parent` is one name or a list. `UI_GROUPS` holds each group's description and rules, and `UiGroupName` is the union of its keys. `UiComponentName` is the union of the catalog's keys and `UiProps<Name>` the props a schema accepts. `isUiComponent(name)` checks a name. `UiToneSchema` validates a `UiTone`. `UI_CATALOG_VERSION` changes on incompatible changes; a block of another version draws as its fallback.
 
 Text for an agent or a tool comes from the same schemas:
 
@@ -114,14 +115,16 @@ Text for an agent or a tool comes from the same schemas:
 | ------------------- | ------------------------------------------------------------------ |
 | `uiSessionNote(options?)`   | The short instructions for every session                   |
 | `uiReferenceText(options?)` | The full reference: syntax, example, groups, rules, components |
-| `uiGroupReference(group, places?)` | One group of that reference: description, rules, components with props |
-| `uiGroupDescription(group, places?)` | The same as a `UiGroupDescription`: `description`, `rules` and a `UiComponentReference` (`name`, `description`, `props`, `example?`) per component, for a host that words its own lines |
-| `uiCompactCatalog(places?)` | `Name: prop,prop?` for every component, on one line        |
-| `uiCatalogText(places?)`    | `Name(props): description`, one line per component         |
+| `uiGroupReference(group)` | One group of that reference: description, rules, components with props |
+| `uiGroupDescription(group)` | The same as a `UiGroupDescription`: `description`, `rules` and a `UiComponentReference` (`name`, `description`, `props`, `example?`) per component, for a host that words its own lines |
+| `uiCompactCatalog()` | `Name: prop,prop?` for every component, on one line        |
+| `uiCatalogText()`    | `Name(props): description`, one line per component         |
 
 `uiSessionNote` and `uiReferenceText` take `UiTextOptions` with the compiler's `fenceLanguage`. The note also takes `catalog` (`'props'` by default, or `'names'`) and `detailHint`; see [tell the agent](/intelligent-ui/getting-started#tell-the-agent).
 
-`places` (`UiPlaces`) says what the host does with a `Place`: `'coordinates'` (the default) tells the agent to give `lat` and `lon` and leaves `address` out of the props, `'addresses'` allows an address the host looks up. Only the host knows whether it can, so the catalog states the rule once, from this option.
+### Components the agent does not know
+
+A page that is older than the backend shows a component it does not know as text. So a new component is drawn a release before agents hear of it: its catalog entry has `unannounced: true`, and a new prop of a known component is in the entry's `unannounced` list. The compiler and the renderers treat both as any other. The functions above leave them out, and `UI_ANNOUNCED` lists the components they do name.
 
 ## The syntax tree
 

@@ -20,8 +20,9 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CODE_TEXT } from '../code-text.ts';
 import type { GridColumn } from '../grid/types.ts';
-import type { EditValue, Value } from '../protocol/index.ts';
-import { editValueOf, sameDraft, sameSource, sourceOf, type Draft, type DraftProblem } from './draft.ts';
+import type { EditValue } from '../protocol/index.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
+import { editValueOf, originalOf, sameDraft, sameSource, sourceOf, type Draft, type DraftProblem } from './draft.ts';
 import { hexDumpLines, parseHex } from './hex.ts';
 import { renderView, sizeOf, viewsOf, type Rendered, type ViewId } from './views.ts';
 
@@ -32,12 +33,14 @@ const READING = `p-2 ${CODE_TEXT} text-text`;
 
 interface ValueEditorProps {
     column: GridColumn;
-    value: Value;
+    value: EditValue;
     editable: boolean;
     onCommit?(value: EditValue): void;
+    /* The editor started or stopped holding a draft that is not applied. */
+    onDirtyChange?(dirty: boolean): void;
 }
 
-export function ValueEditor({ column, value, editable, onCommit }: ValueEditorProps) {
+export function ValueEditor({ column, value, editable, onCommit, onDirtyChange }: ValueEditorProps) {
     const { t } = useTranslation('database');
     const { name, type, kind } = column;
     const source = useMemo(() => sourceOf({ name, type, kind }, value), [name, type, kind, value]);
@@ -58,6 +61,9 @@ export function ValueEditor({ column, value, editable, onCommit }: ValueEditorPr
     const views = viewsOf(source, draft);
     const view = choice !== null && views.includes(choice) ? choice : views[0]!;
     const dirty = !sameDraft(draft, source.original);
+    // Text a person typed goes only with Apply or Revert, so NULL and DEFAULT wait for either.
+    const typed = dirty && draft.mode === 'value';
+    useReportDirty(dirty, onDirtyChange);
     const rendered = useMemo(() => (view === 'text' ? null : renderView(view, draft)), [view, draft]);
     const hex = source.binary && draft.mode === 'value' ? parseHex(draft.text) : null;
     const shownProblem: DraftProblem | null = problem ?? (hex !== null && !hex.ok ? { kind: 'hex', problem: hex.problem } : null);
@@ -78,6 +84,8 @@ export function ValueEditor({ column, value, editable, onCommit }: ValueEditorPr
 
         if (conversion.ok) {
             onCommit(conversion.value);
+            // Another spelling of the value there was changes nothing outside, so the draft has to settle by itself.
+            setDraft(originalOf(conversion.value));
         } else {
             setProblem(conversion.problem);
         }
@@ -190,11 +198,11 @@ export function ValueEditor({ column, value, editable, onCommit }: ValueEditorPr
                         <IconButton icon={Ellipsis} size="sm" label={t('value.more')} render={<Menu.Trigger />} />
                         <Menu.Popup>
                             {column.nullable !== false && (
-                                <Menu.Item disabled={draft.mode === 'null'} onClick={() => change({ text: '', mode: 'null' })}>
+                                <Menu.Item disabled={typed || draft.mode === 'null'} onClick={() => change({ text: '', mode: 'null' })}>
                                     {t('value.setNull')}
                                 </Menu.Item>
                             )}
-                            <Menu.Item disabled={draft.mode === 'default'} onClick={() => change({ text: '', mode: 'default' })}>
+                            <Menu.Item disabled={typed || draft.mode === 'default'} onClick={() => change({ text: '', mode: 'default' })}>
                                 {t('value.setDefault')}
                             </Menu.Item>
                         </Menu.Popup>

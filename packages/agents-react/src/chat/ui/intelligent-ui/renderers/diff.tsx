@@ -1,10 +1,13 @@
 import type { UiProps } from '@adecore/intelligent-ui';
 import { Button, LazyBoundary, lazyNamed, Spinner } from '@adecore/ui';
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { patchCounts } from '../../../logic/patch-counts';
+import { LineCounts } from '../../rows/ChangedFilesRow';
+import { uiLinkAction } from '../link-action';
 import { uiReasonText } from '../node-text';
 import { uiClipPatch } from '../patch-clip';
-import type { UiDiff, UiLinkTarget, UiRenderContext, UiRendererProps } from '../render-context';
+import { UiHeadContext, type UiDiff, type UiLinkTarget, type UiRenderContext, type UiRendererProps } from '../render-context';
 import { LinkRow, UiLinkChip } from './links';
 
 const UnifiedDiff = lazyNamed(() => import('../../UnifiedDiff'), 'default');
@@ -12,7 +15,7 @@ const UnifiedDiff = lazyNamed(() => import('../../UnifiedDiff'), 'default');
 /* The lines of change and context an open Diff shows in its block; the whole change opens in the host's own diff. */
 export const UI_DIFF_LINES = 200;
 
-/* The tallest the patch stands in its tile, in pixels, past which it scrolls. */
+/* The tallest the patch stands in its card, in pixels, past which it scrolls. */
 const DIFF_HEIGHT = 320;
 
 function changeKind(patch: string): 'add' | 'update' | 'delete' {
@@ -22,7 +25,7 @@ function changeKind(patch: string): 'add' | 'update' | 'delete' {
 /* The chip of the file and what the agent says about it, with whatever the state adds between them. */
 function DiffHead({ chip, described, children }: { chip: ReactNode; described: boolean; children: ReactNode }) {
     return (
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="flex max-w-full min-w-0 items-center gap-1.5">{chip}</span>
             {described && <span className="min-w-0 wrap-break-word text-text-muted">{children}</span>}
         </div>
@@ -30,11 +33,12 @@ function DiffHead({ chip, described, children }: { chip: ReactNode; described: b
 }
 
 /*
- * The change of one file as the host read it from git, in a tile headed by the chip a closed Diff is. The
- * block shows the first `UI_DIFF_LINES` lines; past them, or where the host cut the patch itself, a button
- * opens the whole change as the chip does.
+ * The change of one file as the host read it from git. A card that is only this change names the file and counts its
+ * lines in its own head, so the chip goes. Past `UI_DIFF_LINES` lines, or where the host cut the patch itself, a
+ * button opens the whole change.
  */
 function OpenDiff({
+    nodeId,
     target,
     diff,
     hideWhitespace,
@@ -42,6 +46,7 @@ function OpenDiff({
     context,
     children
 }: {
+    nodeId: string;
     target: UiLinkTarget & { type: 'Diff' };
     diff: UiDiff & { state: 'patch' };
     hideWhitespace: boolean;
@@ -52,20 +57,31 @@ function OpenDiff({
     const { t } = useTranslation('agent-chat');
     const { patch, clipped } = uiClipPatch(diff.patch, UI_DIFF_LINES);
     const partial = clipped || diff.truncated;
-    const { openLink } = context;
-    const openable = openLink !== undefined && context.link?.(target).state === 'chip';
+    const { open } = uiLinkAction(t, target, context);
+    const head = useContext(UiHeadContext);
+    const counted = head?.mainId === nodeId;
+    const named = counted && head.summaryId === null;
 
     return (
-        <figure aria-label={t('blocks.diff.label', { path: target.path })} className="flex min-w-0 flex-col gap-2 rounded-xl bg-ui-tile p-2">
-            <figcaption className="px-1 pt-0.5">
-                <DiffHead chip={<UiLinkChip target={target} context={context} />} described={described}>
-                    {children}
-                </DiffHead>
-            </figcaption>
+        <figure aria-label={t('blocks.diff.label', { path: target.path })} className="chat-ui-bleed min-w-0">
+            {(!named || described) && (
+                <figcaption className="flex min-w-0 items-baseline gap-3 border-b border-border-soft px-4 py-2.5">
+                    <span className="min-w-0 grow">
+                        {named ? (
+                            <span className="wrap-break-word text-text-muted">{children}</span>
+                        ) : (
+                            <DiffHead chip={<UiLinkChip target={target} context={context} />} described={described}>
+                                {children}
+                            </DiffHead>
+                        )}
+                    </span>
+                    {!counted && !diff.truncated && <LineCounts {...patchCounts(diff.patch)} />}
+                </figcaption>
+            )}
             {patch.trim() === '' ? (
-                <p className="px-1 pb-0.5 text-xs text-text-muted">{t('blocks.diff.unchanged')}</p>
+                <p className="px-4 py-3 text-text-muted">{t('blocks.diff.unchanged')}</p>
             ) : (
-                <div className="overflow-hidden rounded-lg bg-ui-inset">
+                <div className="overflow-hidden">
                     <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
                         <UnifiedDiff
                             change={{ path: target.path, kind: changeKind(patch), diff: patch }}
@@ -76,10 +92,10 @@ function OpenDiff({
                 </div>
             )}
             {partial && (
-                <div className="flex flex-wrap items-center gap-2 px-1 pb-0.5 text-2xs text-text-muted">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-soft px-4 py-2 text-2xs text-text-muted">
                     <span>{t('blocks.diff.partial')}</span>
-                    {openable && (
-                        <Button size="xs" variant="secondary" onClick={() => openLink(target)}>
+                    {open !== null && (
+                        <Button size="xs" variant="secondary" onClick={open}>
                             {t('blocks.diff.showAll')}
                         </Button>
                     )}
@@ -111,7 +127,7 @@ export function DiffRenderer({ node, children, context }: UiRendererProps<UiProp
 
     if (diff.state === 'patch') {
         return (
-            <OpenDiff target={target} diff={diff} hideWhitespace={whitespace === 'hide'} described={described} context={context}>
+            <OpenDiff nodeId={node.id} target={target} diff={diff} hideWhitespace={whitespace === 'hide'} described={described} context={context}>
                 {children}
             </OpenDiff>
         );

@@ -19,3 +19,8 @@ export function readableAssistantText(item: Pick<ChatAssistantItem, 'text' | 'ui
 
     return uiFallbackText(item.text, blocks);
 }
+
+/* The first line of a text that says something, for a summary with room for one line. */
+export function firstLine(text: string): string {
+    return (text.trim().split('\n', 1)[0] ?? '').trimEnd();
+}

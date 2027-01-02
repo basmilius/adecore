@@ -541,7 +541,18 @@ export class TaskCoordinator {
     }
 
     private async settleNow(task: Task, status: 'done' | 'failed', result: TaskResult): Promise<Task | null> {
-        const settled = await this.deps.tasks.settle(task.id, status, result, this.deps.now());
+        const settled = await this.deps.tasks.settle(task.id, status, result, this.deps.now()).catch((e: unknown) => {
+            const held = this.deps.tasks.get(task.id);
+
+            if (held === undefined) {
+                throw e;
+            }
+
+            // The store holds the result although its file does not, so nothing settles this task again. Waking the parent tells it, and writes the file once more.
+            console.error(`Writing the result of task ${task.id} failed:`, errorText(e));
+
+            return held;
+        });
 
         if (!settled) {
             return null;

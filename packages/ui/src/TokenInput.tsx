@@ -55,6 +55,8 @@ export function TokenInput({
     variant = 'field',
     className,
     id,
+    disabled = false,
+    readOnly = false,
     onKeyDown,
     onBlur,
     ...props
@@ -62,9 +64,10 @@ export function TokenInput({
     const { t } = useTranslation('ui');
     const field = useFieldControl();
     const control = fieldControlProps(field, id);
+    const locked = disabled || readOnly;
 
     const commit = (): void => {
-        if (value.trim() !== '') {
+        if (!locked && value.trim() !== '') {
             onCommit(value);
         }
     };
@@ -73,7 +76,7 @@ export function TokenInput({
         onKeyDown?.(event);
 
         // A key that confirms an IME composition is not one that ends the text.
-        if (event.defaultPrevented || event.nativeEvent.isComposing) {
+        if (locked || event.defaultPrevented || event.nativeEvent.isComposing) {
             return;
         }
 
@@ -120,6 +123,7 @@ export function TokenInput({
                         size="2xs"
                         label={removeLabel?.(token) ?? t('tokenInput.remove', { label: token.label })}
                         tooltip={false}
+                        disabled={locked}
                         onClick={() => onRemove(token.key)}
                     />
                 </span>
@@ -129,6 +133,8 @@ export function TokenInput({
                 aria-label={label}
                 aria-invalid={invalid || control['aria-invalid']}
                 {...props}
+                disabled={disabled}
+                readOnly={readOnly}
                 value={value}
                 className="h-6 min-w-16 flex-1 bg-transparent px-1.5 outline-none placeholder:text-text-faint aria-invalid:text-status-error"
                 onChange={(event) => onValueChange(event.target.value)}

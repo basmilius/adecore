@@ -28,9 +28,18 @@ function textOf(value: Exclude<Value, null>): string {
     return typeof value === 'object' ? value.hex : String(value);
 }
 
-export function sourceOf(column: Pick<GridColumn, 'name' | 'type' | 'kind'>, value: Value): Source {
-    const binary = column.kind === 'binary' || (value !== null && typeof value === 'object');
-    const original: Draft = value === null ? { text: '', mode: 'null' } : { text: textOf(value), mode: 'value' };
+/* A value as the editor writes it. */
+export function originalOf(value: EditValue): Draft {
+    if (value === null) {
+        return { text: '', mode: 'null' };
+    }
+
+    return typeof value === 'object' && value.kind === 'default' ? { text: '', mode: 'default' } : { text: textOf(value), mode: 'value' };
+}
+
+export function sourceOf(column: Pick<GridColumn, 'name' | 'type' | 'kind'>, value: EditValue): Source {
+    const binary = column.kind === 'binary' || (value !== null && typeof value === 'object' && value.kind === 'binary');
+    const original = originalOf(value);
 
     return {
         name: column.name,

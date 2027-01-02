@@ -1,5 +1,5 @@
 import { Button, ButtonGroup, IconButton, Spinner, Tooltip } from '@adecore/ui';
-import { formatDecimal, formatNumber, formatRounded } from '@adecore/ui/format';
+import { formatClock, formatDecimal, formatNumber, formatRounded } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Ref } from 'react';
@@ -18,8 +18,12 @@ interface TableStatusBarProps {
     elapsedMs: number;
     bounds: PageBounds;
     counting: boolean;
+    /* False while the page on screen is not of the filters asked for, which leaves the total out: it would be read as theirs. */
+    showTotal?: boolean;
     /* Shown on the right; left out when fewer than two cells are selected. */
     selection?: SelectionFigures | null;
+    /* Who changed the table, for a change that is on screen already. */
+    updated?: { readonly name: string; readonly at: number } | null;
     onCount(): void;
     onPrevious(): void;
     onNext(): void;
@@ -27,7 +31,19 @@ interface TableStatusBarProps {
     ref?: Ref<HTMLElement>;
 }
 
-export function TableStatusBar({ elapsedMs, bounds, counting, selection, onCount, onPrevious, onNext, className, ref }: TableStatusBarProps) {
+export function TableStatusBar({
+    elapsedMs,
+    bounds,
+    counting,
+    showTotal = true,
+    selection,
+    updated,
+    onCount,
+    onPrevious,
+    onNext,
+    className,
+    ref
+}: TableStatusBarProps) {
     const { t } = useTranslation('database');
 
     return (
@@ -35,6 +51,7 @@ export function TableStatusBar({ elapsedMs, bounds, counting, selection, onCount
             <span className="flex items-center gap-1 tabular-nums">
                 {bounds.to === 0 ? t('table.noRows') : t('table.range', { from: formatNumber(bounds.from), to: formatNumber(bounds.to) })}
                 {bounds.to > 0 &&
+                    showTotal &&
                     (bounds.exact ? (
                         <span>{t('table.total', { total: formatNumber(bounds.total) })}</span>
                     ) : (
@@ -54,6 +71,7 @@ export function TableStatusBar({ elapsedMs, bounds, counting, selection, onCount
             <Tooltip label={t('table.queryTime')}>
                 <span className="text-text-faint tabular-nums">{t('table.elapsed', { value: formatDecimal(elapsedMs) })}</span>
             </Tooltip>
+            {updated != null && <span className="min-w-0 truncate">{t('table.outside.updated', { name: updated.name, time: formatClock(updated.at) })}</span>}
             {selection != null && <SelectionSummary selection={selection} />}
         </footer>
     );

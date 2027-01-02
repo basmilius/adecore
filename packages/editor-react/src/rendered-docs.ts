@@ -334,11 +334,6 @@ export class RenderedDocsFeature {
 
         const count = editor.positionAt(Number.MAX_SAFE_INTEGER).line + 1;
         const line = comment.endLine + 1 < count ? comment.endLine + 1 : comment.startLine - 1;
-
-        if (line < 0) {
-            return;
-        }
-
         const text = lineTextOf(editor, line);
         const character = line > comment.endLine ? (/^[ \t]*/.exec(text)?.[0].length ?? 0) : text.length;
         const place = { line, character };

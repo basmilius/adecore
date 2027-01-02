@@ -1,5 +1,5 @@
 import type { EditorPosition, EditorRange } from '@adecore/editor';
-import { ErrorCodes, LspError, StaleResultError, type CodeAction, type Command, type Diagnostic, type Position } from '@adecore/lsp';
+import { ErrorCodes, LspError, StaleResultError, type CodeAction, type Command, type Diagnostic, type Position, type TextEdit } from '@adecore/lsp';
 import {
     ACTION_GROUPS,
     REFACTOR_GROUPS,
@@ -7,6 +7,7 @@ import {
     diagnosticsAt,
     fixableOnLine,
     isHint,
+    isKindOf,
     mergeEntries,
     previewOf,
     type ActionEntry,
@@ -41,13 +42,15 @@ const INLINE_RENAME_COMMAND = 'php.rename';
 /* A server that would not make the action, with its reason. */
 class ActionRefused extends Error {}
 
-function isRefusal(error: unknown): boolean {
+function isRefusal(error: unknown): error is LspError {
     return error instanceof LspError && error.code === ErrorCodes.InternalError;
 }
 
 interface RequestOptions {
     readonly only?: readonly string[];
     readonly signal?: AbortSignal;
+    /* Asked beside others of the same line, which would otherwise cancel each other. */
+    readonly parallel?: boolean;
     /* The problems the actions are about; the ones touching the range when absent. */
     readonly about?: readonly Diagnostic[];
     readonly order?: readonly ActionGroup[];
@@ -84,9 +87,9 @@ export class CodeActionsFeature {
     private readonly refresher: Refresher;
 
     /* While a list is being asked for, the lightbulb waits: both are the same request and the newer one would cancel the older. */
-    private asking = false;
+    private asking: AbortController | null = null;
 
-    private readonly resolved = new Map<ActionEntry, CodeAction>();
+    private readonly resolved = new WeakMap<ActionEntry, CodeAction>();
 
     constructor(language: LanguageContext, peers: CodeActionsPeers, timers: Timers = realTimers) {
         this.language = language;
@@ -162,13 +165,24 @@ export class CodeActionsFeature {
     }
 
     async organizeImports(): Promise<void> {
+        if (!this.supported) {
+            this.tell('error', this.say('unavailable'));
+
+            return;
+        }
+
         const { editor } = this.language;
         const everything = { start: { line: 0, character: 0 }, end: editor.positionAt(Number.MAX_SAFE_INTEGER) };
         const entries = await this.request(everything, INVOKED, { only: ['source.organizeImports'] });
-        const entry = entries?.find((candidate) => candidate.action.kind?.startsWith('source.organizeImports') === true);
+
+        if (entries === null) {
+            return;
+        }
+
+        const [entry] = entries;
 
         if (entry === undefined) {
-            this.tell('success', this.say(entries === null ? 'unavailable' : 'organized'));
+            this.tell('success', this.say('organized'));
 
             return;
         }
@@ -185,15 +199,7 @@ export class CodeActionsFeature {
             return;
         }
 
-        try {
-            const edits = await this.language.service.formatting(uri, { ...editor.getIndentation() });
-
-            if (edits !== null && edits.length > 0 && !editor.applyEdits(edits.map((edit) => ({ range: edit.range, text: edit.newText })))) {
-                this.tell('error', this.say('readOnly'));
-            }
-        } catch (error) {
-            this.fail(error);
-        }
+        await this.applyFormatting(() => this.language.service.formatting(uri, { ...editor.getIndentation() }));
     }
 
     /* Whether a server formats a part of this document, so `formatSelection` has something to ask. */
@@ -208,24 +214,38 @@ export class CodeActionsFeature {
     async formatSelection(): Promise<void> {
         const { editor, uri } = this.language;
         const ranges = editor.getSelections().filter((range) => comparePositions(range.start, range.end) !== 0);
+
         if (ranges.length === 0) {
             await this.formatDocument();
+
             return;
         }
+
         if (!this.formatsSelection) {
             this.tell('error', this.say('noFormatter'));
+
             return;
         }
+
         const { service } = this.language;
         const formatting = { ...editor.getIndentation() };
+
+        await this.applyFormatting(async () => {
+            if (service.rangesFormatting !== undefined && service.supports('textDocument/rangesFormatting', uri)) {
+                return service.rangesFormatting(uri, ranges, formatting);
+            }
+
+            const lists = await Promise.all(ranges.map((range) => service.rangeFormatting(uri, range, formatting, { parallel: true })));
+
+            return lists.flatMap((list) => list ?? []);
+        });
+    }
+
+    private async applyFormatting(request: () => Promise<TextEdit[] | null>): Promise<void> {
         try {
-            const edits =
-                service.rangesFormatting !== undefined && service.supports('textDocument/rangesFormatting', uri)
-                    ? await service.rangesFormatting(uri, ranges, formatting)
-                    : (await Promise.all(ranges.map((range) => service.rangeFormatting(uri, range, formatting, { parallel: true })))).flatMap(
-                          (list) => list ?? []
-                      );
-            if (edits !== null && edits.length > 0 && !editor.applyEdits(edits.map((edit) => ({ range: edit.range, text: edit.newText })))) {
+            const edits = await request();
+
+            if (edits !== null && edits.length > 0 && !this.language.editor.applyEdits(edits.map((edit) => ({ range: edit.range, text: edit.newText })))) {
                 this.tell('error', this.say('readOnly'));
             }
         } catch (error) {
@@ -251,18 +271,24 @@ export class CodeActionsFeature {
 
         // The press on a card or the gutter may have taken the focus, and the list answers to the editor's keys.
         this.language.editor.focus();
-        this.asking = true;
+        // An older list that answers late would take the place of the one asked for now.
+        this.asking?.abort();
+        const asking = new AbortController();
+        const { signal } = asking;
+        this.asking = asking;
         let entries: ActionEntry[] | null;
 
         try {
             entries = options.withLine
-                ? await this.requestWithLine(options.range, INVOKED)
-                : await this.request(options.range, INVOKED, { only: options.only, about: options.diagnostics, order: options.groups });
+                ? await this.requestWithLine(options.range, INVOKED, signal)
+                : await this.request(options.range, INVOKED, { only: options.only, about: options.diagnostics, order: options.groups, signal });
         } finally {
-            this.asking = false;
+            if (this.asking === asking) {
+                this.asking = null;
+            }
         }
 
-        if (entries === null) {
+        if (entries === null || signal.aborted) {
             return;
         }
 
@@ -298,10 +324,10 @@ export class CodeActionsFeature {
     }
 
     /* Asks the servers; null when they could not answer, with the reason said aloud for a request a person made. */
-    private async request(range: EditorRange, triggerKind: number, options: RequestOptions = {}): Promise<ActionEntry[] | null> {
+    private async request(range: EditorRange, triggerKind: 1 | 2, options: RequestOptions = {}): Promise<ActionEntry[] | null> {
         const { uri } = this.language;
         const { diagnostics } = this.peers;
-        const { only, signal, order } = options;
+        const { only, signal, parallel, order } = options;
 
         try {
             const about =
@@ -314,15 +340,15 @@ export class CodeActionsFeature {
             const context = {
                 diagnostics: [...about],
                 ...(only ? { only: [...only] } : {}),
-                triggerKind: triggerKind as 1 | 2
+                triggerKind
             };
 
-            const entries = actionsOf(await this.language.service.codeActions(uri, range, context, { signal }), order);
+            const entries = actionsOf(await this.language.service.codeActions(uri, range, context, { signal, parallel }), order);
 
             // A server may answer with more than the kinds asked for.
-            return only ? entries.filter((entry) => only.some((kind) => entry.action.kind === kind || entry.action.kind?.startsWith(`${kind}.`))) : entries;
+            return only ? entries.filter((entry) => only.some((kind) => isKindOf(entry.action.kind, kind))) : entries;
         } catch (error) {
-            if (triggerKind === INVOKED) {
+            if (triggerKind === INVOKED && signal?.aborted !== true) {
                 this.fail(error);
             }
 
@@ -334,7 +360,7 @@ export class CodeActionsFeature {
      * What the servers offer at the range, and when no problem touches it, the quick fixes of the problems
      * elsewhere on its line too, since the fix of an error is wanted from anywhere on the line it is on.
      */
-    private async requestWithLine(range: EditorRange, triggerKind: number, signal?: AbortSignal): Promise<ActionEntry[] | null> {
+    private async requestWithLine(range: EditorRange, triggerKind: 1 | 2, signal?: AbortSignal): Promise<ActionEntry[] | null> {
         const entries = await this.request(range, triggerKind, { signal });
 
         if (entries === null || range.start.line !== range.end.line) {
@@ -350,7 +376,7 @@ export class CodeActionsFeature {
         const onLine = fixableOnLine(all, range.start.line).slice(0, LINE_PROBLEMS);
 
         const fixes = await Promise.all(
-            onLine.map((diagnostic) => this.request(diagnostic.range, triggerKind, { only: ['quickfix'], signal, about: [diagnostic] }))
+            onLine.map((diagnostic) => this.request(diagnostic.range, triggerKind, { only: ['quickfix'], signal, parallel: true, about: [diagnostic] }))
         );
 
         return mergeEntries([entries, ...fixes.map((list) => list ?? [])]);
@@ -359,7 +385,7 @@ export class CodeActionsFeature {
     private async hint(signal: AbortSignal): Promise<void> {
         const { editor } = this.language;
 
-        if (this.asking || !this.supported) {
+        if (this.asking !== null || !this.supported) {
             editor.setGutterAction(null);
 
             return;
@@ -368,7 +394,7 @@ export class CodeActionsFeature {
         const range = editor.getSelection();
         const entries = await this.requestWithLine(range, AUTOMATIC, signal);
 
-        if (signal.aborted || this.asking) {
+        if (signal.aborted || this.asking !== null) {
             return;
         }
 
@@ -391,11 +417,11 @@ export class CodeActionsFeature {
                 result = await this.language.service.resolveCodeAction(uri, action, { signal });
             } catch (error) {
                 if (isRefusal(error)) {
-                    throw new ActionRefused((error as Error).message);
+                    throw new ActionRefused(error.message);
                 }
 
-                // An action the server cannot resolve is still tried as it is, unless the text moved under it.
-                if (error instanceof StaleResultError) {
+                // An action the server cannot resolve is still tried for its command, unless the text moved under it or the resolve was canceled.
+                if (error instanceof StaleResultError || signal?.aborted === true || action.command === undefined) {
                     throw error;
                 }
             }
@@ -434,8 +460,8 @@ export class CodeActionsFeature {
             moreLines: found.hiddenLines,
             otherFiles: found.otherFiles,
             moves: found.moves,
-            creates: found.creates ?? 0,
-            deletes: found.deletes ?? 0
+            creates: found.creates,
+            deletes: found.deletes
         };
 
         const notes = Object.entries(counts)

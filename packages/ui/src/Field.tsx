@@ -12,7 +12,7 @@ const ERROR = 'text-xs text-status-error select-text';
 const LABEL_BESIDE = 'flex h-8 items-center self-start text-sm text-text-muted';
 
 function isShown(line: ReactNode): boolean {
-    return line !== undefined && line !== null && line !== '';
+    return line !== undefined && line !== null && line !== '' && typeof line !== 'boolean';
 }
 
 export type FieldHintProps = useRender.ComponentProps<'p'>;
@@ -81,7 +81,7 @@ export interface FieldProps {
 export function Field({ label, hint, error, group = false, orientation = 'vertical', className, ref, children }: FieldProps) {
     const horizontal = orientation === 'horizontal';
     const id = useId();
-    const hasLabel = label !== undefined;
+    const hasLabel = isShown(label);
     const hasHint = isShown(hint);
     const hasError = isShown(error);
     const lines = [hasHint ? `${id}-hint` : null, hasError ? `${id}-error` : null].filter((part) => part !== null);

@@ -39,6 +39,11 @@ export function uiActionTarget(action: UiExpression, local: (name: string) => bo
     return reference.name;
 }
 
+/* Whether state that starts as `initial` can hold `next`: its default fixes the type. */
+export function uiStateHolds(initial: UiValue, next: UiValue): boolean {
+    return Array.isArray(next) === Array.isArray(initial) && typeof next === typeof initial && (next === null) === (initial === null);
+}
+
 /* Whether `name` is local state of the block: declared with a default and never a query. */
 export function uiLocalState(block: {
     readonly defaults: Readonly<Record<string, UiValue>>;

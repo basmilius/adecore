@@ -6,9 +6,10 @@ import {
     EMPTY_DRAFT,
     flushDrafts,
     giveBackUnsent,
-    joinDraftText,
     readDraft,
     takeDraftOffers,
+    takeDraftReplacements,
+    withText,
     writeDraft,
     writeDraftSoon,
     type ChatDraft,
@@ -16,6 +17,7 @@ import {
 } from '../../drafts';
 import type { DraftImages } from '../../image-refs';
 import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf, queuedEditStamp } from '../../queued-edit';
+import { pointsBody, withPoints } from '../../quote';
 import {
     askForReturned,
     heldMessages,
@@ -31,13 +33,14 @@ import {
 import type { ComposerInputHandle } from '../ComposerInput';
 import { QuoteTakerContext } from '../quote-selection';
 import { removeFile } from './insert';
+import { insertPoints } from './quote-field';
 
 /*
  * What the box is in the middle of, kept up by whoever does it, at the moment it starts and ends. A
  * message that comes back reads it there and then: it joins a box that is quiet, and waits beside one
  * that is not, since what is under way was meant for the draft as it stands.
  */
-export interface ComposerBusy {
+interface ComposerBusy {
     /* A send waits for files that are still being read. */
     sendWaits: boolean;
     /* A queued message is open in the box, which is then that message and no draft. */
@@ -47,7 +50,7 @@ export interface ComposerBusy {
 }
 
 /* A queued message open in the box, and the chat's own draft that waits under it. */
-export interface QueuedEditing {
+interface QueuedEditing {
     messageId: string;
     before: ChatDraft;
 }
@@ -65,6 +68,7 @@ interface DraftState {
     editing: QueuedEditing | null;
     answered: Answer[];
     returned: number;
+    offeredUnder: number;
 }
 
 export interface ComposerDraft {
@@ -77,7 +81,7 @@ export interface ComposerDraft {
     latest: RefObject<ChatDraft>;
     /* The mentions and skills default to the draft's own as last rendered. */
     setText(next: string, mentions?: string[], skills?: string[]): void;
-    /* Takes over the files and ranges the editor reports; they live there, and the draft keeps a picture of them. */
+    /* Takes over the files, ranges and quotes the editor reports; they live there, and the draft keeps a picture of them. */
     setImages(images: DraftImages): void;
     /*
      * Puts another draft in the box: an empty one after a send, or after the draft went on the shelf.
@@ -126,7 +130,8 @@ export interface ComposerDraft {
     putBack(message: HeldMessage): void;
     /* How many unsent messages were put back in the box, for whoever says so. */
     returned: number;
-    removeQuote(): void;
+    /* How many offered texts joined the draft under an open queued message, where nobody sees them arrive. */
+    offeredUnder: number;
     /* Takes a file out with every pill that names it, by the key of its upload, as a step the editor can undo. */
     removeAttachment(key: string): void;
 }
@@ -188,7 +193,8 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
             version: 0,
             editing: open === undefined ? null : { messageId: open.messageId, before: own },
             answered: [],
-            returned: 0
+            returned: 0,
+            offeredUnder: 0
         });
     });
 
@@ -197,6 +203,10 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     const { draft, editing } = state;
     const latest = useRef(draft);
+    // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
+    const own = editing === null ? draft : editing.before;
+    // What storage has or is about to get. A box that opens holds the draft it just read, and a canvas opens many at once.
+    const stored = useRef(own);
     const generationNow = useRef(0);
     const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: editing !== null, reads: { generation: 0, count: 0, bytes: 0 } });
     const registerQuoteTaker = useContext(QuoteTakerContext);
@@ -222,13 +232,16 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     useEffect(() => {
         latest.current = draft;
-        // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
-        writeDraftSoon(chatId, editing === null ? draft : editing.before);
+
+        if (stored.current !== own) {
+            stored.current = own;
+            writeDraftSoon(chatId, own);
+        }
 
         if (editing !== null) {
             noteQueuedEdit(key, editing.messageId, draft);
         }
-    }, [chatId, key, draft, editing]);
+    }, [chatId, key, draft, own, editing]);
 
     // A draft that waits for storage is written when the chat changes, the composer unmounts or the page hides.
     useEffect(() => {
@@ -265,20 +278,57 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(
         () =>
             takeDraftOffers(chatId, (offered) => {
-                setState((current) => ({
-                    ...current,
-                    version: current.version + 1,
-                    draft: { ...current.draft, text: joinDraftText(current.draft.text, offered) }
-                }));
-                inputRef.current?.focus();
+                const joined = (under: ChatDraft): ChatDraft => withText(under, offered);
+
+                setState((current) =>
+                    current.editing === null
+                        ? { ...current, version: current.version + 1, draft: joined(current.draft) }
+                        : {
+                              ...current,
+                              editing: { ...current.editing, before: joined(current.editing.before) },
+                              offeredUnder: current.offeredUnder + 1
+                          }
+                );
+
+                // The focus in a queued message would say the text went there.
+                if (!busy.current.editsQueued) {
+                    inputRef.current?.focus();
+                }
             }),
         [chatId, inputRef]
     );
 
+    // Storage has it already. The focus stays where it is: a person may be typing somewhere else when it comes.
     useEffect(
         () =>
-            registerQuoteTaker?.((selected, itemId) => {
-                setState((current) => ({ ...current, version: current.version + 1, draft: { ...current.draft, quote: selected, quoteSource: itemId } }));
+            takeDraftReplacements(chatId, (next) => {
+                if (busy.current.editsQueued) {
+                    setState((current) => (current.editing === null ? current : { ...current, editing: { ...current.editing, before: next } }));
+
+                    return;
+                }
+
+                generationNow.current += 1;
+                const generation = generationNow.current;
+                setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
+            }),
+        [chatId]
+    );
+
+    useEffect(
+        () =>
+            registerQuoteTaker?.((quotes, itemId) => {
+                const points = pointsBody(quotes, itemId);
+
+                // In the editor it is a step of the history, at the caret; without one on screen it goes under the text.
+                if (inputRef.current?.edit((state) => insertPoints(state, points)) !== true) {
+                    setState((current) => ({
+                        ...current,
+                        version: current.version + 1,
+                        draft: { ...current.draft, ...withPoints(current.draft, points, current.draft.text.length) }
+                    }));
+                }
+
                 inputRef.current?.focus();
             }),
         [registerQuoteTaker, inputRef]
@@ -347,7 +397,12 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     const setImages = (images: DraftImages): void => {
         setState((current) => ({
             ...current,
-            draft: { ...current.draft, attachments: images.attachments as ChatDraft['attachments'], imageRefs: images.refs as ChatDraft['imageRefs'] }
+            draft: {
+                ...current.draft,
+                attachments: images.attachments as ChatDraft['attachments'],
+                imageRefs: images.refs as ChatDraft['imageRefs'],
+                quotes: images.quotes as ChatDraft['quotes']
+            }
         }));
     };
 
@@ -416,11 +471,6 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         busy.current = { ...busy.current, ...change };
     };
 
-    const removeQuote = (): void => {
-        setDraft((current) => ({ ...current, quote: '', quoteSource: null }));
-        inputRef.current?.focus();
-    };
-
     const removeAttachment = (key: string): void => {
         inputRef.current?.edit((editor) => removeFile(editor, key));
     };
@@ -445,7 +495,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         held,
         putBack,
         returned: state.returned,
-        removeQuote,
+        offeredUnder: state.offeredUnder,
         removeAttachment
     };
 }

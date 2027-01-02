@@ -2,7 +2,6 @@ import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT, type ChatAttach
 import type { ChatAttachmentKind } from '@adecore/agent-contracts';
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
-    Annotation,
     EditorSelection,
     EditorState,
     MapMode,
@@ -28,9 +27,10 @@ import {
     type DraftPill,
     type ImageRef
 } from '../../image-refs';
-
-/* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
-export const externalChange = Annotation.define<boolean>();
+import { sameItems } from '../../logic/same-items';
+import type { DraftQuote } from '../../quote';
+import { externalChange } from './external-change';
+import { quotesOf, sameQuoteList, setQuotes } from './quote-field';
 
 /*
  * A place held in the text for files that are still being read. It is no text and no step of the
@@ -242,10 +242,6 @@ function movedRefs(before: readonly ImageRef[], after: readonly ImageRef[], tr: 
     return landed.length === 0 ? after : [...after, ...landed].sort((a, b) => a.from - b.from);
 }
 
-function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
-    return a.length === b.length && a.every((item, index) => item === b[index]);
-}
-
 function sameRefs(a: readonly ImageRef[], b: readonly ImageRef[]): boolean {
     return a.length === b.length && a.every((ref, index) => ref.from === b[index]!.from && ref.to === b[index]!.to && ref.key === b[index]!.key);
 }
@@ -398,12 +394,7 @@ const imageDraft = StateField.define<ImageDraftState>({
  * and the uploads it added. A range it added needs nothing: it goes with its text.
  */
 const undoable = invertedEffects.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined) {
-        return [];
-    }
-
+    const start = tr.startState.field(imageDraft);
     // Not `tr.state`: the history asks while that state is still being made.
     const end = nextImages(start, tr);
 
@@ -426,12 +417,11 @@ const undoable = invertedEffects.of((tr) => {
  * the text this one step took, which is how its pills are found again.
  */
 const ownStep = EditorState.transactionExtender.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined || tr.annotation(Transaction.addToHistory) === false || (!tr.docChanged && tr.effects.length === 0)) {
+    if (tr.annotation(Transaction.addToHistory) === false || (!tr.docChanged && tr.effects.length === 0)) {
         return null;
     }
 
+    const start = tr.startState.field(imageDraft);
     const end = nextImages(start, tr);
     const same = end.uploads === start.uploads && end.refs.length === start.refs.length && end.refs.every((ref, index) => ref.key === start.refs[index]!.key);
 
@@ -440,13 +430,11 @@ const ownStep = EditorState.transactionExtender.of((tr) => {
 
 /* A selection never ends inside a pill: a caret steps to its end, and a range takes the whole of it. */
 const wholePills = EditorState.transactionFilter.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined || (tr.selection === undefined && !tr.docChanged)) {
+    if (tr.selection === undefined && !tr.docChanged) {
         return tr;
     }
 
-    const { refs } = nextImages(start, tr);
+    const { refs } = nextImages(tr.startState.field(imageDraft), tr);
 
     if (refs.length === 0) {
         return tr;
@@ -531,6 +519,8 @@ interface OutsideDraft {
     text: string;
     attachments: readonly ChatAttachmentUpload[];
     refs: readonly ImageRef[] | null;
+    /* As `refs`: null leaves the quotes the editor holds where they stand. */
+    quotes?: readonly DraftQuote[] | null;
 }
 
 /* The one span that differs, so everything before and after it keeps its place and the ranges there stand. */
@@ -575,7 +565,9 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft, replace
     const emptied = outside.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
     // Ranges handed in that the editor already holds over the same text set nothing.
     const refs = draft.refs === null || (changes === null && sameRefs(outside.refs, current.refs)) ? null : outside.refs;
-    const fresh = replaced || emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
+    const quotes = draft.quotes ?? null;
+    const quoted = quotes !== null && !(changes === null && sameQuoteList(quotes, quotesOf(state)));
+    const fresh = replaced || emptied || refs !== null || quoted || current.uploads.some((upload) => !draft.attachments.includes(upload));
 
     if (changes === null && !files && !fresh) {
         return null;
@@ -585,18 +577,21 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft, replace
         spec: {
             // The end of the document the change leaves, never the length of a text counted somewhere else.
             ...(changes === null ? {} : { changes, selection: { anchor: changes.newLength } }),
-            effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh, replaced }) : [],
+            effects: [
+                ...(files || fresh ? [setImages.of({ uploads: draft.attachments, refs, fresh, replaced })] : []),
+                ...(quoted ? [setQuotes.of(quotes)] : [])
+            ],
             annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
         },
         fresh
     };
 }
 
-/* Whether the editor holds the files and ranges a draft says it does. */
+/* Whether the editor holds the files, ranges and quotes a draft says it does. */
 export function holdsImages(state: EditorState, images: DraftImages): boolean {
     const current = imagesOf(state);
 
-    return sameItems(current.uploads, images.attachments) && sameRefs(current.refs, images.refs);
+    return sameItems(current.uploads, images.attachments) && sameRefs(current.refs, images.refs) && sameQuoteList(quotesOf(state), images.quotes ?? []);
 }
 
 export interface ImagesChange {

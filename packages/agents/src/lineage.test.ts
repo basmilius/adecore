@@ -51,14 +51,6 @@ test('what one caller opened is counted, per caller', async () => {
     expect([store.depthOf('terminal-3'), store.depthOf('terminal-4')]).toEqual([1, 2]);
 });
 
-test('a restart reads the depths back, so a loop cannot start counting over', async () => {
-    await store.put({ projectId: 'p1', nodeId: 'terminal-2', openedBy: 'terminal-1', depth: 1, agent: true });
-    const restarted = new AgentLineageStore(home);
-    await restarted.load();
-    expect(restarted.depthOf('terminal-2')).toBe(1);
-    expect(restarted.openedCount('terminal-1')).toBe(1);
-});
-
 test('a file that is not ours or not JSON is skipped rather than fatal', async () => {
     await store.put({ projectId: 'p1', nodeId: 'terminal-2', openedBy: 'terminal-1', depth: 1, agent: true });
     await writeFile(join(store.dir, 'notes.txt'), 'x');

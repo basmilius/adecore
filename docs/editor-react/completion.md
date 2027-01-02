@@ -4,7 +4,7 @@
 
 ## Suggestions
 
-An identifier character, or one of the service's `triggerCharacters`, asks for suggestions after 80 ms. Later characters filter the open list, unless the service marked it incomplete. `completion.invoke()` asks at once, as Ctrl+Space does.
+An identifier character, or one of the service's `triggerCharacters`, asks for suggestions after 80 ms. Later characters filter the open list, unless the service marked it incomplete. `completion.invoke()` asks at once, as Ctrl+Space does, and tells the host's `notify` when the server fails.
 
 The popup shows the matched letters, a kind per row and the documentation of the active row, resolved through `completionItem/resolve` when the service supports it. A failed accept goes to the host's `notify`, so `accept()` never rejects. The keys while it is open:
 
@@ -31,7 +31,7 @@ With a source added, the list also opens where no service answers or the service
 
 ## Signature help
 
-A signature help trigger character, such as `(` or `,`, asks for the signatures of the call around the caret. `signature.invoke()` asks at once, as Mod+P does, and `close()` closes the card. `SignatureCard` takes a `SignatureViewModel` and shows the active signature with its active parameter in bold, its documentation and its place among overloads.
+A signature help trigger character, such as `(` or `,`, asks for the signatures of the call around the caret. `signature.invoke()` asks at once, as Mod+P does, and tells the host's `notify` when the server fails. `close()` closes the card. `SignatureCard` takes a `SignatureViewModel` and shows the active signature with its active parameter in bold, its documentation and its place among overloads.
 
 ## Words from open text
 

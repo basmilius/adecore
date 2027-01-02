@@ -94,7 +94,7 @@ export function loadKey(target: LoadTarget): string {
         : tableKey({ connectionId: target.connectionId, schema: target.schema, table: target.table });
 }
 
-export const GROUPS: readonly TableKind[] = ['table', 'view'];
+const GROUPS: readonly TableKind[] = ['table', 'view'];
 
 interface RowBase {
     readonly key: string;
@@ -260,11 +260,6 @@ export function selectionOf(row: TreeRow): ExplorerSelection | null {
     }
 }
 
-/* The key of the row a selection points at: its table, else its schema, else its connection. */
-export function selectionKey(selection: ExplorerSelection): string {
-    return loadKey(selection);
-}
-
 export function hasMenu(row: TreeRow): boolean {
     return (
         row.kind === 'connection' ||
@@ -288,7 +283,7 @@ export function selectAllSql(engine: Engine, ref: TableRef): string {
 
 export interface TreeInput {
     readonly connections: readonly Connection[];
-    /* Connections, schemas and tables the person opened. Folders are open unless they are in `collapsed`. */
+    /* `expanded` holds what starts closed and was opened, `collapsed` what starts open and was closed; `startsOpen` says which is which. */
     readonly expanded: ReadonlySet<string>;
     readonly collapsed: ReadonlySet<string>;
     readonly filter: string;
@@ -297,7 +292,7 @@ export interface TreeInput {
     tables(connectionId: string, schema: string): Load<readonly TableInfo[]>;
     structures(connectionId: string, schema: string, table: string): Load<TableStructure>;
     versions(connectionId: string): string | null;
-    folders?(connectionId: string): readonly ExplorerFolder[];
+    folders(connectionId: string): readonly ExplorerFolder[];
 }
 
 function visibleSchemas(schemas: readonly SchemaInfo[], showSystemSchemas: boolean): readonly SchemaInfo[] {
@@ -523,7 +518,7 @@ export function flattenTree(input: TreeInput): TreeRow[] {
     };
 
     const appFolderDrafts = (connection: Connection, level: number, parent: string): Draft[] =>
-        (input.folders?.(connection.id) ?? []).flatMap((folder): Draft[] => {
+        input.folders(connection.id).flatMap((folder): Draft[] => {
             const items = filtering ? folder.items.filter((item) => matches(item.label, query)) : folder.items;
 
             if (items.length === 0) {

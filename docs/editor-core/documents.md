@@ -81,7 +81,7 @@ It returns `true` when the text changed, and `false` for a no-op batch or a stal
 | `typed`               | Marks the change as a person's typing though it ran as a command; the snapshot says so |
 | `selectionPositions`  | Anchor and head as line and column positions in the resulting text                     |
 
-`EditOptions` holds every field but `expectedRevision` and `selectionPositions`, which `DocumentEditOptions` adds. `source` is a `ChangeSource`. In `selectionPositions` columns clamp to their line, and a line outside the text throws. Offset `selections` win when both are given.
+`EditOptions` holds every field but `expectedRevision` and `selectionPositions`, which `DocumentEditOptions` adds. `source` is a `ChangeSource`. In `selectionPositions` columns clamp to their line, and a line outside the text throws. A batch that leaves the text as it was ignores them, while offset `selections` still apply. Offset `selections` win when both are given.
 
 `setText(text)` replaces everything as one undoable `external` edit and keeps the history. Make a new model to start without one.
 

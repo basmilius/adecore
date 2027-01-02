@@ -7,7 +7,7 @@ export class Serializer {
     private chain: Promise<unknown> = Promise.resolve();
 
     run<T>(work: () => Promise<T>): Promise<T> {
-        const next = this.chain.then(work, work);
+        const next = this.chain.then(work);
         this.chain = next.catch(() => undefined);
 
         return next;
@@ -15,10 +15,7 @@ export class Serializer {
 
     /* Resolves once what is queued has settled, without adding work of its own. */
     idle(): Promise<void> {
-        return this.chain.then(
-            () => undefined,
-            () => undefined
-        );
+        return this.chain.then(() => undefined);
     }
 }
 
@@ -33,7 +30,7 @@ export class KeyedSerializer {
 
     run<T>(key: string, work: () => Promise<T>): Promise<T> {
         const previous = this.chains.get(key) ?? Promise.resolve();
-        const next = previous.then(work, work);
+        const next = previous.then(work);
         const settled = next.catch(() => undefined);
         this.chains.set(key, settled);
 

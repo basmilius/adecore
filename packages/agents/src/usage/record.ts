@@ -18,6 +18,11 @@ export interface UsageRecord {
     dedupeKey: string | null;
 }
 
+/* Two CLIs may give a session the same id, so it is only known together with its provider. */
+export function sessionKey(provider: UsageProvider, sessionId: string): string {
+    return `${provider}\0${sessionId}`;
+}
+
 /* A count on the wire is a whole non-negative number, whatever a transcript put in the field. */
 export function int(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;

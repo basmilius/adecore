@@ -56,7 +56,9 @@ export function referenceDepth(item: Referable, shown: readonly Referable[]): nu
     return parentsOf(item).filter((id) => shown.some((row) => row.id === id)).length;
 }
 
-/* What a `#query` offers, the canvas first: never an id in `exclude`, and only chats where the machine takes no more. */
+const GROUPS: readonly Referable['group'][] = ['canvas', 'views', 'output'];
+
+/* What a `#query` offers, a project at a time as the menu draws it, in each the canvas first and the output last: never an id in `exclude`, and only chats where the machine takes no more. */
 export function referenceSuggestions(referables: Referables, query: string, exclude: readonly string[], limit: number): Referable[] {
     const needle = query.toLowerCase();
 
@@ -70,13 +72,17 @@ export function referenceSuggestions(referables: Referables, query: string, excl
     );
 
     // A node or a chat of a design never stands in the menu without its parent above it, even one that does not match or is picked.
-    const parents = new Set(found.flatMap(parentsOf));
+    const parents = new Set(referables.chatsOnly ? [] : found.flatMap(parentsOf));
     const matches = referables.items.filter((item) => found.includes(item) || parents.has(item.id));
+
+    const sections = [...new Set(matches.map((item) => item.section?.id))];
+
+    const ordered = sections.flatMap((section) => GROUPS.flatMap((group) => matches.filter((item) => item.section?.id === section && item.group === group)));
 
     const taken = new Map<string, number>();
 
     // Per section, or a large first project would keep every other one out of the menu.
-    return [...matches.filter((item) => item.group === 'canvas'), ...matches.filter((item) => item.group === 'views')].filter((item) => {
+    return ordered.filter((item) => {
         const section = item.section?.id ?? '';
         const count = taken.get(section) ?? 0;
         taken.set(section, count + 1);

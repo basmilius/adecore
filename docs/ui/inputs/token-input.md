@@ -30,4 +30,4 @@ Inside a [`Field`](/ui/inputs/field) the text field takes its `id`, `aria-descri
 | `invalid` | `boolean` | `false` | |
 | `variant` | `'field' \| 'bare'` | `'field'` | |
 
-The other props of an `<input>` go to the text field, `className` to the row. `TokenInputProps` and `TokenInputToken` are exported types.
+The other props of an `<input>` go to the text field, `className` to the row. `disabled` and `readOnly` lock the tokens too. `TokenInputProps` and `TokenInputToken` are exported types.

@@ -9,8 +9,7 @@
     --skill: #9333ea;
     --skill-soft: #f7eeff;
     /* One color per agent CLI, so a bar, a dot and a legend row all name the same provider. Apple's
-       system orange and teal, and purple for Claude through an API key so it reads apart from Claude Code;
-       Gemini and Copilot are reserved for the day their transcripts are read. */
+       system orange and teal, and purple for Claude through an API key so it reads apart from Claude Code. */
     --chart-claude: #ff9500;
     --chart-claude-api: #af52de;
     --chart-codex: #30b0c7;
@@ -26,15 +25,11 @@
     --chart-context-system: var(--text-faint);
     /* The current hit of a find, which has to stand out from the accent of a bookmark next to it. */
     --chat-find: #facc15;
-    /* The two grounds of the map a page draws without tiles. */
-    --map-land: #f2f1ed;
-    --map-water: #d3dde5;
-    /* The parts of an intelligent UI block, from the tokens an app's palette sets: a tile on the thread's
-       ground, a card inset in a tile, and the hatch of its band. The tile mixes the ink in so lightly that
-       muted text keeps 4.5 to 1 on it; the design's #f0f0f3 did not. */
+    /* The parts of a card, from the tokens an app's palette sets: a quiet ground, such as that of its choices,
+       and the thread's own on top of that. The tile mixes the ink in so lightly that muted text keeps 4.5 to 1
+       on it; the design's #f0f0f3 did not. */
     --chat-ui-tile: color-mix(in srgb, var(--text) 4.5%, var(--surface));
     --chat-ui-inset: var(--surface);
-    --chat-ui-hatch: var(--separator);
 }
 
 [data-theme='dark'] {
@@ -53,11 +48,8 @@
     --chart-context-conversation: #6dd08b;
     --chart-context-system: var(--text-faint);
     --chat-find: #f5c542;
-    --map-land: #2c3135;
-    --map-water: #1a2026;
     --chat-ui-tile: color-mix(in srgb, var(--text) 3%, var(--surface));
     --chat-ui-inset: var(--surface);
-    --chat-ui-hatch: var(--separator);
 }
 
 /* Output and diffs take the terminal's colors when the app loads `@adecore/terminal/terminal.css`,
@@ -68,9 +60,6 @@
     --chat-output: var(--term-fg, var(--text));
     --chat-added: var(--term-ansi-green, var(--positive));
     --chat-removed: var(--term-ansi-red, var(--status-error));
-    /* The number of a place on a map and in its list: the ink on the ground, so it reads on either. */
-    --map-marker: var(--text);
-    --map-marker-text: var(--surface);
 }
 
 @theme inline {
@@ -92,10 +81,8 @@
     --color-chat-output: var(--chat-output);
     --color-chat-added: var(--chat-added);
     --color-chat-removed: var(--chat-removed);
-    --color-map-marker: var(--map-marker);
     --color-ui-tile: var(--chat-ui-tile);
     --color-ui-inset: var(--chat-ui-inset);
-    --color-map-marker-text: var(--map-marker-text);
 }
 
 @layer components {
@@ -181,9 +168,16 @@
     }
 
     /* A word of a reply that just arrived. The duration is REVEAL_FADE_MS in chat/ui/reveal.ts, which
-       keeps the spans until it is over; ease-in-out, because ease-out jumps up and then trails. */
+       keeps the spans until it is over; ease-in-out, because ease-out jumps up and then trails. The color
+       fades and not the opacity: each word with an opacity of its own is a layer for the GPU to blend, and
+       a fast reply has dozens at once. */
     .chat-fade {
-        animation: chat-fade 300ms ease-in-out both;
+        animation: chat-fade-word 300ms ease-in-out both;
+    }
+    @keyframes chat-fade-word {
+        from {
+            color: transparent;
+        }
     }
     /* A reply keeps its spans once the reveal is over; without the animation, a thread hidden and shown
        again does not fade the whole reply in a second time. */
@@ -247,36 +241,16 @@
             animation: none;
         }
     }
-    /*
-     * A block stands in a band across the whole thread, hatched above and below, with its tiles at the
-     * reading width. The thread's scroller is the container the band measures, so a block anywhere
-     * else keeps the width of its column.
-     */
-    .chat-scroll {
-        container-type: inline-size;
+    /* A part whose rows reach the edges of its card pads them itself. Inside a pane or a fold, which has a padding
+       of its own, it reaches back over that; what stands inside such a part has nothing left to reach over. */
+    .chat-ui-inset {
+        --chat-ui-bleed: 1rem;
     }
-    .chat-ui-band {
-        position: relative;
-        padding-block: 14px;
+    .chat-ui-bleed {
+        margin-inline: calc(var(--chat-ui-bleed, 0px) * -1);
     }
-    .chat-ui-band::before,
-    .chat-ui-band::after {
-        content: '';
-        position: absolute;
-        inset-inline: 0;
-        height: 14px;
-        border-block: 1px solid var(--border);
-        background-image: repeating-linear-gradient(-45deg, var(--chat-ui-hatch) 0 1px, transparent 1px 7px);
-    }
-    .chat-ui-band::before {
-        top: 0;
-    }
-    .chat-ui-band::after {
-        bottom: 0;
-    }
-    .chat-scroll .chat-ui-band::before,
-    .chat-scroll .chat-ui-band::after {
-        inset-inline: calc(50% - 50cqw);
+    .chat-ui-bleed > *:not(.chat-ui-inset) {
+        --chat-ui-bleed: 0px;
     }
     /* A source row a citation revealed. The row only takes focus from code, since its own button takes a click. */
     .chat-ui-source:focus {
@@ -336,6 +310,41 @@
     --tw-prose-quotes: var(--text-muted);
     --tw-prose-code: var(--text-muted);
     --tw-prose-pre-code: var(--text-muted);
+}
+/* A blockquote a person sent reads as a question does in the composer: muted, with what they wrote right
+   under it. `QuotedMessage` draws the ones a message lists in `quotes`. */
+.chat-markdown.chat-message blockquote {
+    --tw-prose-body: var(--text-muted);
+    --tw-prose-headings: var(--text-muted);
+    --tw-prose-bold: var(--text-muted);
+    --tw-prose-quotes: var(--text-muted);
+    --tw-prose-code: var(--text-muted);
+    margin-block: 0;
+    padding: 0;
+    border: 0;
+    font-style: normal;
+    font-weight: 400;
+}
+.chat-markdown.chat-message blockquote p::before,
+.chat-markdown.chat-message blockquote p::after {
+    content: none;
+}
+.chat-markdown.chat-message blockquote > :first-child,
+.chat-markdown.chat-message blockquote + * {
+    margin-top: 0;
+}
+.chat-markdown.chat-message blockquote > :last-child {
+    margin-bottom: 0;
+}
+.chat-markdown.chat-message :has(+ blockquote) {
+    margin-bottom: 8px;
+}
+/* Muted already, so only the indentation tells a quote in a quote apart. */
+.chat-markdown.chat-message blockquote blockquote {
+    padding-left: 12px;
+}
+.chat-markdown.chat-message hr {
+    margin-block: 12px;
 }
 /* Headings stay on the app's scale, which is flatter than the one prose brings. */
 .chat-markdown :is(h1, h2, h3, h4) {
@@ -397,25 +406,18 @@
     background: var(--chat-code-bg);
     overflow: hidden;
 }
-/* A code block in an intelligent UI block is a card inset in its tile. */
+/* A part of a card that stands there as its text takes the size of the parts around it. */
+.chat-markdown:where([data-ui-fallback] *) {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+}
+/* Code that is a part of a card has the card's border and corners. */
+.chat-ui-code {
+    position: relative;
+}
 .chat-ui-code .chat-code {
-    background: var(--chat-ui-inset);
-}
-/* Inside a Section the section is the tile. A tile that only frames its parts goes flat, so they keep the
-   section's own margin, and a card among them takes the inset ground so it still reads as one. Unlayered, so it outweighs
-   the utilities it overrides. */
-.chat-ui-section-body .bg-ui-tile {
-    background-color: var(--chat-ui-inset);
-}
-.chat-ui-section-body .chat-ui-flat {
-    background-color: transparent;
-    padding: 0;
-}
-.chat-ui-section-body .chat-ui-flat .chat-ui-flat-inner {
-    padding-inline: 0;
-}
-.chat-ui-section-body .chat-ui-flat thead {
-    background-color: var(--chat-ui-tile);
+    border: 0;
+    border-radius: 0;
 }
 .chat-code pre {
     margin: 0;
@@ -508,10 +510,26 @@
     }
 }
 
+/* Under a header the copy button stands in it and stays in sight, so it needs no ground of its own. */
+.chat-ui-code-headed .chat-code {
+    position: static;
+    min-height: 0;
+}
+.chat-ui-code-headed .chat-code .chat-code-actions {
+    top: 0.25rem;
+    right: 0.5rem;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+}
+
 /* The chat composer is a CodeMirror editor, whose base theme lands in an unlayered style tag at
    mount. These rules stay unlayered too, and carry one class more than the theme's selectors. */
 .composer-input .cm-editor {
-    max-height: 200px;
+    /* A thread hands down 40% of its height (`Timeline`); a composer anywhere else keeps this. */
+    max-height: var(--composer-max-height, 200px);
 }
 .composer-input .cm-editor.cm-focused {
     outline: none;
@@ -572,10 +590,41 @@
     font-size: var(--text-code);
     line-height: var(--text-code--line-height);
 }
+/* The footer of a collapsible composer folds to nothing, and what is left keeps the input in the middle of the card. */
+.composer-footer {
+    display: grid;
+    grid-template-rows: 1fr;
+}
+.composer-footer > div {
+    min-width: 0;
+    min-height: 0;
+}
+[data-collapsible] .composer-footer {
+    transition:
+        grid-template-rows 180ms cubic-bezier(0.2, 0, 0, 1),
+        padding-bottom 180ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 120ms ease-out;
+}
+[data-collapsible] .composer-footer > div {
+    overflow: clip;
+}
+[data-collapsed] .composer-footer {
+    grid-template-rows: 0fr;
+    padding-bottom: 12px;
+    opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-collapsible] .composer-footer {
+        transition: none;
+    }
+}
 /* The widths of Tailwind's `@md` container variant, which the rest of the composer narrows at. */
 @container composer (width < 28rem) {
     .composer-input .cm-editor .cm-scroller .cm-content {
         padding: 14px 12px 4px 14px;
+    }
+    [data-collapsed] .composer-footer {
+        padding-bottom: 10px;
     }
 }
 /* The hints stay on the line of the lead or go; wrapped, they would start left of the text. */
@@ -630,6 +679,43 @@
     padding-bottom: 4px;
     border-bottom-left-radius: 6px;
     border-bottom-right-radius: 6px;
+}
+
+/* A question from an answer and the lines that answer it. `QuotedMessage` draws a sent one the same. */
+/* Inline, or the editor's buffers on either side of the widget would each take a line of their own. */
+.composer-input .cm-quote-text {
+    display: -webkit-inline-box;
+    width: 100%;
+    overflow: hidden;
+    vertical-align: top;
+    border-radius: 4px;
+    color: var(--text-muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: text;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+.composer-input .cm-quote-selected .cm-quote-text {
+    background: var(--selection);
+}
+.composer-input .cm-content .cm-line.cm-answer {
+    position: relative;
+    margin-left: 22px;
+}
+.composer-input .cm-content .cm-line.cm-answer-first::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    left: -22px;
+    width: 14px;
+    height: 14px;
+    background: var(--text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 10 5 5-5 5'/%3E%3Cpath d='M20 15H8.5a4.5 4.5 0 0 1 0-9H11'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+}
+.composer-input .cm-content .cm-line.cm-quote-gap {
+    padding-top: 8px;
 }
 
 /* The empty thread's scene: a question that goes out, and the model typing before its answer stands. */

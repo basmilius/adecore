@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TurnInput } from '../backends/backend.ts';
+import { claudeProvider } from '../testing/providers.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
 
 /* Notes a host reads from the prompt's text: one for every `$own-` skill it names. */
@@ -62,6 +63,51 @@ describe("a host's own skills", () => {
             ['again $own-design', []]
         ]);
         expect(run.session.thread.list().find((item) => item.kind === 'user')).toMatchObject({ skills: ['own-design', 'review'] });
+        await run.session.dispose();
+    });
+
+    test('are the only skills in a chat whose provider runs none, where a skill of another CLI is text', async () => {
+        const provider = { ...claudeProvider, capabilities: { ...claudeProvider.capabilities, skills: false } };
+        const sent: TurnInput[] = [];
+        const run = rig({ provider: { ...provider, createBackend: () => ({ ...run.backend, sendTurn: (input) => void sent.push(input) }) } });
+        run.session.send('$review this', { skills: ['review'] });
+        await flush();
+
+        expect(sent.map((input) => [input.text, input.skills])).toEqual([['$review this', []]]);
+        await run.session.dispose();
+    });
+
+    test('are the only skills the thread keeps for such a provider, from the queue and in a message that steers', async () => {
+        let finish = (): void => undefined;
+
+        const run = rig({
+            provider: {
+                ...claudeProvider,
+                capabilities: { ...claudeProvider.capabilities, skills: false },
+                createBackend: (_, host) => {
+                    finish = () => host.onEvent({ type: 'turn.done', state: 'done', costUsd: 0 });
+
+                    return Object.create(run.backend);
+                }
+            },
+            hostSkills: () => ['own-design']
+        });
+
+        run.backend.steerTurn = async () => true;
+        const skills = ['own-design', 'review'];
+        run.session.send('first');
+        await flush();
+        await run.session.sendInput('steer $own-design $review', { delivery: 'steer', skills });
+        run.session.send('queued $own-design $review', { skills });
+        finish();
+        await flush();
+
+        const users = run.session.thread.list().filter((item) => item.kind === 'user');
+        expect(users.map((item) => [item.text, item.skills])).toEqual([
+            ['first', undefined],
+            ['steer $own-design $review', ['own-design']],
+            ['queued $own-design $review', ['own-design']]
+        ]);
         await run.session.dispose();
     });
 

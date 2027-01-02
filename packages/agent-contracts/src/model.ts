@@ -131,7 +131,10 @@ export const ProviderCapabilitiesSchema = z.object({
     goals: z.enum(['native', 'command']).optional(),
     // Whether a chat can be forked and go on in a fork. Absent where it cannot. Where the conversation is copied from
     // (a thread of the CLI's app-server, or a transcript file) is the provider's own business and stays off the wire.
-    fork: z.boolean().optional()
+    fork: z.boolean().optional(),
+    // False where the backend runs no skill of a CLI, so a composer offers none; the host's own skills go along as
+    // text and stay. Absent where it can, which is also what a host from before this field reports.
+    skills: z.boolean().optional()
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
@@ -242,6 +245,6 @@ export function resumeCommandFor(template: string, agentSessionId: string, flags
 
     return template
         .split(' ')
-        .flatMap((word) => (word === '{flags}' ? flags : [word.replace('{id}', id)]))
+        .flatMap((word) => (word === '{flags}' ? flags : [word.replace('{id}', () => id)]))
         .join(' ');
 }

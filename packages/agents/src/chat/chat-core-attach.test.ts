@@ -4,11 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatItem, ChatVisual } from '@adecore/agent-contracts';
 import type { BackendHost } from '../backends/backend.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { BookmarkStore } from './bookmark-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 import { ChatThread } from './thread.ts';
 import { VisualStore } from './visual-store.ts';
@@ -16,29 +15,11 @@ import { VisualStore } from './visual-store.ts';
 /* The host a chat handed the backend it started last. */
 let host: BackendHost | null = null;
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: (_launch, backendHost) => {
-                host = backendHost;
-
-                return {
-                    running: true,
-                    pid: 1,
-                    start: async () => undefined,
-                    sendTurn: () => undefined,
-                    compact: () => undefined,
-                    interrupt: () => undefined,
-                    respondApproval: () => false,
-                    respondQuestion: () => false,
-                    stop: () => undefined,
-                    dispose: async () => undefined
-                };
-            }
-        }
-    ]
+const providers = idleProviders({
+    backend: { pid: 1 },
+    onLaunch: (_launch, made) => {
+        host = made;
+    }
 });
 
 /* Visuals that answer only when the test says so, so a bookmark can change while they are on their way. */

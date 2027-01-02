@@ -30,7 +30,7 @@ export interface Port {
 type FileTreeRowIcon = (row: FileTreeVisibleRow) => LucideIcon | undefined;
 
 /*
- * Read from the spacer beta.6 puts above the mounted window, so a scroll frame copies those rows and not
+ * Read from the spacer the engine puts above the mounted window, so a scroll frame copies those rows and not
  * every visible one. The whole list stands in when the spacer is missing or the model moved past it.
  */
 function mountedRows(model: FileTree, shadow: ShadowRoot, elements: readonly HTMLElement[]): FileTreeVisibleRow[] {
@@ -145,17 +145,7 @@ function unmarkEmptyLine(element: HTMLElement): void {
     }
 }
 
-function createSlotCounter(): () => number {
-    let serial = 0;
-
-    return () => {
-        serial += 1;
-
-        return serial;
-    };
-}
-
-// beta.6 owns button rows. Sibling slots keep real controls outside those buttons and in the app's stylesheet.
+// The engine owns button rows. Sibling slots keep real controls outside those buttons and in the app's stylesheet.
 export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, label: string, { order, rowIcon, highlight, emptyLabel }: FileTreeSlotOptions) {
     const prefix = useId().replaceAll(':', '');
     const [slots, setSlots] = useState<RowSlot[]>([]);
@@ -177,13 +167,20 @@ export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, lab
         }
 
         const ports = new Map<HTMLElement, Port>();
-        const nextSerial = createSlotCounter();
         let shadow: ShadowRoot | null = null;
         let style: HTMLStyleElement | null = null;
         let disposed = false;
         let pending = false;
         let snapshot: string | null = null;
         let marked: Range[] = [];
+        let serial = 0;
+
+        // Not `++serial`: the React Compiler leaves out a hook with an update expression on a captured variable.
+        const nextSerial = (): number => {
+            serial += 1;
+
+            return serial;
+        };
 
         const mark = (rows: readonly HTMLElement[], query: string): void => {
             const matches = matchHighlight();

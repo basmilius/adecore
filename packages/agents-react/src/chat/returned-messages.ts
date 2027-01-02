@@ -1,3 +1,4 @@
+import { createComposerRegistry } from './composer-registry';
 import { isEmptyDraft, type ChatDraft } from './drafts';
 
 /*
@@ -49,7 +50,7 @@ interface Returned {
 type Taker = (ticket: number, message: ChatDraft, kind: ReturnedKind, asked: boolean) => void;
 
 const NONE: readonly HeldMessage[] = [];
-const takers = new Map<string, Taker>();
+const takers = createComposerRegistry<Taker>();
 const returned = new Map<string, Returned[]>();
 const held = new Map<string, readonly HeldMessage[]>();
 const listeners = new Map<string, Set<() => void>>();
@@ -98,7 +99,7 @@ function update(key: string, next: Returned[]): void {
  * box is not offered again: it waits for a person.
  */
 export function takeReturnedMessages(key: string, take: Taker): () => void {
-    takers.set(key, take);
+    const stop = takers.register(key, take);
 
     for (const entry of returned.get(key) ?? []) {
         if (entry.waits === null) {
@@ -106,11 +107,7 @@ export function takeReturnedMessages(key: string, take: Taker): () => void {
         }
     }
 
-    return () => {
-        if (takers.get(key) === take) {
-            takers.delete(key);
-        }
-    };
+    return stop;
 }
 
 /*
@@ -131,7 +128,7 @@ export function returnMessage(key: string, message: ChatDraft, kind: ReturnedKin
     tickets += 1;
     const ticket = tickets;
     update(key, [...entries, { ticket, message, kind, asked, waits: null }]);
-    takers.get(key)?.(ticket, message, kind, asked);
+    takers.latest(key)?.(ticket, message, kind, asked);
 }
 
 /* A person asks for a message that waits beside the box: it is offered to the composer once more, and waits on until that answers. */
@@ -149,7 +146,7 @@ export function askForReturned(key: string, ticket: number): void {
         key,
         entries.map((candidate) => (candidate === entry ? again : candidate))
     );
-    takers.get(key)?.(again.ticket, again.message, again.kind, true);
+    takers.latest(key)?.(again.ticket, again.message, again.kind, true);
 }
 
 /* The composer's answer to an offer it does not take: the message waits beside the box, and this is why. */
